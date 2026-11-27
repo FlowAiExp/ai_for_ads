@@ -12,11 +12,11 @@
   "02": {
     "provider": "volcengine-ark",
     "model": "deepseek-v4-1-flash-261017",
-    "reasoning_effort": "max"
+    "reasoning_effort": "high"
   },
   "03": {
     "provider": "volcengine-ark",
     "model": "deepseek-v4-1-flash-261017",
-    "reasoning_effort": "max"
+    "reasoning_effort": "high"
   }
 }

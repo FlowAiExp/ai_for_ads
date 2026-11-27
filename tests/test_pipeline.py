@@ -112,7 +112,7 @@ class PipelineTests(unittest.TestCase):
         for stage in ["00", "01", "02", "03"]:
             select_stage_model(Client(), state, stage)
         self.assertEqual([args["sessionId"] for _, args, _ in calls], ["same-session"] * 4)
-        self.assertEqual([args["reasoningEffort"] for _, args, _ in calls], ["high", "high", "max", "max"])
+        self.assertEqual([args["reasoningEffort"] for _, args, _ in calls], ["high", "high", "high", "high"])
         self.assertEqual(calls[1][1]["model"], "doubao-seed-2-1-pro-260915")
         self.assertEqual(calls[0][1]["model"], calls[2][1]["model"])
 
@@ -125,7 +125,8 @@ class PipelineTests(unittest.TestCase):
             validate_face_result({"images": [{"index": 1, "faces": [[400, 100, 100, 500]]}]}, 1)
 
     def test_video_assets_follow_writer_selection(self):
-        host = {"assets": {"Z001-C001-look-image": {"kind": "lineart"}, "Z001-voice-audio": {}}}
+        host = {"assets": {"Z001-C001-look-image": {"kind": "lineart"},
+                           "Z001-C002-look-image": {"kind": "masked_photo"}, "Z001-voice-audio": {}}}
         location = {"assets": {"P001-room-image": {}}}
         writer = {"本片创作基础": {"主播": {"编号": "Z001", "是否启用": "是"},
                                    "基础穿搭": {"编号": "C001", "归属主播编号": "Z001", "是否启用": "是"},
@@ -133,6 +134,9 @@ class PipelineTests(unittest.TestCase):
                   "口播字幕与配时": {"口播全文": "Hello"}}
         self.assertEqual([x["assetId"] for x in selected_creative_assets(writer, host, location)],
                          ["Z001-C001-look-image", "P001-room-image", "Z001-voice-audio"])
+        writer["本片创作基础"]["基础穿搭"]["编号"] = "C002"
+        self.assertEqual([x["assetId"] for x in selected_creative_assets(writer, host, location)],
+                         ["Z001-C002-look-image", "P001-room-image", "Z001-voice-audio"])
         writer["本片创作基础"]["基础穿搭"]["归属主播编号"] = "Z002"
         with self.assertRaises(DshError):
             selected_creative_assets(writer, host, location)
@@ -247,9 +251,9 @@ class PipelineTests(unittest.TestCase):
                   {"assetId": "P001-room-image", "label": "room", "role": "reference_image"},
                   {"assetId": "P002-room-image", "label": "room", "role": "reference_image"},
                   {"assetId": "Z001-voice-audio", "label": "voice", "role": "reference_audio"}]
-        template = "将图片{主播图片编号}中的主播定妆线稿转换为照片级真人写实风格。\n{参考素材清单}"
+        template = "以图片{主播图片编号}中的主播定妆参考生成照片级真人画面。\n{参考素材清单}"
         prompt, references = render_user_prompt(template, assets, ["product-02", "product-03"])
-        self.assertIn("将图片1中的主播", prompt)
+        self.assertIn("以图片1中的主播", prompt)
         self.assertIn("图片2、图片3：拍摄场地", prompt)
         self.assertIn("图片4、图片5：选中商品", prompt)
         self.assertIn("音频1：对应主播", prompt)
@@ -269,7 +273,8 @@ class PipelineTests(unittest.TestCase):
             for name, asset_id in (("ecommerce-hosts", "Z001-C002-look-image"), ("ecommerce-locations", "P001-room-image")):
                 directory_path = root / ".agents" / "skills" / name
                 directory_path.mkdir(parents=True)
-                save_json(directory_path / "assets.json", {"assets": {asset_id: {"sha256": "a" * 64, "bytes": 1, "kind": "lineart"}}})
+                kind = "masked_photo" if name == "ecommerce-hosts" else "room"
+                save_json(directory_path / "assets.json", {"assets": {asset_id: {"sha256": "a" * 64, "bytes": 1, "kind": kind}}})
             original = {"视频时长": 10, "画幅": "9:16", "清晰度": "480p", "是否生成音频": False}
             save_json(run / "input.json", {"制作参数": original})
             save_json(run / "attempts" / "02" / "effective-production.json", original)

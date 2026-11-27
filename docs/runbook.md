@@ -68,8 +68,8 @@ python3 -B scripts/run_pipeline.py init --case cases/shoes_v1/case.json
 | --- | --- | --- | --- |
 | 00 | volcengine-ark | deepseek-v4-1-flash-261017 | high |
 | 01 | volcengine-ark | doubao-seed-2-1-pro-260915 | high |
-| 02 | volcengine-ark | deepseek-v4-1-flash-261017 | max |
-| 03 | volcengine-ark | deepseek-v4-1-flash-261017 | max |
+| 02 | volcengine-ark | deepseek-v4-1-flash-261017 | high |
+| 03 | volcengine-ark | deepseek-v4-1-flash-261017 | high |
 
 同一个 run 只创建一个 DSH Web `session_id`。00、01、02、03 逐条在此会话中提交，不会自动触发下一步。00 会整理创作要求、商品详情、补充文件与图片文字，检查九项锁定设置并定位人脸，再产生 `image-manifest.json`：每张原图只对应一张有效图，未修改图沿用原图，修改图指向 00 attempt 的 `processed/`。02 成功后还会保存 `effective-production.json`：原始制作参数加上编剧允许调整的非锁定字段，03 读取它。每步完成后查看 run 的导航、状态和当前 attempt 结果。
 

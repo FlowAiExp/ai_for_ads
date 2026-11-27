@@ -22,8 +22,8 @@
 | --- | --- | --- | --- |
 | 00 客户资料整理 | `run <run_id> 00` | 创作要求、商品详情、已解析的补充文件、九项锁定设置及原始视觉图片 | DeepSeek V4.1 Flash / high 整理来源、创作意图和图片文字，核对规格并定位人脸；正常时由 DSH Pillow 处理图片 |
 | 01 商品理解 | `run <run_id> 01` 在既有 DSH session 提交一轮 | 三路原始文本、00整理结果及全部有效视觉图片；不传制作参数 | Doubao Seed 2.1 Pro / high；结果写入 `result.json` |
-| 02 编剧 | `run <run_id> 02` 仍用同一 DSH session | 原始制作参数、主播/服装/场地选择、00整理结果及01商品理解 | DeepSeek V4.1 Flash / max；产出编剧稿和非锁定参数调整，客户端保存完整 `effective-production.json` |
-| 03 导演 | `run <run_id> 03` 仍用同一 DSH session | 有效制作参数 + 01商品理解 + 02编剧稿 + 主播、场地、导演 skill 名称 | DeepSeek V4.1 Flash / max；产出导演稿与 `director.md` |
+| 02 编剧 | `run <run_id> 02` 仍用同一 DSH session | 原始制作参数、主播/服装/场地选择、00整理结果及01商品理解 | DeepSeek V4.1 Flash / high；产出编剧稿和非锁定参数调整，客户端保存完整 `effective-production.json` |
+| 03 导演 | `run <run_id> 03` 仍用同一 DSH session | 有效制作参数 + 01商品理解 + 02编剧稿 + 主播、场地、导演 skill 名称 | DeepSeek V4.1 Flash / high；产出导演稿与 `director.md` |
 | 04 视频 | `prepare` 准备，`run 04` 提交，`collect 04` 查询并取回 | 完整导演稿 + 填好素材编号的 04 user prompt + 按02选择解析的 DSH skill 媒体 + 有效商品图中的显式选择 | 从九项锁定设置中取片长、画幅、清晰度和音频开关作生成参数；DSH 服务端调用 Seedance Fast，视频 `task_id` 独立于 DSH `session_id` |
 
 00～03 的模型值保存在 [stage_models.json](config/stage_models.json)，04 的模型在 [video_stage.json](config/video_stage.json)。`视频时长`、`清晰度`、`是否生成音频`、`主播是否穿戴`、`语音语言`、`主播是否口播`、`画幅`、`画风`、`全片听感` 由每个 case 的原始制作参数确定，初始化后不能通过客户输入或编剧稿更改。完整入参规则见[架构说明](docs/architecture.md)。
