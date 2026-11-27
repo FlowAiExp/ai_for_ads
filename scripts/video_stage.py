@@ -92,8 +92,8 @@ def selected_creative_assets(writer: dict, host_manifest: dict, location_manifes
     for asset in assets:
         if asset["assetId"] not in manifests[asset["skill"]].get("assets", {}):
             raise DshError("Selected skill media is unavailable: " + asset["assetId"])
-    if host_manifest["assets"][assets[0]["assetId"]].get("kind") != "lineart":
-        raise DshError("Selected host reference is not declared as line art")
+    if host_manifest["assets"][assets[0]["assetId"]].get("kind") not in {"lineart", "masked_photo"}:
+        raise DshError("Selected host reference has an unsupported image kind")
     return assets
 
 
@@ -114,7 +114,7 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list):
     hosts, rooms, products, voices = (indices(label, medium) for label, medium in
                                       (("host", "图片"), ("room", "图片"), ("product", "图片"), ("voice", "音频")))
     if len(hosts) != 1 or not rooms or not products or len(voices) > 1:
-        raise DshError("04 needs one host line art, location reference and product images")
+        raise DshError("04 needs one host reference, location reference and product images")
     lines = [f"- {hosts[0]}：主播身份与基础造型参考。",
              f"- {'、'.join(rooms)}：拍摄场地的布局、材质与光源关系参考。",
              f"- {'、'.join(products)}：选中商品的外观、材质、局部细节及适用的比例关系参考。"]

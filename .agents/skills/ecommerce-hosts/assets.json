@@ -13,6 +13,12 @@
       "kind": "lineart"
     },
     "Z001-C002-look-image": {
+      "file": "references/lulu/outfits/c002/主播定妆照2_4K_遮脸.png",
+      "sha256": "9f14cedd00c686381cbd6b904f8d8ca1b22282295c7bb065dc519b557aa6b676",
+      "bytes": 28725181,
+      "kind": "masked_photo"
+    },
+    "Z001-C002-lineart-image": {
       "file": "references/lulu/outfits/c002/主播定妆照2_4K_线稿.png",
       "sha256": "22dfd5e76e242e3b0b63c24acb7f612246b0eee2eb456c24a455e27fd61e9d0d",
       "bytes": 27767047,
