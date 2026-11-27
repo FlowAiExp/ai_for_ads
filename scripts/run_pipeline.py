@@ -28,6 +28,13 @@ SKILLS = ("ecommerce-hosts", "ecommerce-locations", "overseas-ecommerce-writer",
 
 
 def strict_json(text):
+    # Models commonly fence long JSON output in bare ``` blocks; strip only the
+    # fence lines. All content checks (duplicate keys, NaN, structure) still apply.
+    stripped = text.strip()
+    if stripped.startswith("```"):
+        lines = stripped.splitlines()
+        if len(lines) >= 2 and lines[-1].strip() == "```" and re.fullmatch(r"```[A-Za-z0-9_-]*", lines[0].strip()):
+            stripped = "\n".join(lines[1:-1]).strip()
     def pairs(items):
         result = {}
         for key, value in items:
@@ -38,7 +45,7 @@ def strict_json(text):
     def invalid(value):
         raise DshError("Non-finite JSON number: " + value)
     try:
-        return json.loads(text, object_pairs_hook=pairs, parse_constant=invalid)
+        return json.loads(stripped, object_pairs_hook=pairs, parse_constant=invalid)
     except ValueError as exc:
         raise DshError("Invalid JSON: " + str(exc)) from None
 
@@ -529,7 +536,7 @@ def main(argv=None):
         snapshot_images = []
         for index, image in enumerate(images, 1):
             destination = run_dir / "inputs" / f"{index:02d}-{image.name}"
-            destination.parent.mkdir(exist_ok=True)
+            destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(image, destination)
             snapshot_images.append(str(destination.relative_to(run_dir)))
         # The server is authoritative: persist the returned identity, never replace it later.

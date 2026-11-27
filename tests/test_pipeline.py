@@ -353,9 +353,13 @@ class PipelineTests(unittest.TestCase):
         require_previous({"steps": {"00": {"status": "completed"}}}, "01")
 
     def test_bad_json_is_not_silently_repaired(self):
-        for text in ['{"状态":"正常","状态":"不正常"}', '{"value":NaN}', '```json\n{}\n```']:
+        for text in ['{"状态":"正常","状态":"不正常"}', '{"value":NaN}', '{"a":1,}']:
             with self.assertRaises(DshError):
                 strict_json(text)
+        # Fenced JSON is unwrapped but still goes through every strict check.
+        self.assertEqual(strict_json('```json\n{"ok": 1}\n```'), {"ok": 1})
+        with self.assertRaises(DshError):
+            strict_json('```\n{"a":1,"a":2}\n```')
 
     def test_abnormal_results_block_downstream(self):
         self.assertEqual(validate_output("03", {"状态": "不正常", "阻断原因": ["缺编剧稿"]}), "blocked")
