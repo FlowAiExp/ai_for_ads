@@ -1,0 +1,406 @@
+import { promises as fs } from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { createHash, createHmac } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
+const exec = promisify(execFile);
+const sha = value => createHash('sha256').update(value).digest('hex');
+const homePath = value => path.resolve(value.replace(/^~(?=\/|$)/, os.homedir()));
+const TERMINAL = new Set(['succeeded', 'failed', 'cancelled', 'expired']);
+const BODY_LIMIT = 64 * 1024 * 1024;
+function requireValue(test, message) { if (!test) throw new Error(message); }
+async function readJSON(file) { return JSON.parse(await fs.readFile(file, 'utf8')); }
+async function exists(file) { try { await fs.access(file); return true; } catch { return false; } }
+async function save(file, value) {
+  await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  const temp = `${file}.${process.pid}.${Math.random().toString(16).slice(2)}.tmp`;
+  await fs.writeFile(temp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
+  await fs.rename(temp, file);
+}
+function publicError(error, key = '') {
+  let message = String(error?.message || error).slice(0, 1500);
+  if (key) message = message.split(key).join('[credential]');
+  return message.replace(/https?:\/\/[^\s"<>]+/g, '[url]');
+}
+// TOS presigned GET URL, signed locally with a long-lived read-only key.
+// Format verified against the official TOS test vector (docs 6427/129226):
+// X-Tos-SignedHeaders=host only, so any holder of the URL can GET it without
+// extra headers — which is what Seedance reference URLs require.
+export function tosPresignGetUrl({ ak, sk, bucket, key, region, endpoint, expires = 3600, now = new Date() }) {
+  requireValue(typeof ak === 'string' && ak && typeof sk === 'string' && sk, 'TOS signer credentials are required');
+  requireValue(typeof bucket === 'string' && bucket && typeof key === 'string' && key, 'TOS bucket and key are required');
+  requireValue(typeof region === 'string' && region, 'TOS region is required');
+  const host = `${bucket}.${String(endpoint).replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
+  const amzDate = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  const dateStamp = amzDate.slice(0, 8);
+  const encodeRfc3986 = value => encodeURIComponent(value)
+    .replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+  const canonicalQuery = [
+    ['X-Tos-Algorithm', 'TOS4-HMAC-SHA256'],
+    ['X-Tos-Credential', `${ak}/${dateStamp}/${region}/tos/request`],
+    ['X-Tos-Date', amzDate],
+    ['X-Tos-Expires', String(expires)],
+    ['X-Tos-SignedHeaders', 'host'],
+  ].map(([name, value]) => `${name}=${encodeRfc3986(value)}`).join('&');
+  const canonicalUri = '/' + key.split('/').map(encodeRfc3986).join('/');
+  const canonicalRequest = `GET\n${canonicalUri}\n${canonicalQuery}\nhost:${host}\n\nhost\nUNSIGNED-PAYLOAD`;
+  const stringToSign = `TOS4-HMAC-SHA256\n${amzDate}\n${dateStamp}/${region}/tos/request\n${sha(Buffer.from(canonicalRequest))}`;
+  const hmac = (keyBuffer, value) => createHmac('sha256', keyBuffer).update(value).digest();
+  const signingKey = hmac(hmac(hmac(hmac(Buffer.from(sk, 'utf8'), dateStamp), region), 'tos'), 'request');
+  const signature = createHmac('sha256', signingKey).update(stringToSign).digest('hex');
+  return `https://${host}${canonicalUri}?${canonicalQuery}&X-Tos-Signature=${signature}`;
+}
+export class VideoTasks {
+  constructor(ctx, config = {}, deps = {}) {
+    this.ctx = ctx;
+    this.config = config;
+    this.root = homePath(config.runsRoot || '~/.dsh/ads-video/runs');
+    this.cacheRoot = homePath(config.assetCacheRoot || '~/.dsh/ads-video/assets');
+    this.skillsRoot = homePath(config.skillRoot || '~/.dsh/skills');
+    this.fetch = deps.fetch || globalThis.fetch;
+    this.tos = deps.tos || (args => this.tosCLI(args));
+    this.resolveCredentials = deps.credentials || (() => this.credentials());
+    this.locks = new Map();
+  }
+  async credentials() {
+    // Read only the already-configured route; resolve the reference inside DSH.
+    const entry = this.ctx.configEditor.entries().find(e => e.options.id === 'llm-pi-ai' || /(?:^|\/)dsh-llm-pi-ai$/.test(e.options.name));
+    const route = entry?.options.config?.providers?.[this.config.provider || 'volcengine-ark'];
+    requireValue(route, 'DSH provider volcengine-ark is not configured');
+    requireValue(typeof route.apiKeyEnv === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(route.apiKeyEnv), 'DSH provider must name an apiKeyEnv credential reference');
+    const base = new URL(route.baseURL || 'https://ark.cn-beijing.volces.com/api/v3');
+    requireValue(base.protocol === 'https:' && !base.username && !base.password && !base.search && !base.hash, 'Invalid configured provider base URL');
+    const hit = await this.ctx.credentials.resolve(route.apiKeyEnv);
+    requireValue(hit?.value?.trim() && !/[\r\n]/.test(hit.value), 'DSH provider credential is not configured');
+    return { key: hit.value.trim(), base: base.href.replace(/\/$/, ''), ref: route.apiKeyEnv };
+  }
+  async tosSignerCredentials() {
+    const akRef = this.config.tosAkEnv || 'TOS_ACCESS_KEY_ID';
+    const skRef = this.config.tosSkEnv || 'TOS_SECRET_ACCESS_KEY';
+    const ak = ((await this.ctx.credentials.resolve(akRef))?.value || '').trim();
+    const sk = ((await this.ctx.credentials.resolve(skRef))?.value || '').trim();
+    requireValue(/^AKLT[A-Za-z0-9]+$/.test(ak) && sk.length >= 20 && !/[\r\n]/.test(sk),
+      `TOS signer credentials are not configured (refs ${akRef}/${skRef})`);
+    return { ak, sk };
+  }
+  async health() {
+    const credential = await this.resolveCredentials();
+    let tosSignerConfigured = false;
+    try { await this.tosSignerCredentials(); tosSignerConfigured = true; } catch { /* reported as false */ }
+    return { version: '0.3.1', credentialSource: 'dsh-provider', provider: this.config.provider || 'volcengine-ark', credentialConfigured: true,
+      credentialRef: credential.ref, model: this.config.videoModel || 'doubao-seedance-2-0-fast-260128', runsRoot: this.root,
+      skillRoot: this.skillsRoot, assetCacheRoot: this.cacheRoot, tosConfigured: Boolean(this.config.tosBucket),
+      tosSignerConfigured, bodyLimitBytes: BODY_LIMIT };
+  }
+  location(args) {
+    requireValue(/^ads-[a-f0-9]{16}$/.test(args?.runId || ''), 'Invalid runId');
+    requireValue(/^(?:00|04)-[a-z0-9-]{1,80}$/.test(args?.attemptId || ''), 'Invalid attemptId');
+    requireValue(typeof args.sessionId === 'string' && args.sessionId.length > 0 && args.sessionId.length < 200, 'Missing sessionId');
+    return path.join(this.root, args.runId, 'attempts', args.attemptId, 'server');
+  }
+  async bind(args) {
+    const dir = this.location(args);
+    const found = await this.ctx.sessionController.resolveAgent(args.sessionId);
+    requireValue(found && !('error' in found), 'DSH session not found');
+    const runState = path.join(this.root, args.runId, 'state.json');
+    if (await exists(runState)) requireValue((await readJSON(runState)).session_id === args.sessionId, 'Run/session mismatch');
+    const identity = path.join(dir, 'identity.json');
+    if (await exists(identity)) {
+      const old = await readJSON(identity);
+      requireValue(old.sessionId === args.sessionId && old.runId === args.runId, 'Video task identity mismatch');
+    } else await save(identity, { runId: args.runId, sessionId: args.sessionId, attemptId: args.attemptId });
+    return dir;
+  }
+  async exclusive(args, fn) {
+    const key = this.location(args);
+    requireValue(!this.locks.has(key), 'Video task is busy; query the same attempt later');
+    this.locks.set(key, true);
+    try { return await fn(await this.bind(args)); } finally { this.locks.delete(key); }
+  }
+  async upload(args) {
+    return this.exclusive(args, async dir => {
+      requireValue(/^product-\d{2}$/.test(args.assetId || ''), 'Invalid product asset id');
+      requireValue(['image/png', 'image/jpeg', 'image/webp'].includes(args.mediaType), 'Unsupported product image format');
+      requireValue(Number.isSafeInteger(args.total) && args.total > 0 && args.total < 30 * 1024 * 1024, 'Product image must be smaller than 30 MiB');
+      requireValue(Number.isSafeInteger(args.offset) && args.offset >= 0 && args.offset < args.total, 'Invalid upload offset');
+      requireValue(/^[a-f0-9]{64}$/.test(args.sha256 || '') && typeof args.data === 'string' && args.data.length <= 512 * 1024, 'Invalid upload chunk');
+      const chunk = Buffer.from(args.data, 'base64');
+      requireValue(chunk.length && chunk.toString('base64') === args.data && args.offset + chunk.length <= args.total, 'Invalid base64 upload');
+      const input = path.join(dir, 'inputs'); await fs.mkdir(input, { recursive: true, mode: 0o700 });
+      const metaFile = path.join(input, `${args.assetId}.json`);
+      if (await exists(metaFile)) {
+        const old = await readJSON(metaFile); requireValue(old.sha256 === args.sha256 && old.bytes === args.total, 'Uploaded asset is immutable');
+        return { complete: true, received: old.bytes, sha256: old.sha256 };
+      }
+      const part = path.join(input, `${args.assetId}.upload`);
+      const intent = path.join(input, `${args.assetId}.intent.json`);
+      const descriptor = { sha256: args.sha256, bytes: args.total, mediaType: args.mediaType };
+      if (await exists(intent)) requireValue(JSON.stringify(await readJSON(intent)) === JSON.stringify(descriptor), 'Upload identity changed');
+      else await save(intent, descriptor);
+      const size = await exists(part) ? (await fs.stat(part)).size : 0;
+      if (size > args.offset) {
+        const data = await fs.readFile(part);
+        requireValue(size >= args.offset + chunk.length && data.subarray(args.offset, args.offset + chunk.length).equals(chunk), 'Upload chunk conflicts');
+      } else {
+        requireValue(size === args.offset, `Upload offset must be ${size}`);
+        await fs.appendFile(part, chunk, { mode: 0o600 });
+      }
+      const received = (await fs.stat(part)).size;
+      if (received === args.total) {
+        requireValue(sha(await fs.readFile(part)) === args.sha256, 'Uploaded product checksum mismatch');
+        const filename = `${args.assetId}${args.mediaType === 'image/jpeg' ? '.jpg' : args.mediaType === 'image/webp' ? '.webp' : '.png'}`;
+        await fs.rename(part, path.join(input, filename));
+        await save(metaFile, { ...descriptor, assetId: args.assetId, file: `inputs/${filename}`, role: 'reference_image', source: 'client-upload' });
+      }
+      return { complete: received === args.total, received, sha256: args.sha256 };
+    });
+  }
+  async maskFaces(args) {
+    return this.exclusive(args, async dir => {
+      requireValue(args.attemptId.startsWith('00-'), 'Face processing belongs to stage 00');
+      requireValue(/^product-\d{2}$/.test(args.assetId || ''), 'Invalid product ID');
+      requireValue(Array.isArray(args.faces) && args.faces.length > 0 && args.faces.length <= 20 &&
+        args.faces.every(box => Array.isArray(box) && box.length === 4 && box.every(n => Number.isInteger(n) && n >= 0 && n <= 1000) && box[0] < box[2] && box[1] < box[3]), 'Invalid normalized face boxes');
+      const source = await readJSON(path.join(dir, 'inputs', `${args.assetId}.json`));
+      const target = path.join(dir, 'processed', `${args.assetId}.png`);
+      await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+      if (!(await exists(target))) {
+        const script = path.join(path.dirname(fileURLToPath(import.meta.url)), 'mask-faces.py');
+        await exec('python3', [script, path.join(dir, source.file), target, JSON.stringify(args.faces)], { timeout: 60000, maxBuffer: 1024 * 1024 });
+      }
+      const bytes = await fs.readFile(target);
+      const result = { assetId: args.assetId, faces: args.faces, sha256: sha(bytes), bytes: bytes.length, file: `processed/${args.assetId}.png` };
+      const record = path.join(dir, 'processed', `${args.assetId}.json`);
+      if (await exists(record)) requireValue(JSON.stringify(await readJSON(record)) === JSON.stringify(result), 'Face processing result changed');
+      else await save(record, result);
+      return result;
+    });
+  }
+  async readMaskedImage(args) {
+    const dir = await this.bind(args);
+    requireValue(args.attemptId.startsWith('00-') && /^product-\d{2}$/.test(args.assetId || ''), 'Invalid face processing identity');
+    const result = await readJSON(path.join(dir, 'processed', `${args.assetId}.json`));
+    requireValue(Number.isSafeInteger(args.offset) && args.offset >= 0 && args.offset <= result.bytes, 'Invalid read offset');
+    const handle = await fs.open(path.join(dir, result.file), 'r');
+    try {
+      const buffer = Buffer.alloc(Math.min(256 * 1024, result.bytes - args.offset));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, args.offset);
+      return { offset: args.offset, total: result.bytes, data: buffer.subarray(0, bytesRead).toString('base64'), sha256: result.sha256 };
+    } finally { await handle.close(); }
+  }
+  async skillAsset(skill, assetId, dir, label, role) {
+    // Installed server skill root is intentional: do not let client paths choose a repository override.
+    const base = await fs.realpath(path.join(this.skillsRoot, skill));
+    const manifest = await readJSON(path.join(base, 'assets.json'));
+    const asset = manifest.assets?.[assetId]; requireValue(asset?.file, `Missing installed skill asset: ${assetId}`);
+    const source = await fs.realpath(path.resolve(base, asset.file));
+    requireValue(source.startsWith(base + path.sep), 'Skill asset escapes installed skill root');
+    const bytes = await fs.readFile(source); const extension = path.extname(source).toLowerCase();
+    requireValue(!asset.sha256 || asset.sha256 === sha(bytes), `Installed skill asset checksum mismatch: ${assetId}`);
+    const mediaType = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.wav': 'audio/wav', '.mp3': 'audio/mpeg' }[extension];
+    requireValue(mediaType && (role === 'reference_image' ? mediaType.startsWith('image/') : mediaType.startsWith('audio/')), 'Unsupported skill media');
+    requireValue(bytes.length < (role === 'reference_audio' ? 15 : 30) * 1024 * 1024, 'Skill asset exceeds media size limit');
+    const file = `inputs/${label}${extension}`; await fs.mkdir(path.join(dir, 'inputs'), { recursive: true, mode: 0o700 });
+    await fs.writeFile(path.join(dir, file), bytes, { mode: 0o600 });
+    return { assetId, file, sha256: sha(bytes), bytes: bytes.length, mediaType, role, source: 'dsh-installed-skill', skill, sourcePath: source,
+      ...(asset.kind ? { kind: asset.kind } : {}), declaredHashMatches: true };
+  }
+  settings(input) {
+    requireValue(input && ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'].includes(input.ratio), 'Invalid video ratio');
+    requireValue(['480p', '720p'].includes(input.resolution) && Number.isInteger(input.duration) && input.duration >= 4 && input.duration <= 15 && typeof input.generate_audio === 'boolean', 'Invalid Seedance Fast settings');
+    return { ratio: input.ratio, resolution: input.resolution, duration: input.duration, generate_audio: input.generate_audio };
+  }
+  async prepare(args) {
+    return this.exclusive(args, async dir => {
+      const stateFile = path.join(dir, 'task.json');
+      requireValue(typeof args.director === 'string' && args.director.trim() && Buffer.byteLength(args.director) < 512 * 1024, 'Missing or oversized director script');
+      requireValue(typeof args.userPrompt === 'string' && args.userPrompt.trim() && Buffer.byteLength(args.userPrompt) < 128 * 1024, 'Missing or oversized user prompt');
+      requireValue(Array.isArray(args.creativeAssets) && args.creativeAssets.length >= 1 && args.creativeAssets.length <= 3, 'Missing creative asset selection');
+      requireValue(args.creativeAssets.every(x => x && ['ecommerce-hosts', 'ecommerce-locations'].includes(x.skill) &&
+        /^[ZPC]\d{3}(?:-[A-Z]\d{3})?-(?:look-image|voice-audio|room-image)$/.test(x.assetId) &&
+        ['host', 'voice', 'room'].includes(x.label) && ['reference_image', 'reference_audio'].includes(x.role)), 'Invalid creative asset selection');
+      requireValue(new Set(args.creativeAssets.map(x => x.label)).size === args.creativeAssets.length &&
+        args.creativeAssets.some(x => x.label === 'room'), 'Duplicate or missing creative asset role');
+      requireValue(Array.isArray(args.products) && args.products.length > 0 && args.products.length <= 7 && new Set(args.products).size === args.products.length && args.products.every(x => /^product-\d{2}$/.test(x)), 'Select 1-7 distinct uploaded product images');
+      const settings = this.settings(args.settings);
+      const requestHash = sha(JSON.stringify({ director: args.director, userPrompt: args.userPrompt, products: args.products, creativeAssets: args.creativeAssets, settings }));
+      if (await exists(stateFile)) {
+        const state = await readJSON(stateFile); requireValue(state.requestHash === requestHash, 'Attempt already prepared with different inputs');
+        return this.view(state);
+      }
+      const assets = [];
+      for (const item of args.creativeAssets) assets.push(await this.skillAsset(item.skill, item.assetId, dir, item.label, item.role));
+      for (const id of args.products) {
+        const asset = await readJSON(path.join(dir, 'inputs', `${id}.json`));
+        requireValue(sha(await fs.readFile(path.join(dir, asset.file))) === asset.sha256, 'Product snapshot checksum mismatch'); assets.push(asset);
+      }
+      const text = `【完整导演稿；本片创作依据】\n\n${args.director}\n\n【本次用户生成要求】\n\n${args.userPrompt}`;
+      await fs.writeFile(path.join(dir, 'system.md'), args.director, { mode: 0o600 });
+      await fs.writeFile(path.join(dir, 'user-prompt.txt'), args.userPrompt, { mode: 0o600 });
+      await fs.writeFile(path.join(dir, 'prompt.txt'), text, { mode: 0o600 });
+      await save(path.join(dir, 'assets.json'), assets);
+      const state = { runId: args.runId, sessionId: args.sessionId, attemptId: args.attemptId, requestHash, status: 'prepared',
+        provider: this.config.provider || 'volcengine-ark', model: this.config.videoModel || 'doubao-seedance-2-0-fast-260128',
+        settings, creativeAssets: args.creativeAssets, assets, createdAt: new Date().toISOString(), credentialSource: 'dsh-provider' };
+      await this.resolveCredentials(); // Check DSH credentials before any provider generation call.
+      await save(stateFile, state); return this.view(state);
+    });
+  }
+  view(state) {
+    return { ...state, serverManaged: true, ...(state.status === 'succeeded' ? { videoAvailable: Boolean(state.videoFile) } : {}) };
+  }
+  async tosCLI(args) {
+    const binary = homePath(this.config.veBinary || '~/.local/bin/ve');
+    try {
+      const { stdout } = await exec(binary, ['ve-tos-cli', '--auth-mode', 'unified', '--region', this.config.tosRegion || 'cn-beijing',
+        '--endpoint', this.config.tosEndpoint || 'https://tos-cn-beijing.volces.com', ...args], {
+        env: { ...process.env, VE_CALLER_TYPE: 'ai_agent', VE_CALLER_NAME: 'codex', VE_SKILL_NAME: 'volcengine-tosutil' },
+        timeout: 240000, maxBuffer: 4 * 1024 * 1024 });
+      const result = JSON.parse(stdout); requireValue(result.success !== false, 'TOS operation failed'); return result;
+    } catch { throw new Error('Server TOS operation failed; verify the server unified login, region, and bucket permissions'); }
+  }
+  async mediaURL(asset, dir) {
+    const bytes = await fs.readFile(path.join(dir, asset.file));
+    requireValue(sha(bytes) === asset.sha256, 'Prepared media snapshot changed');
+    let uri;
+    if (this.config.tosBucket) {
+      requireValue(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(this.config.tosBucket), 'Invalid server TOS bucket');
+      await fs.mkdir(this.cacheRoot, { recursive: true, mode: 0o700 });
+      const indexFile = path.join(this.cacheRoot, 'index.json');
+      const index = await exists(indexFile) ? await readJSON(indexFile) : { schema_version: 1, objects: {} };
+      uri = index.objects?.[asset.sha256]?.tos_uri;
+      if (uri) {
+        try { await this.tos(['stat', uri]); } catch { uri = undefined; }
+      }
+      if (!uri) {
+        uri = `tos://${this.config.tosBucket}/ai-for-ads/assets/${asset.sha256}/${path.basename(asset.file)}`;
+        await this.tos(['cp', path.join(dir, asset.file), uri, '--content-type', asset.mediaType, '--no-clobber']);
+        const head = await this.tos(['stat', uri]);
+        requireValue(Number(head.data?.headers?.['content-length']) === bytes.length, 'TOS upload size mismatch');
+        // Each object also has an immutable sidecar; index is a best-effort merged navigation cache.
+        await save(path.join(this.cacheRoot, `${asset.sha256}.json`), { sha256: asset.sha256, bytes: bytes.length, tos_uri: uri });
+        const latest = await exists(indexFile) ? await readJSON(indexFile) : { schema_version: 1, objects: {} };
+        latest.objects ||= {}; latest.objects[asset.sha256] = { sha256: asset.sha256, bytes: bytes.length, tos_uri: uri }; await save(indexFile, latest);
+      }
+      const { ak, sk } = await this.tosSignerCredentials();
+      const match = uri.match(/^tos:\/\/([^/]+)\/(.+)$/);
+      requireValue(match, 'Invalid TOS object URI');
+      const url = tosPresignGetUrl({
+        ak, sk, bucket: match[1], key: match[2],
+        region: this.config.tosRegion || 'cn-beijing',
+        endpoint: this.config.tosEndpoint || 'https://tos-cn-beijing.volces.com',
+        expires: 3600,
+      });
+      const response = await this.fetch(url, { signal: AbortSignal.timeout(45000), redirect: 'error' });
+      if (!response.ok) {
+        await response.body?.cancel().catch?.(() => {});
+        throw new Error(`Signed TOS URL is not anonymously readable (HTTP ${response.status}); refusing to submit instead of falling back to inline base64`);
+      }
+      requireValue(sha(Buffer.from(await response.arrayBuffer())) === asset.sha256, 'Signed TOS object checksum mismatch');
+      return { url, transport: 'tos-signed-url', tos_uri: uri };
+    }
+    throw new Error('tosBucket is not configured; inline-base64 transport was removed');
+  }
+  async providerRequest(method, suffix, body) {
+    const credential = await this.resolveCredentials();
+    let response;
+    try {
+      response = await this.fetch(`${credential.base}/contents/generations/tasks${suffix}`, { method, redirect: 'error',
+        headers: { Authorization: `Bearer ${credential.key}`, 'Content-Type': 'application/json' },
+        ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(120000) });
+    } catch { const error = new Error('Provider connection uncertain; do not resubmit this attempt'); error.uncertain = true; throw error; }
+    let value;
+    try { value = await response.json(); } catch { const error = new Error('Provider returned an unreadable response; submission outcome may be uncertain'); error.uncertain = true; throw error; }
+    if (!response.ok) {
+      const error = new Error(`Seedance HTTP ${response.status}: ${value.error?.code || 'provider-error'}: ${publicError({ message: value.error?.message || 'Request refused' }, credential.key)}`);
+      error.uncertain = response.status >= 500; error.providerCode = value.error?.code; throw error;
+    }
+    return value;
+  }
+  async submit(args) {
+    return this.exclusive(args, async dir => {
+      const file = path.join(dir, 'task.json'); const state = await readJSON(file);
+      if (state.taskId) return this.view(state);
+      requireValue(state.status === 'prepared', 'Attempt is not prepared; uncertain/failed submissions must not be resubmitted');
+      // Materializing references has no model generation side effect.
+      const content = []; const transports = [];
+      for (const asset of state.assets) {
+        const media = await this.mediaURL(asset, dir); const type = asset.role === 'reference_audio' ? 'audio_url' : 'image_url';
+        content.push({ type, [type]: { url: media.url }, role: asset.role });
+        transports.push({ assetId: asset.assetId, sha256: asset.sha256, transport: media.transport, ...(media.tos_uri ? { tos_uri: media.tos_uri } : {}) });
+      }
+      content.push({ type: 'text', text: await fs.readFile(path.join(dir, 'prompt.txt'), 'utf8') });
+      const request = { model: state.model, content, ...state.settings };
+      const bodyBytes = Buffer.byteLength(JSON.stringify(request));
+      requireValue(bodyBytes <= BODY_LIMIT, `Video request exceeds ${BODY_LIMIT} bytes; configure a working server TOS signer`);
+      await save(path.join(dir, 'submitted-inputs.json'), { assets: transports, settings: state.settings, model: state.model, bodyBytes,
+        promptSha256: sha(content.at(-1).text), credentialSource: 'dsh-provider', systemRoleSupported: false });
+      state.status = 'submission-unknown'; state.submittedAt = new Date().toISOString(); await save(file, state);
+      try {
+        const response = await this.providerRequest('POST', '', request);
+        requireValue(typeof response.id === 'string' && response.id.length > 0, 'Provider returned no task id; do not resubmit');
+        state.taskId = response.id; state.status = 'queued'; state.providerResponse = response; await save(file, state);
+      } catch (error) {
+        state.status = error.uncertain || !error.providerCode ? 'submission-unknown' : 'failed';
+        state.error = publicError(error); await save(file, state); throw new Error(state.error);
+      }
+      return this.view(state);
+    });
+  }
+  async status(args) {
+    return this.exclusive(args, async dir => {
+      const file = path.join(dir, 'task.json'); const state = await readJSON(file);
+      if (!state.taskId || TERMINAL.has(state.status)) return this.view(state);
+      const response = await this.providerRequest('GET', `/${encodeURIComponent(state.taskId)}`);
+      requireValue(['queued', 'running', ...TERMINAL].includes(response.status), 'Unknown provider task status');
+      state.status = response.status; state.providerResponse = response; state.checkedAt = new Date().toISOString();
+      if (response.error) state.error = { code: response.error.code, message: publicError(response.error) };
+      await save(file, state); return this.view(state);
+    });
+  }
+  async inspect(args) {
+    requireValue(typeof args.taskId === 'string' && /^cgt-[a-zA-Z0-9-]+$/.test(args.taskId), 'Invalid taskId');
+    // Read-only migration diagnostic: verify DSH provider access without creating a video.
+    return this.providerRequest('GET', `/${encodeURIComponent(args.taskId)}`);
+  }
+  async download(args) {
+    return this.exclusive(args, async dir => {
+      const file = path.join(dir, 'task.json'); const state = await readJSON(file);
+      requireValue(state.status === 'succeeded', 'Video is not successful yet');
+      const target = path.join(dir, 'generated', 'video.mp4');
+      if (!state.videoFile || !await exists(target)) {
+        const url = new URL(state.providerResponse?.content?.video_url);
+        requireValue(url.protocol === 'https:' && !url.username && !url.password, 'Missing provider output URL');
+        const response = await this.fetch(url, { redirect: 'error', signal: AbortSignal.timeout(180000) });
+        requireValue(response.ok && response.body, 'Video download failed');
+        await fs.mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
+        const part = target + '.part'; const handle = await fs.open(part, 'w', 0o600); const hash = createHash('sha256'); let size = 0;
+        try { for await (const chunk of response.body) { size += chunk.length; requireValue(size <= 512 * 1024 * 1024, 'Video too large'); hash.update(chunk); await handle.write(chunk); } }
+        finally { await handle.close(); }
+        requireValue(size > 0, 'Empty video output'); await fs.rename(part, target);
+        state.videoFile = 'generated/video.mp4'; state.videoBytes = size; state.videoSha256 = hash.digest('hex'); await save(file, state);
+      }
+      return { file: state.videoFile, bytes: state.videoBytes, sha256: state.videoSha256, taskId: state.taskId };
+    });
+  }
+  async readVideo(args) {
+    const dir = await this.bind(args); const state = await readJSON(path.join(dir, 'task.json'));
+    requireValue(state.status === 'succeeded' && state.videoFile, 'Video not downloaded');
+    requireValue(Number.isSafeInteger(args.offset) && args.offset >= 0 && args.offset <= state.videoBytes, 'Invalid video offset');
+    const handle = await fs.open(path.join(dir, 'generated/video.mp4'), 'r');
+    try {
+      const buffer = Buffer.alloc(Math.min(256 * 1024, state.videoBytes - args.offset));
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, args.offset);
+      return { offset: args.offset, total: state.videoBytes, data: buffer.subarray(0, bytesRead).toString('base64'), sha256: state.videoSha256 };
+    } finally { await handle.close(); }
+  }
+  async handle(method, args) {
+    const routes = { 'video/health': () => this.health(), 'video/upload': () => this.upload(args),
+      'video/mask': () => this.maskFaces(args), 'video/read-mask': () => this.readMaskedImage(args), 'video/prepare': () => this.prepare(args),
+      'video/submit': () => this.submit(args), 'video/status': () => this.status(args), 'video/download': () => this.download(args),
+      'video/read': () => this.readVideo(args), 'video/inspect': () => this.inspect(args) };
+    requireValue(routes[method], 'Unknown video method'); return routes[method]();
+  }
+}

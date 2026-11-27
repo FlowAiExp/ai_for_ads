@@ -1,0 +1,662 @@
+#!/usr/bin/env python3
+"""Run exactly one ads-video stage through an existing DSH Web service."""
+from __future__ import annotations
+
+import argparse
+import fcntl
+import getpass
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import time
+import uuid
+import urllib.parse
+from contextlib import contextmanager
+from pathlib import Path
+
+from dsh_web import DEFAULT_URL, DshError, DshWeb
+from input_stage import materialize_images
+from production import effective_production, locked_production, validate_writer_speech, video_settings
+from video_stage import collect_video, prepare_video, submit_video
+
+ROOT = Path(__file__).resolve().parents[1]
+PE_NAMES = {"00": "00_客户资料整理元提示词.md", "01": "01_商品理解元提示词.md", "02": "02_海外电商带货编剧元提示词.md", "03": "03_海外电商带货导演元提示词.md"}
+SKILLS = ("ecommerce-hosts", "ecommerce-locations", "overseas-ecommerce-writer", "overseas-ecommerce-director")
+
+
+def strict_json(text):
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise DshError("Duplicate JSON key: " + key)
+            result[key] = value
+        return result
+    def invalid(value):
+        raise DshError("Non-finite JSON number: " + value)
+    try:
+        return json.loads(text, object_pairs_hook=pairs, parse_constant=invalid)
+    except ValueError as exc:
+        raise DshError("Invalid JSON: " + str(exc)) from None
+
+
+def read_json(path):
+    return strict_json(path.read_text(encoding="utf-8"))
+
+
+CUSTOMER_SECTIONS = ("图片文字", "商品资料", "创作要求", "客户表达重点", "创作参考", "疑点与冲突")
+
+
+def customer_sources(original):
+    """Separate the three current channels; map old case fields without changing snapshots."""
+    current = {"创作要求", "商品详情", "补充文件"}
+    legacy = {"客户要求", "客户输入文本", "补充资料文本"}
+    if current.intersection(original) and legacy.intersection(original):
+        raise DshError("Do not mix current and legacy customer fields")
+    if "客户要求" in original and {"客户输入文本", "补充资料文本"}.intersection(original):
+        raise DshError("Do not mix 客户要求 with other legacy customer fields")
+    creative = original.get("创作要求", original.get("客户输入文本", original.get("客户要求", "")))
+    product = original.get("商品详情", "")
+    documents = original.get("补充文件", original.get("补充资料文本", []))
+    if not isinstance(creative, str) or not isinstance(product, str) or not isinstance(documents, list):
+        raise DshError("创作要求 and 商品详情 must be text; 补充文件 must be a list")
+    sources = set()
+    for item in documents:
+        if (not isinstance(item, dict) or set(item) != {"来源", "文本"} or
+                not isinstance(item["来源"], str) or not item["来源"].strip() or
+                not isinstance(item["文本"], str) or not item["文本"].strip() or
+                item["来源"] in sources):
+            raise DshError("Each 补充文件 item needs unique 来源 and nonempty 文本")
+        sources.add(item["来源"])
+    return {"创作要求": creative, "商品详情": product, "补充文件": documents}
+
+
+def ensure_locked_snapshot(state, original):
+    """Keep a run's source input stable across stages."""
+    if state.get("input_sha256") is not None and input_fingerprint(original) != state["input_sha256"]:
+        raise DshError("Run input differs from the initialized snapshot; initialize a new run")
+    fixed = state.get("locked_production")
+    if fixed is not None and locked_production(original["制作参数"]) != fixed:
+        raise DshError("Nine locked production settings differ from the initialized run")
+
+
+def input_fingerprint(original):
+    payload = json.dumps(original, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def customer_brief(result):
+    brief = result.get("客户信息整理")
+    if not isinstance(brief, dict) or set(brief) != set(CUSTOMER_SECTIONS):
+        raise DshError("Stage 00 must return complete 客户信息整理")
+    for section in CUSTOMER_SECTIONS:
+        if not isinstance(brief[section], list):
+            raise DshError("Stage 00 section must be a list: " + section)
+    for item in brief["图片文字"]:
+        if (not isinstance(item, dict) or set(item) != {"index", "文本", "读取置信度"} or
+                type(item["index"]) is not int or item["index"] < 1 or
+                not isinstance(item["文本"], str) or not item["文本"].strip() or
+                item["读取置信度"] not in {"高", "中", "低"}):
+            raise DshError("Invalid stage-00 image text entry")
+    for section in ("商品资料", "创作要求", "客户表达重点", "疑点与冲突"):
+        for item in brief[section]:
+            if (not isinstance(item, dict) or set(item) != {"内容", "来源"} or
+                    any(not isinstance(item[key], str) or not item[key].strip() for key in ("内容", "来源"))):
+                raise DshError("Invalid stage-00 entry in " + section)
+    for item in brief["创作参考"]:
+        if (not isinstance(item, dict) or set(item) != {"来源", "原文", "借鉴范围", "固定内容"} or
+                any(not isinstance(item[key], str) for key in ("来源", "原文", "借鉴范围")) or
+                not item["来源"].strip() or not item["原文"].strip() or
+                not isinstance(item["固定内容"], list) or
+                any(not isinstance(value, str) or not value.strip() for value in item["固定内容"])):
+            raise DshError("Invalid stage-00 creative reference")
+    return brief
+
+
+def validate_customer_provenance(brief, original, image_count):
+    sources = customer_sources(original)
+    allowed = {"商品图:" + str(index) for index in range(1, image_count + 1)}
+    for key in ("创作要求", "商品详情"):
+        if sources[key].strip():
+            allowed.add(key)
+    allowed.update("补充文件:" + item["来源"] for item in sources["补充文件"])
+    for item in brief["图片文字"]:
+        if item["index"] > image_count:
+            raise DshError("Stage 00 cited a nonexistent product image")
+    for section in ("商品资料", "创作要求", "客户表达重点", "疑点与冲突", "创作参考"):
+        # Empty optional text fields can be cited to describe missing information,
+        # but cannot support product facts, customer requests or references.
+        section_sources = allowed | {"创作要求", "商品详情"} if section == "疑点与冲突" else allowed
+        for item in brief[section]:
+            if item["来源"] not in section_sources:
+                raise DshError("Stage 00 cited an unknown source in " + section + ": " + item["来源"])
+
+
+
+def load_case(path):
+    path = path.resolve(strict=True)
+    spec = read_json(path)
+    if not isinstance(spec, dict) or set(spec) != {"input", "images"} or not isinstance(spec["images"], list) or not spec["images"]:
+        raise DshError("Case must contain input and a nonempty images list")
+    def resource(value):
+        if not isinstance(value, str) or not value:
+            raise DshError("Case resource paths must be nonempty strings")
+        candidate = (path.parent / value).resolve(strict=True)
+        if path.parent not in candidate.parents or not candidate.is_file():
+            raise DshError("Case resources must be files inside the case directory")
+        return candidate
+    return resource(spec["input"]), [resource(value) for value in spec["images"]]
+
+
+def prepare_workspace(run_dir, url, server_cwd=None):
+    workspace = run_dir / "workspace"
+    workspace.mkdir(mode=0o700)
+    (workspace / ".tmp").mkdir(mode=0o700)
+    note = "本目录是当前任务专用工作区。所有草稿、临时脚本、检查输出写入本目录或 .tmp/。不要向项目根目录、case输入目录或skill源码写入运行结果。参考资料可按需只读。\n"
+    (workspace / "AGENTS.md").write_text(note, encoding="utf-8")
+    if server_cwd:
+        if not server_cwd.startswith("/"):
+            raise DshError("--server-cwd must be an absolute, task-specific server workspace")
+        return server_cwd
+    if urllib.parse.urlsplit(url).hostname not in {"localhost", "127.0.0.1", "::1"}:
+        raise DshError("Remote DSH requires --server-cwd pointing to a dedicated workspace created on that server")
+    return str(workspace.resolve())
+
+
+def write_run_index(run_dir, state):
+    lines = ["# 运行导航", "", "run_id: `" + state["run_id"] + "`", "", "DSH session_id: `" + state.get("session_id", "") + "`", "",
+             "[任务状态](state.json) · [原始输入快照](input.json) · [输入素材](inputs/) · [模型工作区](workspace/) · [报告](reports/)", "",
+             "| 阶段 | 状态 | 尝试目录 | 结果 |", "| --- | --- | --- | --- |"]
+    for stage, item in sorted(state.get("steps", {}).items()):
+        attempt = item.get("attempt", "")
+        result = item.get("result", "")
+        attempt_link = f"[查看]({attempt}/)" if attempt else "—"
+        result_link = f"[结果]({result})" if result else "—"
+        lines.append(f"| {stage} | {item.get('status', '')} | {attempt_link} | {result_link} |")
+    for item in state.get("video_history", []):
+        attempt = item.get("attempt", "")
+        result = item.get("result", "")
+        attempt_link = f"[查看]({attempt}/)" if attempt else "—"
+        result_link = f"[结果]({result})" if result else "—"
+        lines.append(f"| 04 历史 | {item.get('status', '')} | {attempt_link} | {result_link} |")
+    for stage, filename in [("03", "director.md")]:
+        item = state.get("steps", {}).get(stage, {})
+        relative = Path(item.get("attempt", ".")) / filename
+        if (run_dir / relative).is_file():
+            lines += ["", f"[可读导演稿]({relative.as_posix()})"]
+    input_step = state.get("steps", {}).get("00", {})
+    if input_step.get("status") == "completed":
+        relative = Path(input_step["attempt"]) / "image-manifest.json"
+        if (run_dir / relative).is_file():
+            lines += ["", f"[有效商品图清单]({relative.as_posix()})"]
+    video_step = state.get("steps", {}).get("04", {})
+    if video_step.get("status") == "completed":
+        for video in sorted((run_dir / video_step.get("attempt", ".") / "generated").glob("*.mp4")):
+            lines += ["", f"[最终视频]({video.relative_to(run_dir).as_posix()})"]
+    lines += ["", "attempts/ 保留成功与失败尝试；state.json 指向当前采用的尝试。历史快照中的旧路径保留原始证据，不代表当前源码目录。", ""]
+    (run_dir / "README.md").write_text("\n".join(lines), encoding="utf-8")
+
+
+def load_stage_models(path, provider=None, model=None, reasoning_effort=None):
+    schedule = read_json(path)
+    if not isinstance(schedule, dict) or set(schedule) != set(PE_NAMES):
+        raise DshError("Stage-model configuration must contain exactly 00, 01, 02 and 03")
+    for stage, selection in schedule.items():
+        if not isinstance(selection, dict) or set(selection) != {"provider", "model", "reasoning_effort"}:
+            raise DshError("Invalid model configuration for stage " + stage)
+        for key, value in selection.items():
+            if not isinstance(value, str) or not value.strip():
+                raise DshError("Model selection values must be nonempty strings")
+        for key, override in [("provider", provider), ("model", model), ("reasoning_effort", reasoning_effort)]:
+            if override is not None:
+                if not override.strip():
+                    raise DshError("Model selection overrides must not be blank")
+                selection[key] = override
+    return schedule
+
+
+def model_for_stage(state, stage):
+    # Preserve existing runs that were created with one uniform selection.
+    if "stage_models" not in state:
+        return {key: state[key] for key in ("provider", "model", "reasoning_effort")}
+    return dict(state["stage_models"][stage])
+
+
+def require_available_models(catalog, schedule):
+    available = {(group["id"], model["id"]) for group in catalog["groups"] for model in group["models"]}
+    for stage, selection in schedule.items():
+        if (selection["provider"], selection["model"]) not in available:
+            raise DshError(f"Stage {stage} model is unavailable on this DSH Web server: {selection['provider']} / {selection['model']}")
+
+
+def select_stage_model(client, state, stage):
+    selected = model_for_stage(state, stage)
+    expected = {"provider": selected["provider"], "model": selected["model"], "reasoningEffort": selected["reasoning_effort"]}
+    reply = client.rpc("model", {"sessionId": state["session_id"], **expected}, channel="ads-video")
+    if reply.get("selected") != expected:
+        raise DshError("Server model-selection acknowledgement mismatch")
+    return selected
+
+
+def save_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_name(path.name + ".tmp-" + uuid.uuid4().hex)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(value, stream, ensure_ascii=False, indent=2, allow_nan=False)
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(temp, path)
+    if path.name == "state.json" and isinstance(value, dict) and "run_id" in value:
+        write_run_index(path.parent, value)
+
+
+@contextmanager
+def locked(run_dir):
+    with (run_dir / ".lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise DshError("Another client is operating this run") from None
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def reject_null(value):
+    if value is None:
+        raise DshError("Stage output contains null")
+    if isinstance(value, dict):
+        for item in value.values():
+            reject_null(item)
+    elif isinstance(value, list):
+        for item in value:
+            reject_null(item)
+
+
+def validate_output(stage, value):
+    if not isinstance(value, dict):
+        raise DshError("Stage output must be one JSON object")
+    reject_null(value)
+    if stage == "00":
+        if set(value) != {"状态", "问题", "images", "客户信息整理"} or not isinstance(value["images"], list):
+            raise DshError("Stage 00 must return 状态, 问题, images and 客户信息整理")
+        customer_brief(value)
+        if value["状态"] == "不正常":
+            if value["images"] != [] or not isinstance(value["问题"], list) or not value["问题"] or not all(isinstance(x, str) and x.strip() for x in value["问题"]):
+                raise DshError("Stage 00 conflict must give reasons and no image boxes")
+            return "blocked"
+        if value["状态"] != "正常" or value["问题"] != []:
+            raise DshError("Stage 00 normal output must have no problems")
+        return "completed"
+    if stage in {"01", "02"} and value.get("状态") not in {"正常", "不正常"}:
+        raise DshError("Stage output is missing a valid 状态")
+    if value.get("状态") == "不正常":
+        reasons = value.get("问题" if stage == "01" else "阻断原因")
+        if not isinstance(reasons, list) or not reasons or not all(isinstance(x, str) and x.strip() for x in reasons):
+            raise DshError("Abnormal output must contain concrete blocking reasons")
+        return "blocked"
+    if stage == "01":
+        expected = {"状态", "商品", "资料概况", "外观约束", "未经确认应避免", "问题"}
+        if set(value) != expected or not isinstance(value["商品"], dict) or value["问题"] != []:
+            raise DshError("Product output does not match the stage-01 envelope")
+        for key in ["名称", "领域", "具体类别", "识别依据", "详细描述"]:
+            if not isinstance(value["商品"].get(key), str) or not value["商品"][key].strip():
+                raise DshError("Missing required product content: " + key)
+    elif stage == "02":
+        for key in ["本片创作基础", "制作参数调整", "卖点与表达方式", "剧情设计", "口播字幕与配时", "详细分镜", "编剧提醒"]:
+            if not isinstance(value.get(key), dict):
+                raise DshError("Missing writer section: " + key)
+        base = value["本片创作基础"]
+        if any(not isinstance(base.get(key), dict) for key in ("主播", "基础穿搭", "场地")):
+            raise DshError("Writer creative foundation is incomplete")
+        host, outfit, location = (base[key] for key in ("主播", "基础穿搭", "场地"))
+        if host.get("是否启用") not in {"是", "否"} or outfit.get("是否启用") not in {"是", "否"}:
+            raise DshError("Writer host/outfit activation is invalid")
+        host_id, outfit_id = host.get("编号", ""), outfit.get("编号", "")
+        if host["是否启用"] == "是" and (not isinstance(host_id, str) or not re.fullmatch(r"Z\d{3}", host_id)):
+            raise DshError("Writer enabled host without a valid ID")
+        if outfit["是否启用"] == "是" and (host["是否启用"] != "是" or not isinstance(outfit_id, str) or not re.fullmatch(r"C\d{3}", outfit_id) or outfit.get("归属主播编号") != host_id):
+            raise DshError("Writer outfit does not belong to the enabled host")
+        if location.get("选择来源") not in {"客户指定", "自动匹配", "创作补充"}:
+            raise DshError("Writer location source is invalid")
+        location_id = location.get("编号", "")
+        if location["选择来源"] == "创作补充":
+            if location_id != "":
+                raise DshError("New writer location must not claim an installed ID")
+        elif not isinstance(location_id, str) or not re.fullmatch(r"P\d{3}", location_id):
+            raise DshError("Writer installed location ID is invalid")
+        if not isinstance(value["口播字幕与配时"].get("口播全文"), str):
+            raise DshError("Writer 口播全文 must be text")
+        shots = value["详细分镜"].get("镜头列表")
+        if not isinstance(shots, list) or not shots or not all(isinstance(shot, dict) for shot in shots):
+            raise DshError("Writer output has no shots")
+    elif stage == "03":
+        if set(value) != {"详细分镜剧本", "创作资产补充建议"} or not isinstance(value["详细分镜剧本"], str) or not value["详细分镜剧本"].strip() or not isinstance(value["创作资产补充建议"], list):
+            raise DshError("Director output does not match the stage-03 envelope")
+    return "completed"
+
+
+def stage_input(stage, original, results):
+    sources = customer_sources(original) if stage in {"00", "01"} else None
+    if stage == "00":
+        return {**sources, "制作参数": locked_production(original["制作参数"])}
+    if stage == "01":
+        return {**sources, "客户信息整理": customer_brief(results["00"])}
+    if stage == "02":
+        allowed = ["制作参数", "客户指定主播", "客户指定主播基础穿搭", "场地名字", "编剧名字", "剧情构想数量", "主播 skill", "场地 skill", "编剧 skill"]
+        value = {key: original[key] for key in allowed if key in original}
+        value["客户信息整理"] = customer_brief(results["00"])
+        value["商品理解"] = results["01"]
+        return value
+    value = {"制作参数": results.get("有效制作参数", original["制作参数"]), "商品理解": results["01"], "编剧稿": results["02"],
+             "主播 skill": original.get("主播 skill", "ecommerce-hosts"),
+             "场地 skill": original.get("场地 skill", "ecommerce-locations"),
+             "导演 skill": original.get("导演 skill", "overseas-ecommerce-director")}
+    return value
+
+
+def events_of(page):
+    return [row["event"] for row in page.get("records", []) if row.get("type") == "event"]
+
+
+def latest_text(records):
+    # session/wait deliberately returns newest-first messages.
+    for record in records:
+        event = record.get("event", {})
+        data = event.get("data", {})
+        content = data.get("message", data).get("content", [])
+        text = "".join(block.get("text", "") for block in content if block.get("type") == "text")
+        if text.strip():
+            return text
+    return ""
+
+
+def get_history(client, session_id, after_seq):
+    request = {"address": {"kind": "session", "sessionId": session_id}, "maxMessages": 50}
+    events = []
+    while True:
+        page = client.request("session/events", request)
+        batch = events_of(page)
+        events = batch + events
+        if not page.get("hasMore") or not batch or batch[0]["seq"] <= after_seq:
+            break
+        before = batch[0]["seq"]
+        if before >= request.get("beforeSeq", before + 1):
+            raise DshError("History cursor made no progress")
+        request["beforeSeq"] = before
+    return [event for event in events if event["seq"] > after_seq]
+
+
+def require_previous(state, stage):
+    for previous in PE_NAMES:
+        if previous >= stage:
+            break
+        if previous == "00" and state.get("layout_version", 2) < 3:
+            continue
+        if state["steps"].get(previous, {}).get("status") != "completed":
+            raise DshError(f"Stage {previous} must complete successfully before {stage}")
+
+
+def wait_and_save(client, run_dir, state, stage, seconds):
+    step = state["steps"][stage]
+    attempt = run_dir / step["attempt"]
+    deadline = time.monotonic() + seconds
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            print("等待期限已到，DSH 任务可能仍在运行。使用 collect 继续查询，不要重复运行。")
+            return
+        reply = client.request("session/wait", {"sessionId": state["session_id"], "afterSeq": step["after_seq"],
+                               "timeoutMs": max(1, int(min(15, remaining) * 1000)), "maxMessages": 50}, timeout=25)
+        save_json(attempt / "wait.json", reply)
+        if reply["reason"] == "timeout":
+            print(f"阶段 {stage} 仍在运行……", flush=True)
+            continue
+        if reply["reason"] == "input-required":
+            print("DSH 正等待人工输入或审批。请到 Web 会话处理，再使用 collect。")
+            return
+        if reply["reason"] != "idle":
+            raise DshError("Unknown DSH wait outcome")
+        history = get_history(client, state["session_id"], step["after_seq"])
+        save_json(attempt / "events.json", history)
+        text = latest_text(reply["output"]["records"])
+        (attempt / "raw.txt").write_text(text, encoding="utf-8")
+        endings = [event for event in history if event["type"] == "turn/end"]
+        finish = endings[-1]["data"].get("reason", {}).get("kind") if endings else None
+        step["finish_reason"] = finish
+        try:
+            if finish != "completed":
+                raise DshError(f"DSH did not complete this turn: {finish}; original output was preserved")
+            value = strict_json(text)
+            step["status"] = validate_output(stage, value)
+            if stage == "00":
+                validate_customer_provenance(customer_brief(value), read_json(run_dir / "input.json"), len(state["images"]))
+            save_json(attempt / "result.json", value)
+            step["result"] = str((attempt / "result.json").relative_to(run_dir))
+            if stage == "00" and step["status"] == "completed":
+                materialize_images(client, run_dir, state, attempt, {"images": value["images"]}, save_json)
+            if stage == "02" and step["status"] == "completed":
+                original = read_json(run_dir / "input.json")["制作参数"]
+                effective = effective_production(original, value["制作参数调整"])
+                settings = video_settings(effective)
+                if state.get("video_settings") and settings != state["video_settings"]:
+                    raise DshError("Writer changed locked video settings")
+                validate_writer_speech(effective, value)
+                relative = attempt / "effective-production.json"
+                save_json(relative, effective)
+                step["effective_production"] = str(relative.relative_to(run_dir))
+            if stage == "03" and step["status"] == "completed":
+                (attempt / "director.md").write_text(value["详细分镜剧本"], encoding="utf-8")
+            step.pop("error", None)
+        except DshError as exc:
+            step["status"] = "failed"
+            step["error"] = str(exc)
+            save_json(run_dir / "state.json", state)
+            raise
+        save_json(run_dir / "state.json", state)
+        print(f"阶段 {stage}: {step['status']}\n原始回复：{attempt / 'raw.txt'}\n结构化结果：{attempt / 'result.json'}")
+        print(text)
+        return
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--url", default=DEFAULT_URL)
+    parser.add_argument("--cookies", type=Path, default=ROOT / ".local" / "dsh" / "cookies.txt")
+    commands = parser.add_subparsers(dest="command", required=True)
+    login = commands.add_parser("login")
+    login.add_argument("--link-file", type=Path, help="Private file containing the login link; never pass tokens on argv")
+    commands.add_parser("doctor")
+    init = commands.add_parser("init")
+    init.add_argument("--case", type=Path, help="Reusable case manifest: cases/<name>/case.json")
+    init.add_argument("--input", type=Path)
+    init.add_argument("--image", action="append", type=Path)
+    init.add_argument("--server-cwd", help="Remote task-specific workspace; local default: runs/<run_id>/workspace")
+    init.add_argument("--stage-models", type=Path, default=ROOT / "config" / "stage_models.json")
+    init.add_argument("--provider", help="Override the provider for all three stages")
+    init.add_argument("--model", help="Override the model for all three stages")
+    init.add_argument("--reasoning-effort", help="Override the reasoning effort for all three stages")
+    for command in ["run", "collect", "show"]:
+        sub = commands.add_parser(command)
+        sub.add_argument("run_id")
+        if command != "show":
+            sub.add_argument("stage", choices=[*PE_NAMES, "04"])
+            sub.add_argument("--wait", type=float, default=600)
+        if command == "run":
+            sub.add_argument("--retry", action="store_true", help="Explicitly retry a terminal failed/blocked step")
+    prepare = commands.add_parser("prepare")
+    prepare.add_argument("run_id")
+    prepare.add_argument("stage", choices=["04"])
+    prepare.add_argument("--product-index", type=int, action="append", help="1-based product image index; repeat for each selected product image (required)")
+    prepare.add_argument("--user-prompt-file", type=Path, default=ROOT / "prompts" / "v2" / "04_视频生成用户提示词.md")
+    args = parser.parse_args(argv)
+    client = DshWeb(args.url, args.cookies)
+    if args.command == "login":
+        link = args.link_file.read_text().strip() if args.link_file else getpass.getpass("DSH 登录链接或 token（不回显）：")
+        client.login(link)
+        print("已认证，登录凭证保存在本机私有文件中。")
+        return
+    if args.command == "doctor":
+        catalog = client.rpc("session/modelCatalog", {})
+        health = client.rpc("health", {}, channel="ads-video")
+        video_health = client.rpc("video/health", {}, channel="ads-video")
+        video_summary = {key: video_health.get(key) for key in
+                         ("version", "provider", "credentialConfigured", "model", "tosConfigured", "tosSignerConfigured", "bodyLimitBytes")}
+        print(json.dumps({"url": client.base, "stage_plugin": health, "video_plugin": video_summary,
+                          "providers": [{"id": group["id"], "models": [model["id"] for model in group["models"]]} for group in catalog["groups"]]}, ensure_ascii=False, indent=2))
+        return
+    if args.command == "init":
+        if args.case:
+            if args.input or args.image:
+                raise DshError("Use --case or --input/--image, not both")
+            args.input, args.image = load_case(args.case)
+        if not args.input or not args.image:
+            raise DshError("Provide --case or --input plus at least one --image")
+        if args.server_cwd is None and urllib.parse.urlsplit(client.base).hostname not in {"localhost", "127.0.0.1", "::1"}:
+            raise DshError("Remote DSH requires a dedicated --server-cwd")
+        original = read_json(args.input)
+        if not isinstance(original, dict) or not isinstance(original.get("制作参数"), dict):
+            raise DshError("Input must contain 制作参数")
+        customer_sources(original)
+        settings = video_settings(original["制作参数"])
+        fixed = locked_production(original["制作参数"])
+        images = [image.resolve(strict=True) for image in args.image]
+        schedule = load_stage_models(args.stage_models, args.provider, args.model, args.reasoning_effort)
+        catalog = client.rpc("session/modelCatalog", {})
+        require_available_models(catalog, schedule)
+        client.rpc("health", {}, channel="ads-video")
+        run_id = "ads-" + uuid.uuid4().hex[:16]
+        run_dir = ROOT / "runs" / run_id
+        run_dir.mkdir(parents=True, mode=0o700)
+        server_cwd = prepare_workspace(run_dir, client.base, args.server_cwd)
+        (run_dir / "reports").mkdir()
+        save_json(run_dir / "input.json", original)
+        snapshot_images = []
+        for index, image in enumerate(images, 1):
+            destination = run_dir / "inputs" / f"{index:02d}-{image.name}"
+            destination.parent.mkdir(exist_ok=True)
+            shutil.copyfile(image, destination)
+            snapshot_images.append(str(destination.relative_to(run_dir)))
+        # The server is authoritative: persist the returned identity, never replace it later.
+        created = client.request("session/create", {"cwd": server_cwd, "sessionId": run_id})
+        state = {"run_id": run_id, "session_id": created["sessionId"], "url": client.base,
+                 "server_cwd": server_cwd, "layout_version": 4, "stage_models": schedule,
+                 "video_settings": settings, "locked_production": fixed, "input_sha256": input_fingerprint(original),
+                 "images": snapshot_images, "steps": {}}
+        save_json(run_dir / "state.json", state)
+        # Native selectModel also saves the deployment default. This endpoint
+        # changes only our task's Session and leaves other Web users unchanged.
+        select_stage_model(client, state, "00")
+        skills = client.request("skills/list", {"sessionId": state["session_id"]})
+        save_json(run_dir / "skills.json", skills)
+        missing = set(SKILLS) - {skill["name"] for skill in skills["skills"]}
+        if missing:
+            raise DshError("DSH did not discover required skills: " + ", ".join(sorted(missing)))
+        print(f"run_id: {run_id}\nsession_id: {state['session_id']}\n未执行模型。下一步：run {run_id} 00")
+        return
+    if not re.fullmatch(r"ads-[a-f0-9]{16}", args.run_id):
+        raise DshError("Invalid run_id")
+    run_dir = ROOT / "runs" / args.run_id
+    if not (run_dir / "state.json").is_file():
+        raise DshError("Run not found")
+    if args.command == "show":
+        print(json.dumps(read_json(run_dir / "state.json"), ensure_ascii=False, indent=2))
+        return
+    with locked(run_dir):
+        state = read_json(run_dir / "state.json")
+        if state["url"] != client.base:
+            raise DshError("This run belongs to a different DSH server")
+        ensure_locked_snapshot(state, read_json(run_dir / "input.json"))
+        if args.command == "prepare":
+            require_previous(state, "04")
+            prepare_video(client, ROOT, run_dir, state, args.product_index,
+                          args.user_prompt_file.resolve(strict=True), save_json)
+            return
+        if not 0 < args.wait <= 86400:
+            raise DshError("--wait must be between 0 and 86400 seconds")
+        stage = args.stage
+        if stage == "00" and state.get("layout_version", 2) < 3:
+            raise DshError("Stage 00 is available only in newly initialized runs")
+        require_previous(state, stage)
+        if stage == "04":
+            if args.command == "collect":
+                collect_video(client, run_dir, state, save_json)
+            else:
+                submit_video(client, run_dir, state, save_json)
+            return
+        previous = state["steps"].get(stage)
+        if args.command == "collect":
+            if not previous or previous["status"] not in {"submitted", "submission-unknown"}:
+                raise DshError("There is no pending submission to collect")
+            wait_and_save(client, run_dir, state, stage, args.wait)
+            return
+        if previous:
+            if previous["status"] in {"submitted", "submission-unknown"}:
+                raise DshError("Submission may still be running; use collect instead")
+            if previous["status"] == "completed" or not args.retry:
+                raise DshError("This stage already ran; failed/blocked stages require explicit --retry")
+        if any(key > stage for key in state["steps"]):
+            raise DshError("Later stages already exist; initialize a new run for upstream revisions")
+        server_state = client.request("session/state", {"sessionId": state["session_id"]})
+        if server_state["running"] or server_state.get("pendingInput") or server_state.get("queue"):
+            raise DshError("Session is busy or awaiting input; handle it in DSH Web first")
+        selection = select_stage_model(client, state, stage)
+        print(f"阶段 {stage} 使用 {selection['provider']} / {selection['model']}，推理等级 {selection['reasoning_effort']}", flush=True)
+        original = read_json(run_dir / "input.json")
+        results = {key: read_json(run_dir / item["result"]) for key, item in state["steps"].items() if item["status"] == "completed"}
+        if stage == "03":
+            effective_path = state["steps"]["02"].get("effective_production")
+            if state.get("layout_version", 2) >= 4 and not effective_path:
+                raise DshError("Stage 02 has no effective production snapshot")
+            if effective_path:
+                results["有效制作参数"] = read_json(run_dir / effective_path)
+                if state.get("locked_production") is not None and locked_production(results["有效制作参数"]) != state["locked_production"]:
+                    raise DshError("Effective production differs from the initialized locked settings")
+        payload = stage_input(stage, original, results)
+        prompt = (ROOT / "prompts" / "v2" / PE_NAMES[stage]).read_text(encoding="utf-8")
+        installed = client.rpc("stage", {"sessionId": state["session_id"], "stage": stage, "prompt": prompt}, channel="ads-video")
+        prompt_hash = hashlib.sha256(prompt.encode()).hexdigest()
+        if installed.get("promptSha256") != prompt_hash:
+            raise DshError("Server stage-prompt hash mismatch")
+        attempt = run_dir / "attempts" / (stage + "-" + uuid.uuid4().hex[:10])
+        attempt.mkdir(parents=True)
+        (attempt / "system.md").write_text(prompt, encoding="utf-8")
+        save_json(attempt / "input.json", payload)
+        save_json(attempt / "model.json", selection)
+        content = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]
+        if stage in {"00", "01"}:
+            if stage == "01" and state.get("layout_version", 2) >= 3 and len(state.get("effective_images", [])) != len(state["images"]):
+                raise DshError("Stage 00 has no complete effective image list")
+            images_for_stage = state["images"] if stage == "00" else state.get("effective_images", state["images"])
+            if stage == "00":
+                content[0]["text"] += "\n原始图片编号与文件名：" + json.dumps(
+                    [{"index": i, "filename": Path(name).name} for i, name in enumerate(images_for_stage, 1)], ensure_ascii=False)
+            content += [client.upload_image(state["session_id"], run_dir / image) for image in images_for_stage]
+        # A durable request id is recorded before sending. Never auto-resubmit on timeout.
+        request = {"sessionId": state["session_id"], "requestId": str(uuid.uuid4()), "mode": "queue",
+                   "content": content, "clientTimeZone": "Asia/Shanghai"}
+        save_json(attempt / "request.json", request)
+        state["steps"][stage] = {"status": "submission-unknown", "request_id": request["requestId"],
+                                  "after_seq": server_state["cursor"], "prompt_sha256": prompt_hash,
+                                  "attempt": str(attempt.relative_to(run_dir)), "model_selection": selection}
+        save_json(run_dir / "state.json", state)
+        receipt = client.request("session/prompt", request)
+        if receipt.get("accepted") is not True:
+            raise DshError("DSH did not acknowledge this submission")
+        state["steps"][stage]["status"] = "submitted"
+        save_json(run_dir / "state.json", state)
+        wait_and_save(client, run_dir, state, stage, args.wait)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (DshError, OSError, KeyError) as exc:
+        print("错误：" + str(exc), file=sys.stderr)
+        sys.exit(1)

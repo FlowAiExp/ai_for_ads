@@ -1,0 +1,22 @@
+{
+  "name": "dsh-ads-video",
+  "version": "0.3.1",
+  "private": true,
+  "type": "module",
+  "description": "Session-scoped ads stages and server-managed Seedance video tasks",
+  "exports": {
+    ".": "./index.mjs",
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "index.mjs",
+    "cordis.patch.yml",
+    "video-tasks.mjs",
+    "mask-faces.py"
+  ]
+}

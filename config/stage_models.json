@@ -1,0 +1,22 @@
+{
+  "00": {
+    "provider": "volcengine-ark",
+    "model": "deepseek-v4-1-flash-261017",
+    "reasoning_effort": "high"
+  },
+  "01": {
+    "provider": "volcengine-ark",
+    "model": "doubao-seed-2-1-pro-260915",
+    "reasoning_effort": "high"
+  },
+  "02": {
+    "provider": "volcengine-ark",
+    "model": "deepseek-v4-1-flash-261017",
+    "reasoning_effort": "max"
+  },
+  "03": {
+    "provider": "volcengine-ark",
+    "model": "deepseek-v4-1-flash-261017",
+    "reasoning_effort": "max"
+  }
+}

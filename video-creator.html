@@ -1,0 +1,313 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f7f5f0">
+  <title>视频创作工作台</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f7f5f0;
+      --surface: #fffefa;
+      --ink: #282722;
+      --muted: #77756c;
+      --line: #e6e2d9;
+      --orange: #d97757;
+      --orange-dark: #a94e32;
+      --orange-pale: #f7e9e2;
+      --sage: #d9ded1;
+      --radius: 16px;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+    }
+
+    * { box-sizing: border-box; }
+    body { margin: 0; min-width: 320px; background: var(--paper); }
+    button, textarea { font: inherit; }
+    button { color: inherit; }
+    .topbar {
+      height: 68px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 clamp(20px, 5vw, 72px);
+      border-bottom: 1px solid var(--line);
+      background: rgba(255, 254, 250, .7);
+    }
+    .brand { display: flex; align-items: center; gap: 11px; font-weight: 650; letter-spacing: -.025em; }
+    .brand-mark { width: 25px; height: 25px; display: grid; place-items: center; border-radius: 8px 8px 8px 2px; background: var(--orange); color: white; font-family: Georgia, serif; font-size: 18px; line-height: 1; }
+    .topbar-note { color: var(--muted); font-size: 13px; }
+
+    main { max-width: 1200px; margin: 0 auto; padding: 54px 28px 80px; }
+    .intro { margin-bottom: 35px; }
+    .intro h1 { margin: 0; font-family: Georgia, "Songti SC", "Noto Serif SC", serif; font-size: clamp(32px, 4vw, 44px); font-weight: 500; letter-spacing: -.045em; line-height: 1.16; }
+    .intro p { margin: 12px 0 0; color: var(--muted); font-size: 15px; line-height: 1.65; }
+    .workspace { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 36px; align-items: start; }
+    .form-flow { min-width: 0; }
+    .step { padding: 25px 0 28px; border-top: 1px solid var(--line); }
+    .step:first-child { padding-top: 0; border-top: 0; }
+    .step-heading { display: flex; align-items: baseline; gap: 12px; margin-bottom: 18px; }
+    .step-number { color: var(--orange-dark); font-family: Georgia, serif; font-size: 15px; font-style: italic; }
+    .step-heading h2 { margin: 0; font-size: 17px; font-weight: 620; letter-spacing: -.02em; }
+    .step-hint { margin-left: auto; color: var(--muted); font-size: 12px; }
+    .parameter-grid { display: grid; grid-template-columns: 1.1fr 1.1fr .8fr; gap: 12px; }
+    .param { padding: 14px; border: 1px solid var(--line); border-radius: 13px; background: var(--surface); }
+    .param-label { display: block; margin-bottom: 11px; color: var(--muted); font-size: 12px; }
+    .options { display: flex; flex-wrap: wrap; gap: 6px; }
+    .option {
+      min-height: 32px;
+      padding: 0 10px;
+      border: 1px solid transparent;
+      border-radius: 8px;
+      background: transparent;
+      color: #626057;
+      cursor: pointer;
+      font-size: 12px;
+      transition: background .16s ease, border-color .16s ease, color .16s ease;
+    }
+    .option:hover { background: #f6f3ed; }
+    .option[aria-pressed="true"] { border-color: #e9c5b5; background: var(--orange-pale); color: var(--orange-dark); font-weight: 600; }
+    .option:focus-visible, .upload-button:focus-visible, .remove-image:focus-visible { outline: 3px solid #df9b80; outline-offset: 2px; }
+    .field { width: 100%; min-height: 116px; resize: vertical; padding: 14px 15px; border: 1px solid var(--line); border-radius: 13px; outline: none; background: var(--surface); color: var(--ink); font-size: 14px; line-height: 1.7; transition: border-color .15s ease, box-shadow .15s ease; }
+    .field::placeholder { color: #aaa69c; }
+    .field:focus { border-color: #d99a80; box-shadow: 0 0 0 3px rgba(217, 119, 87, .1); }
+    .field.product { min-height: 134px; }
+    .char-count { margin-top: 7px; color: #969287; text-align: right; font-size: 11px; }
+
+    .upload-zone { min-height: 154px; display: flex; align-items: center; justify-content: center; padding: 20px; border: 1px dashed #cfc9be; border-radius: 14px; background: rgba(255, 254, 250, .55); text-align: center; transition: background .15s ease, border-color .15s ease; }
+    .upload-zone.is-over { border-color: var(--orange); background: #fff5ef; }
+    .upload-content { display: grid; justify-items: center; gap: 8px; }
+    .upload-icon { width: 35px; height: 35px; display: grid; place-items: center; border-radius: 12px; background: var(--orange-pale); color: var(--orange-dark); }
+    .upload-icon svg { width: 18px; height: 18px; }
+    .upload-title { font-size: 13px; font-weight: 570; }
+    .upload-help { color: var(--muted); font-size: 11px; }
+    .upload-button { padding: 7px 13px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; font-size: 12px; }
+    .upload-button:hover { border-color: #d6a18c; }
+    .file-input { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; clip-path: inset(50%); }
+    .previews { width: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; }
+    .preview-item { position: relative; width: 92px; height: 92px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: #f1eee7; }
+    .preview-item img { width: 100%; height: 100%; object-fit: cover; }
+    .remove-image { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(40, 39, 34, .75); color: white; cursor: pointer; font-size: 15px; line-height: 1; }
+    .add-more { width: 92px; height: 92px; display: grid; place-items: center; border: 1px dashed #cfc9be; border-radius: 10px; background: transparent; cursor: pointer; color: var(--muted); font-size: 24px; }
+
+    .summary { position: sticky; top: 24px; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
+    .summary-head { padding: 18px 19px 14px; display: flex; align-items: center; justify-content: space-between; }
+    .summary-head h2 { margin: 0; font-size: 14px; font-weight: 620; }
+    .live-mark { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10px; }
+    .live-mark::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #7f9b70; }
+    .mock-frame { position: relative; width: calc(100% - 38px); aspect-ratio: 9 / 16; margin: 0 19px; overflow: hidden; display: grid; place-items: center; border-radius: 12px; background: linear-gradient(150deg, #e8e6dc 0%, #e8e6dc 48%, #dce0d4 48%, #dce0d4 100%); transition: aspect-ratio .2s ease; }
+    .mock-frame::before { content: ""; position: absolute; width: 150px; height: 150px; right: -35px; top: -32px; border: 1px solid rgba(95, 101, 82, .18); border-radius: 50%; }
+    .mock-frame::after { content: ""; position: absolute; width: 120px; height: 120px; left: -28px; bottom: -45px; border: 1px solid rgba(95, 101, 82, .18); border-radius: 50%; }
+    .mock-frame.wide { aspect-ratio: 16 / 10; }
+    .mock-frame.square { aspect-ratio: 1 / 1; }
+    .mock-frame.portrait { aspect-ratio: 4 / 5; }
+    .mock-frame.story { aspect-ratio: 9 / 16; }
+    .mock-label { position: relative; z-index: 1; padding: 9px 13px; border: 1px solid rgba(255,255,255,.65); border-radius: 9px; background: rgba(255, 254, 250, .66); color: #66665c; font-family: Georgia, serif; font-size: 12px; }
+    .mock-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+    .specs { margin: 16px 19px 19px; display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); padding-top: 14px; }
+    .spec + .spec { padding-left: 13px; border-left: 1px solid var(--line); }
+    .spec-label { display: block; margin-bottom: 5px; color: var(--muted); font-size: 10px; }
+    .spec-value { font-size: 12px; font-weight: 600; }
+    .summary-note { padding: 14px 19px; border-top: 1px solid var(--line); background: #fbfaf6; color: var(--muted); font-size: 11px; line-height: 1.6; }
+    .footer-note { margin-top: 18px; color: #a29d91; font-size: 11px; line-height: 1.6; text-align: center; }
+
+    @media (max-width: 850px) {
+      main { padding-top: 38px; }
+      .workspace { grid-template-columns: minmax(0, 1fr) 270px; gap: 24px; }
+      .parameter-grid { grid-template-columns: 1fr; }
+      .param { display: flex; align-items: center; gap: 16px; }
+      .param-label { min-width: 58px; margin: 0; }
+    }
+    @media (max-width: 650px) {
+      .topbar { height: 58px; padding: 0 18px; }
+      .topbar-note { display: none; }
+      main { padding: 34px 18px 58px; }
+      .intro { margin-bottom: 25px; }
+      .workspace { grid-template-columns: 1fr; }
+      .summary { position: static; grid-row: 1; }
+      .mock-frame { max-height: 240px; }
+      .step { padding: 23px 0; }
+      .step-hint { font-size: 11px; }
+      .param { padding: 12px; }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">a</span><span>商品视频工作台</span></div>
+    <div class="topbar-note">把灵感整理成一支好视频</div>
+  </header>
+
+  <main>
+    <section class="intro" aria-labelledby="page-title">
+      <h1 id="page-title">开始一支新视频</h1>
+      <p>先告诉我们视频的规格，再补充创作想法和商品资料。</p>
+    </section>
+
+    <div class="workspace">
+      <form class="form-flow" onsubmit="return false">
+        <section class="step" aria-labelledby="step-format">
+          <div class="step-heading"><span class="step-number">01</span><h2 id="step-format">制作参数</h2><span class="step-hint">选择视频规格</span></div>
+          <div class="parameter-grid">
+            <div class="param">
+              <span class="param-label">分辨率</span>
+              <div class="options" role="group" aria-label="选择分辨率" data-setting="resolution">
+                <button class="option" type="button" aria-pressed="false">720p</button>
+                <button class="option" type="button" aria-pressed="true">1080p</button>
+                <button class="option" type="button" aria-pressed="false">2K</button>
+              </div>
+            </div>
+            <div class="param">
+              <span class="param-label">画幅</span>
+              <div class="options" role="group" aria-label="选择画幅" data-setting="ratio">
+                <button class="option" type="button" aria-pressed="true" data-ratio="story">9:16</button>
+                <button class="option" type="button" aria-pressed="false" data-ratio="wide">16:9</button>
+                <button class="option" type="button" aria-pressed="false" data-ratio="square">1:1</button>
+                <button class="option" type="button" aria-pressed="false" data-ratio="portrait">4:5</button>
+              </div>
+            </div>
+            <div class="param">
+              <span class="param-label">时长</span>
+              <div class="options" role="group" aria-label="选择视频时长" data-setting="duration">
+                <button class="option" type="button" aria-pressed="true">10 秒</button>
+                <button class="option" type="button" aria-pressed="false">15 秒</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="step" aria-labelledby="step-brief">
+          <div class="step-heading"><span class="step-number">02</span><h2 id="step-brief">创作要求</h2><span class="step-hint">想法、语气或场景</span></div>
+          <textarea class="field" id="creative-brief" maxlength="1200" placeholder="例如：拍一支轻松自然的日常穿搭短片，突出鞋子轻便、好搭配的特点。场景在周末街头，节奏明快，像朋友分享好物。" aria-label="创作要求"></textarea>
+          <div class="char-count"><span id="brief-count">0</span> / 1200</div>
+        </section>
+
+        <section class="step" aria-labelledby="step-product">
+          <div class="step-heading"><span class="step-number">03</span><h2 id="step-product">商品详情</h2><span class="step-hint">名称、卖点与使用方式</span></div>
+          <textarea class="field product" id="product-details" maxlength="1600" placeholder="写下商品名称、核心卖点、材质、适用人群或需要特别说明的内容。信息越具体，创作时越容易准确呈现商品。" aria-label="商品详情"></textarea>
+          <div class="char-count"><span id="product-count">0</span> / 1600</div>
+        </section>
+
+        <section class="step" aria-labelledby="step-images">
+          <div class="step-heading"><span class="step-number">04</span><h2 id="step-images">商品图片</h2><span class="step-hint">可添加多张图片</span></div>
+          <div class="upload-zone" id="upload-zone">
+            <div class="upload-content" id="upload-content">
+              <span class="upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4.5 15.5v3A1.5 1.5 0 0 0 6 20h12a1.5 1.5 0 0 0 1.5-1.5v-3" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
+              <div class="upload-title">拖放商品图片到这里</div>
+              <div class="upload-help">支持 JPG、PNG 或 WEBP</div>
+              <button class="upload-button" type="button" id="choose-images">选择图片</button>
+            </div>
+            <div class="previews" id="previews" hidden></div>
+          </div>
+          <input class="file-input" id="image-input" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="选择商品图片">
+        </section>
+      </form>
+
+      <aside class="summary" aria-label="视频规格预览">
+        <div class="summary-head"><h2>视频规格</h2><span class="live-mark">实时更新</span></div>
+        <div class="mock-frame story" id="mock-frame"><span class="mock-label" id="mock-label">商品预览</span></div>
+        <div class="specs">
+          <div class="spec"><span class="spec-label">分辨率</span><span class="spec-value" id="summary-resolution">1080p</span></div>
+          <div class="spec"><span class="spec-label">画幅</span><span class="spec-value" id="summary-ratio">9:16</span></div>
+          <div class="spec"><span class="spec-label">时长</span><span class="spec-value" id="summary-duration">10 秒</span></div>
+        </div>
+        <div class="summary-note">规格可以随时调整。商品图片仅用于本页预览。</div>
+      </aside>
+    </div>
+    <div class="footer-note">当前为页面展示稿，填写内容和图片仅保留在此浏览器页面中。</div>
+  </main>
+
+  <script>
+    document.querySelectorAll('.options').forEach(group => {
+      group.addEventListener('click', event => {
+        const button = event.target.closest('button.option');
+        if (!button) return;
+        group.querySelectorAll('.option').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+        const setting = group.dataset.setting;
+        if (setting === 'resolution') document.getElementById('summary-resolution').textContent = button.textContent;
+        if (setting === 'duration') document.getElementById('summary-duration').textContent = button.textContent;
+        if (setting === 'ratio') {
+          document.getElementById('summary-ratio').textContent = button.textContent;
+          const frame = document.getElementById('mock-frame');
+          frame.classList.remove('wide', 'square', 'portrait', 'story');
+          frame.classList.add(button.dataset.ratio || 'story');
+        }
+      });
+    });
+
+    [['creative-brief', 'brief-count'], ['product-details', 'product-count']].forEach(([fieldId, countId]) => {
+      const field = document.getElementById(fieldId);
+      const count = document.getElementById(countId);
+      field.addEventListener('input', () => { count.textContent = field.value.length; });
+    });
+
+    const input = document.getElementById('image-input');
+    const zone = document.getElementById('upload-zone');
+    const content = document.getElementById('upload-content');
+    const previews = document.getElementById('previews');
+    let imageFiles = [];
+
+    document.getElementById('choose-images').addEventListener('click', () => input.click());
+    input.addEventListener('change', () => addFiles(input.files));
+    zone.addEventListener('dragover', event => { event.preventDefault(); zone.classList.add('is-over'); });
+    zone.addEventListener('dragleave', event => { if (!zone.contains(event.relatedTarget)) zone.classList.remove('is-over'); });
+    zone.addEventListener('drop', event => {
+      event.preventDefault();
+      zone.classList.remove('is-over');
+      addFiles(Array.from(event.dataTransfer.files).filter(file => file.type.startsWith('image/')));
+    });
+
+    function addFiles(files) {
+      imageFiles = imageFiles.concat(Array.from(files).filter(file => file.type.startsWith('image/')));
+      renderPreviews();
+    }
+
+    function renderPreviews() {
+      previews.replaceChildren();
+      const first = imageFiles[0];
+      const frame = document.getElementById('mock-frame');
+      const oldMock = frame.querySelector('.mock-photo');
+      if (oldMock) oldMock.remove();
+      if (first) {
+        const mock = document.createElement('img');
+        mock.className = 'mock-photo';
+        mock.src = URL.createObjectURL(first);
+        mock.alt = '商品图片预览';
+        frame.prepend(mock);
+        document.getElementById('mock-label').hidden = true;
+      } else {
+        document.getElementById('mock-label').hidden = false;
+      }
+      imageFiles.forEach((file, index) => {
+        const wrap = document.createElement('div');
+        wrap.className = 'preview-item';
+        const image = document.createElement('img');
+        image.src = URL.createObjectURL(file);
+        image.alt = file.name;
+        const remove = document.createElement('button');
+        remove.className = 'remove-image';
+        remove.type = 'button';
+        remove.setAttribute('aria-label', `移除${file.name}`);
+        remove.textContent = '×';
+        remove.addEventListener('click', () => { imageFiles.splice(index, 1); renderPreviews(); });
+        wrap.append(image, remove);
+        previews.append(wrap);
+      });
+      const add = document.createElement('button');
+      add.type = 'button';
+      add.className = 'add-more';
+      add.setAttribute('aria-label', '继续添加图片');
+      add.textContent = '+';
+      add.addEventListener('click', () => input.click());
+      previews.append(add);
+      previews.hidden = imageFiles.length === 0;
+      content.hidden = imageFiles.length > 0;
+    }
+  </script>
+</body>
+</html>

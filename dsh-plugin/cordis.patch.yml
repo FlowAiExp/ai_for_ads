@@ -1,0 +1,15 @@
+- insert:
+    - id: ads-video-stage
+      name: dsh-ads-video
+      config:
+        runsRoot: ~/ai_for_ads/runs
+        assetCacheRoot: ~/ai_for_ads/.local/assets
+        skillRoot: ~/.dsh/skills
+        provider: volcengine-ark
+        videoModel: doubao-seedance-2-0-fast-260128
+        tosBucket: ark-auto-montxiao-1126-cn-beijing-default
+        tosAkEnv: TOS_ACCESS_KEY_ID
+        tosSkEnv: TOS_SECRET_ACCESS_KEY
+        tosRegion: cn-beijing
+        tosEndpoint: https://tos-cn-beijing.volces.com
+        veBinary: ~/.local/bin/ve

@@ -1,0 +1,40 @@
+{
+  "schema_version": 2,
+  "defaults": {
+    "host": "Z001",
+    "outfit": "C002",
+    "image_asset": "Z001-C002-look-image"
+  },
+  "assets": {
+    "Z001-C001-look-image": {
+      "file": "references/lulu/outfits/c001/主播定妆照_4K_线稿.png",
+      "sha256": "7d084c59ed3594310f3caf18ede82d7e0ea96095fd420129d1c7822d6305f4f0",
+      "bytes": 18677275,
+      "kind": "lineart"
+    },
+    "Z001-C002-look-image": {
+      "file": "references/lulu/outfits/c002/主播定妆照2_4K_线稿.png",
+      "sha256": "22dfd5e76e242e3b0b63c24acb7f612246b0eee2eb456c24a455e27fd61e9d0d",
+      "bytes": 27767047,
+      "kind": "lineart"
+    },
+    "Z001-C002-original-image": {
+      "file": "references/lulu/outfits/c002/主播定妆照2_4K.png",
+      "sha256": "ba7e9473227c7d879659d4bc0f817ff039fe656db2d06dbf59c76d893c51a9bf",
+      "bytes": 16571228,
+      "kind": "original"
+    },
+    "Z001-voice-audio": {
+      "file": "references/lulu/鹿鹿音色.wav",
+      "sha256": "0572915c44d04c06ce7a15e2077904819c5a473c238f0c9d89bdb2732c31173a",
+      "bytes": 372042,
+      "kind": "audio"
+    },
+    "Z001-C001-original-image": {
+      "file": "references/lulu/outfits/c001/主播定妆照_4K.png",
+      "sha256": "0982a45d6a224afe2a62328ede7f50adfa14038319f22b925bc00d9f40acb769",
+      "bytes": 8543225,
+      "kind": "original"
+    }
+  }
+}
