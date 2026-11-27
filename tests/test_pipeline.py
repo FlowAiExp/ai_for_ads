@@ -207,10 +207,7 @@ class PipelineTests(unittest.TestCase):
     def test_customer_sources_keep_documents_and_references_separate(self):
         self.assertEqual(customer_sources({"创作要求": "拍快一点", "商品详情": "牛皮鞋面", "补充文件": []}),
                          {"创作要求": "拍快一点", "商品详情": "牛皮鞋面", "补充文件": []})
-        self.assertEqual(customer_sources({"客户要求": "旧版文本"}), {"创作要求": "旧版文本", "商品详情": "", "补充文件": []})
         for value in (
-            {"客户输入文本": "", "客户要求": "重复"},
-            {"创作要求": "", "客户要求": "重复"},
             {"创作要求": "", "补充文件": [{"来源": "说明书", "文本": "甲"}, {"来源": "说明书", "文本": "乙"}]},
             {"创作要求": "", "补充文件": [{"来源": "说明书", "文本": ""}]},
         ):
@@ -268,7 +265,7 @@ class PipelineTests(unittest.TestCase):
             (run / "attempts" / "03").mkdir(parents=True)
             (run / "inputs").mkdir()
             (root / "config").mkdir()
-            save_json(root / "config" / "video_stage.json", {"provider": "volcengine-ark", "model": "seedance-test"})
+            save_json(root / "config" / "video_stage.json", {"provider": "volcengine-ark", "model": "seedance-test", "tosBucket": "test-bucket"})
             for name, asset_id in (("ecommerce-hosts", "Z001-C002-look-image"), ("ecommerce-locations", "P001-room-image")):
                 directory_path = root / ".agents" / "skills" / name
                 directory_path.mkdir(parents=True)
@@ -286,7 +283,7 @@ class PipelineTests(unittest.TestCase):
             product.write_bytes(b"image")
             prompt_file = root / "04.md"
             prompt_file.write_text("将图片{主播图片编号}转换为真人。\n{参考素材清单}")
-            state = {"run_id": run.name, "session_id": "same-session", "layout_version": 4,
+            state = {"run_id": run.name, "session_id": "same-session",
                      "video_settings": video_settings(original), "images": ["inputs/product.png"],
                      "effective_images": ["inputs/product.png"], "steps": {
                          "02": {"result": "attempts/02/result.json", "effective_production": "attempts/02/effective-production.json"},
@@ -294,6 +291,8 @@ class PipelineTests(unittest.TestCase):
             receipt = {"asset_id": "product-01", "sha256": hashlib.sha256(b"image").hexdigest(), "bytes": 5}
             class Client:
                 def rpc(self, method, request, **kwargs):
+                    if method == "video/health":
+                        return {"tosBucket": "test-bucket"}
                     self_outer.assertEqual(method, "video/prepare")
                     self_outer.assertEqual(request["settings"], video_settings(original))
                     self_outer.assertIn("将图片1转换为真人", request["userPrompt"])
@@ -313,11 +312,9 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaises(DshError):
                 prepare_video(Client(), root, run, state, [1], prompt_file, save_json)
 
-    def test_old_runs_keep_their_recorded_model_and_unavailable_model_fails(self):
-        legacy = {"provider": "old", "model": "old-model", "reasoning_effort": "low"}
-        self.assertEqual(model_for_stage(legacy, "01"), legacy)
+    def test_unavailable_model_fails_before_any_request(self):
         with self.assertRaises(DshError):
-            require_available_models({"groups": []}, {"01": legacy})
+            require_available_models({"groups": []}, {"01": {"provider": "p", "model": "m", "reasoning_effort": "low"}})
 
     def test_malformed_stage_schedule_fails_before_any_request(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -327,26 +324,28 @@ class PipelineTests(unittest.TestCase):
                 load_stage_models(p)
 
     def test_later_stage_consumes_new_result_not_stale_input(self):
-        source = {"客户要求": "保持台词", "制作参数": {"视频时长": 15}, "商品理解": {"旧": True}, "编剧稿": {"旧": True}}
+        source = {"创作要求": "保持台词", "制作参数": {"视频时长": 15}, "商品理解": {"旧": True}, "编剧稿": {"旧": True}}
         fresh = {"00": {"客户信息整理": {"图片文字": [], "商品资料": [], "创作要求": [], "客户表达重点": [], "创作参考": [], "疑点与冲突": []}},
                  "01": {"商品": "新"}, "02": {"剧情": "新"}}
         writer = stage_input("02", source, fresh)
         director = stage_input("03", source, fresh)
         self.assertEqual(writer["商品理解"], fresh["01"])
         self.assertNotIn("编剧稿", writer)
-        self.assertNotIn("客户要求", writer)
+        self.assertNotIn("创作要求", writer)
         self.assertEqual(director["编剧稿"], fresh["02"])
-        self.assertNotIn("客户要求", director)
+        self.assertNotIn("创作要求", director)
         self.assertEqual(source["制作参数"], director["制作参数"])
 
     def test_stage_gate_rejects_failed_or_unrun_previous_step(self):
-        for steps in [{}, {"01": {"status": "blocked"}}, {"01": {"status": "submitted"}}]:
+        for status in ("blocked", "submitted"):
             with self.assertRaises(DshError):
-                require_previous({"steps": steps}, "02")
-        require_previous({"steps": {"01": {"status": "completed"}}}, "02")
+                require_previous({"steps": {"00": {"status": "completed"}, "01": {"status": status}}}, "02")
         with self.assertRaises(DshError):
-            require_previous({"layout_version": 3, "steps": {}}, "01")
-        require_previous({"layout_version": 3, "steps": {"00": {"status": "completed"}}}, "01")
+            require_previous({"steps": {"00": {"status": "completed"}}}, "02")
+        require_previous({"steps": {"00": {"status": "completed"}, "01": {"status": "completed"}}}, "02")
+        with self.assertRaises(DshError):
+            require_previous({"steps": {}}, "01")
+        require_previous({"steps": {"00": {"status": "completed"}}}, "01")
 
     def test_bad_json_is_not_silently_repaired(self):
         for text in ['{"状态":"正常","状态":"不正常"}', '{"value":NaN}', '```json\n{}\n```']:

@@ -22,6 +22,9 @@ def _video_config(root: Path):
     value = read_json(root / "config" / "video_stage.json")
     if value.get("provider") != "volcengine-ark" or not value.get("model"):
         raise DshError("Invalid video-stage provider/model configuration")
+    bucket = value.get("tosBucket")
+    if not isinstance(bucket, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", bucket):
+        raise DshError("config/video_stage.json must declare tosBucket matching the DSH plugin configuration")
     return value
 
 
@@ -41,6 +44,10 @@ def _director(run_dir: Path, state: dict) -> str:
 
 
 def _upload_product(client, run_id, session_id, attempt_id, asset_id, path, source_rel):
+    """Stage-04 server-side asset upload (chunked video/upload RPC).
+
+    Distinct from dsh_web.upload_image: that one attaches prompt images to a
+    chat session; this one snapshots durable attempt assets on the server."""
     media_type = mimetypes.guess_type(path.name)[0]
     if media_type not in {"image/png", "image/jpeg", "image/webp"}:
         raise DshError(f"Unsupported product image type: {path.name}")
@@ -124,8 +131,6 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list):
 
 def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indices, prompt_file, save_state):
     """Upload client-owned products and snapshot installed skill assets; no generation call."""
-    if state.get("layout_version", 2) < 4:
-        raise DshError("This run predates locked video settings; initialize a new run for stage 04")
     source = read_json(run_dir / "input.json")
     if source.get("主播 skill", "ecommerce-hosts") != "ecommerce-hosts" or source.get("场地 skill", "ecommerce-locations") != "ecommerce-locations":
         raise DshError("Stage 04 currently supports media from ecommerce-hosts and ecommerce-locations only")
@@ -146,12 +151,15 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         if previous.get("status") not in {"failed", "cancelled", "expired"}:
             raise DshError("Stage 04 already has an active attempt; use collect")
     config = _video_config(root)
+    health = client.rpc("video/health", {}, channel="ads-video")
+    if health.get("tosBucket") != config["tosBucket"]:
+        raise DshError("DSH TOS bucket differs from config/video_stage.json; fix the configuration drift before preparing")
     selected = product_indices or []
     if not 1 <= len(selected) <= 7 or len(set(selected)) != len(selected):
         raise DshError("Choose 1-7 distinct --product-index values")
     if any(type(index) is not int or index < 1 or index > len(state.get("images", [])) for index in selected):
         raise DshError("A selected product index is outside this run's input images")
-    if state.get("layout_version", 2) >= 3 and len(state.get("effective_images", [])) != len(state["images"]):
+    if len(state.get("effective_images", [])) != len(state["images"]):
         raise DshError("Stage 00 has no complete effective image list")
     writer = read_json(run_dir / state["steps"]["02"]["result"])
     local_manifests = {

@@ -1,4 +1,5 @@
 {
   "provider": "volcengine-ark",
-  "model": "doubao-seedance-2-0-fast-260128"
+  "model": "doubao-seedance-2-0-fast-260128",
+  "tosBucket": "ark-auto-montxiao-1126-cn-beijing-default"
 }

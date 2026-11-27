@@ -7,6 +7,8 @@ import crypto from 'node:crypto';
 import { tosPresignGetUrl, VideoTasks } from '../dsh-plugin/video-tasks.mjs';
 
 const sha256 = value => crypto.createHash('sha256').update(value).digest('hex');
+const AK = 'AKLTtestkeytestkey';
+const SK = 'sk-test-value-at-least-20-chars';
 
 test('tosPresignGetUrl reproduces the official TOS documentation test vector', () => {
   const url = tosPresignGetUrl({
@@ -24,71 +26,90 @@ test('tosPresignGetUrl reproduces the official TOS documentation test vector', (
     '&X-Tos-Signature=353aa55583eceb222aad4bdcb70d4045a202a4af9a3096f25a656b82c8ec2f56');
 });
 
-function makeTasks({ fetchImpl, credentials } = {}) {
-  const ctx = { credentials: { resolve: async ref => ({ value: (credentials || {})[ref] || '' }) } };
-  return new VideoTasks(ctx, {}, { credentials: async () => ({ value: 'unused' }), fetch: fetchImpl });
-}
-
 async function withAssetDir() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'tos-sign-test-'));
-  const bytes = Buffer.from('local-product-bytes');
+  const bytes = Buffer.from('local-product-bytes-for-range-check-0123456789');
   const file = 'inputs/product-01.png';
   await fs.mkdir(path.join(dir, 'inputs'), { recursive: true });
   await fs.writeFile(path.join(dir, file), bytes);
   return { dir, asset: { assetId: 'product-01', file, sha256: sha256(bytes), bytes: bytes.length, mediaType: 'image/png', role: 'reference_image' } };
 }
 
-test('mediaURL fails loudly when the signed URL is not anonymously readable (no base64 fallback)', async () => {
-  const { dir, asset } = await withAssetDir();
-  const tasks = makeTasks({
-    credentials: { TOS_ACCESS_KEY_ID: 'AKLTtestkeytestkey', TOS_SECRET_ACCESS_KEY: 'sk-test-value-at-least-20-chars' },
-    fetchImpl: async () => ({ ok: false, status: 403, body: { cancel: async () => {} } }),
-  });
-  tasks.config = {
+function makeTasks({ fetchImpl }) {
+  const ctx = { credentials: { resolve: async ref => ({ value: ref === 'TOS_ACCESS_KEY_ID' ? AK : SK }) } };
+  const config = {
     tosBucket: 'test-bucket', tosRegion: 'cn-beijing', tosEndpoint: 'https://tos.example.com',
     tosAkEnv: 'TOS_ACCESS_KEY_ID', tosSkEnv: 'TOS_SECRET_ACCESS_KEY',
   };
-  tasks.cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tos-cache-'));
-  tasks.tos = async args => {
-    if (args[0] === 'cp') return { success: true };
-    if (args[0] === 'stat') return { success: true, data: { headers: { 'content-length': String(asset.bytes) } } };
-    throw new Error('unexpected TOS call: ' + args[0]);
-  };
-  await assert.rejects(() => tasks.mediaURL(asset, dir), /not anonymously readable|refusing to submit/);
-});
+  const tasks = new VideoTasks(ctx, config, { credentials: async () => ({ value: 'unused' }), fetch: fetchImpl });
+  tasks.cacheRoot = null; // assigned per test
+  return tasks;
+}
 
-test('mediaURL returns a presigned URL through the happy path and never a data URL', async () => {
+function directFetch(asset, { rangeStatus = 206 } = {}) {
+  const calls = [];
+  const fetchImpl = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    calls.push(method + (opts.headers?.Range ? '+range' : ''));
+    if (method === 'PUT') {
+      assert.ok(opts.headers.authorization.startsWith('TOS4-HMAC-SHA256 Credential=' + AK), 'PUT must carry a TOS4 Authorization header');
+      return { ok: true, status: 200, headers: { get: () => null }, text: async () => '' };
+    }
+    if (method === 'HEAD') {
+      return { ok: true, status: 200, headers: { get: n => n === 'content-length' ? String(asset.bytes) : null } };
+    }
+    return { ok: rangeStatus === 206, status: rangeStatus,
+      headers: { get: n => n === 'content-range' ? `bytes 0-1023/${asset.bytes}` : null },
+      body: { cancel: async () => {} } };
+  };
+  return { fetchImpl, calls };
+}
+
+test('mediaURL uploads via signed PUT, verifies with HEAD, probes with a Range GET, never base64', async () => {
   const { dir, asset } = await withAssetDir();
-  const tasks = makeTasks({
-    credentials: { TOS_ACCESS_KEY_ID: 'AKLTtestkeytestkey', TOS_SECRET_ACCESS_KEY: 'sk-test-value-at-least-20-chars' },
-    fetchImpl: async () => ({ ok: true, arrayBuffer: async () => (await fs.readFile(path.join(dir, asset.file))).buffer }),
-  });
-  tasks.config = {
-    tosBucket: 'test-bucket', tosRegion: 'cn-beijing', tosEndpoint: 'https://tos.example.com',
-    tosAkEnv: 'TOS_ACCESS_KEY_ID', tosSkEnv: 'TOS_SECRET_ACCESS_KEY',
-  };
+  const { fetchImpl, calls } = directFetch(asset);
+  const tasks = makeTasks({ fetchImpl });
   tasks.cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tos-cache-'));
-  tasks.tos = async args => {
-    if (args[0] === 'cp') return { success: true };
-    if (args[0] === 'stat') return { success: true, data: { headers: { 'content-length': String(asset.bytes) } } };
-    throw new Error('unexpected TOS call: ' + args[0]);
-  };
   const result = await tasks.mediaURL(asset, dir);
   assert.equal(result.transport, 'tos-signed-url');
   assert.match(result.url, /^https:\/\/test-bucket\.tos\.example\.com\//);
   assert.doesNotMatch(result.url, /^data:/);
-  assert.match(result.tos_uri, /^tos:\/\/test-bucket\//);
+  assert.equal(result.tos_uri, `tos://test-bucket/ai-for-ads/assets/${asset.sha256}/product-01.png`);
+  assert.deepEqual(calls, ['PUT', 'HEAD', 'GET+range']);
+});
+
+test('mediaURL fails loudly when the signed URL is not anonymously readable (no base64 fallback)', async () => {
+  const { dir, asset } = await withAssetDir();
+  const { fetchImpl } = directFetch(asset, { rangeStatus: 403 });
+  const tasks = makeTasks({ fetchImpl });
+  tasks.cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tos-cache-'));
+  await assert.rejects(() => tasks.mediaURL(asset, dir), /not anonymously readable|refusing to submit/);
+});
+
+test('mediaURL surfaces TOS error codes from failed object requests', async () => {
+  const { dir, asset } = await withAssetDir();
+  const fetchImpl = async (url, opts = {}) => {
+    if ((opts.method || 'GET') === 'PUT') {
+      return { ok: false, status: 403, headers: { get: () => null },
+        text: async () => '<Error><Code>AccessDenied</Code><Message>no permission</Message></Error>' };
+    }
+    throw new Error('unexpected call');
+  };
+  const tasks = makeTasks({ fetchImpl });
+  tasks.cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tos-cache-'));
+  await assert.rejects(() => tasks.mediaURL(asset, dir), /TOS PUT .* HTTP 403 AccessDenied: no permission/);
 });
 
 test('mediaURL refuses to run without a configured bucket instead of inlining base64', async () => {
   const { dir, asset } = await withAssetDir();
-  const tasks = makeTasks();
+  const tasks = makeTasks({ fetchImpl: async () => { throw new Error('should not fetch'); } });
   tasks.config = {};
   await assert.rejects(() => tasks.mediaURL(asset, dir), /tosBucket is not configured/);
 });
 
 test('tosSignerCredentials reports missing DSH credential refs clearly', async () => {
-  const tasks = makeTasks({ credentials: {} });
+  const ctx = { credentials: { resolve: async () => ({ value: '' }) } };
+  const tasks = new VideoTasks(ctx, {}, { credentials: async () => ({ value: 'unused' }) });
   tasks.config = { tosAkEnv: 'TOS_ACCESS_KEY_ID', tosSkEnv: 'TOS_SECRET_ACCESS_KEY' };
   await assert.rejects(() => tasks.tosSignerCredentials(), /TOS signer credentials are not configured/);
 });

@@ -51,16 +51,10 @@ CUSTOMER_SECTIONS = ("图片文字", "商品资料", "创作要求", "客户表�
 
 
 def customer_sources(original):
-    """Separate the three current channels; map old case fields without changing snapshots."""
-    current = {"创作要求", "商品详情", "补充文件"}
-    legacy = {"客户要求", "客户输入文本", "补充资料文本"}
-    if current.intersection(original) and legacy.intersection(original):
-        raise DshError("Do not mix current and legacy customer fields")
-    if "客户要求" in original and {"客户输入文本", "补充资料文本"}.intersection(original):
-        raise DshError("Do not mix 客户要求 with other legacy customer fields")
-    creative = original.get("创作要求", original.get("客户输入文本", original.get("客户要求", "")))
+    """Separate the three current customer-input channels."""
+    creative = original.get("创作要求", "")
     product = original.get("商品详情", "")
-    documents = original.get("补充文件", original.get("补充资料文本", []))
+    documents = original.get("补充文件", [])
     if not isinstance(creative, str) or not isinstance(product, str) or not isinstance(documents, list):
         raise DshError("创作要求 and 商品详情 must be text; 补充文件 must be a list")
     sources = set()
@@ -219,9 +213,6 @@ def load_stage_models(path, provider=None, model=None, reasoning_effort=None):
 
 
 def model_for_stage(state, stage):
-    # Preserve existing runs that were created with one uniform selection.
-    if "stage_models" not in state:
-        return {key: state[key] for key in ("provider", "model", "reasoning_effort")}
     return dict(state["stage_models"][stage])
 
 
@@ -397,8 +388,6 @@ def require_previous(state, stage):
     for previous in PE_NAMES:
         if previous >= stage:
             break
-        if previous == "00" and state.get("layout_version", 2) < 3:
-            continue
         if state["steps"].get(previous, {}).get("status") != "completed":
             raise DshError(f"Stage {previous} must complete successfully before {stage}")
 
@@ -546,7 +535,7 @@ def main(argv=None):
         # The server is authoritative: persist the returned identity, never replace it later.
         created = client.request("session/create", {"cwd": server_cwd, "sessionId": run_id})
         state = {"run_id": run_id, "session_id": created["sessionId"], "url": client.base,
-                 "server_cwd": server_cwd, "layout_version": 4, "stage_models": schedule,
+                 "server_cwd": server_cwd, "stage_models": schedule,
                  "video_settings": settings, "locked_production": fixed, "input_sha256": input_fingerprint(original),
                  "images": snapshot_images, "steps": {}}
         save_json(run_dir / "state.json", state)
@@ -581,8 +570,6 @@ def main(argv=None):
         if not 0 < args.wait <= 86400:
             raise DshError("--wait must be between 0 and 86400 seconds")
         stage = args.stage
-        if stage == "00" and state.get("layout_version", 2) < 3:
-            raise DshError("Stage 00 is available only in newly initialized runs")
         require_previous(state, stage)
         if stage == "04":
             if args.command == "collect":
@@ -612,7 +599,7 @@ def main(argv=None):
         results = {key: read_json(run_dir / item["result"]) for key, item in state["steps"].items() if item["status"] == "completed"}
         if stage == "03":
             effective_path = state["steps"]["02"].get("effective_production")
-            if state.get("layout_version", 2) >= 4 and not effective_path:
+            if not effective_path:
                 raise DshError("Stage 02 has no effective production snapshot")
             if effective_path:
                 results["有效制作参数"] = read_json(run_dir / effective_path)
@@ -631,7 +618,7 @@ def main(argv=None):
         save_json(attempt / "model.json", selection)
         content = [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}]
         if stage in {"00", "01"}:
-            if stage == "01" and state.get("layout_version", 2) >= 3 and len(state.get("effective_images", [])) != len(state["images"]):
+            if stage == "01" and len(state.get("effective_images", [])) != len(state["images"]):
                 raise DshError("Stage 00 has no complete effective image list")
             images_for_stage = state["images"] if stage == "00" else state.get("effective_images", state["images"])
             if stage == "00":

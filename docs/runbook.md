@@ -17,9 +17,9 @@ python3 -B scripts/run_pipeline.py doctor
 
 `dsh` 未在 PATH 时使用应用附带的 CLI 绝对路径。插件是否热加载成功，以 doctor 返回为准。模型路由与凭证在该 DSH Web 实例中配置，桌面端的配置不能自动代替 Web 配置。
 
-更新 DSH 插件源码后，需要重装现有 profile 里的本地包并重启对应 DSH Web 进程。若增加了新文件，`pnpm` 对 `file:` 包可能继续沿用旧快照；可在确认 profile 后先移除再添加该包。之后运行 `doctor`，确认 `video_plugin.version` 为 `0.3.1`、`tosSignerConfigured` 为 true、provider 凭证和 TOS 已配置。00处理图需要 DSH 服务端的 `python3` 与 Pillow。不要另起替代服务或把检查切到 63647 headless 端口。
+更新 DSH 插件源码后，需要重装现有 profile 里的本地包并重启对应 DSH Web 进程。若增加了新文件，`pnpm` 对 `file:` 包可能继续沿用旧快照；可在确认 profile 后先移除再添加该包。本项目与 `~/.dsh/profiles/web/node_modules/dsh-ads-video/` 之间的硬链接同步是 pnpm 的安装行为，**不可依赖**：在其他机器部署或重装方式不同时，务必按 remove→add 流程重装。之后运行 `doctor`，确认 `video_plugin.version` 为 `0.3.1`、`tosSignerConfigured` 为 true、provider 凭证和 TOS 已配置。00处理图需要 DSH 服务端的 `python3` 与 Pillow。不要另起替代服务或把检查切到 63647 headless 端口。
 
-04 的素材 URL 使用一对只读 TOS 签名密钥在 DSH 服务端本地签发（TOS4-HMAC-SHA256，签名实现有官方测试向量的离线单测）。密钥引用名为 `TOS_ACCESS_KEY_ID` / `TOS_SECRET_ACCESS_KEY`，通过 `~/.dsh/.env`（0600，不进 Git）注入，DSH 重启后生效；对应 IAM 用户只授予读取 `ai-for-ads/assets/*` 前缀。签名 URL 不可匿名读取时提交直接失败，不再回退 base64。
+04 的素材上传与下载 URL 全部由 DSH 服务端用同一对 TOS 签名密钥直连 TOS 完成（GET URL 本地 TOS4 签名、PUT/HEAD 直传直查，无任何 CLI 依赖），签名实现有官方测试向量的离线单测。密钥引用名为 `TOS_ACCESS_KEY_ID` / `TOS_SECRET_ACCESS_KEY`，通过 `~/.dsh/.env`（0600，不进 Git）注入，DSH 重启后生效；对应 IAM 用户只授予读写 `ai-for-ads/assets/*` 前缀。签名 URL 不可匿名读取时提交直接失败，不再回退 base64。`config/video_stage.json` 的 `tosBucket` 会在 prepare 时与服务端配置核对，防止两处配置漂移。
 
 登录链接/token 在交互输入中不回显，cookie 保存到 `.local/dsh/cookies.txt`，目录和文件是私有的，不应提交 Git。旧 `.dsh-web` 内容已迁入此处。
 

@@ -12,4 +12,3 @@
         tosSkEnv: TOS_SECRET_ACCESS_KEY
         tosRegion: cn-beijing
         tosEndpoint: https://tos-cn-beijing.volces.com
-        veBinary: ~/.local/bin/ve

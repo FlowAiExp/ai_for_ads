@@ -24,6 +24,17 @@ function publicError(error, key = '') {
   if (key) message = message.split(key).join('[credential]');
   return message.replace(/https?:\/\/[^\s"<>]+/g, '[url]');
 }
+// ---- TOS4 signing shared by presigned GET URLs and direct object requests ----
+const encodeRfc3986 = value => encodeURIComponent(value)
+  .replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
+const amzDateOf = (now = new Date()) => now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+const tosHostOf = (bucket, endpoint) =>
+  `${bucket}.${String(endpoint).replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
+const tosCanonicalUri = key => '/' + key.split('/').map(encodeRfc3986).join('/');
+const tosSigningKey = (sk, dateStamp, region) => {
+  const hmac = (keyBuffer, value) => createHmac('sha256', keyBuffer).update(value).digest();
+  return hmac(hmac(hmac(hmac(Buffer.from(sk, 'utf8'), dateStamp), region), 'tos'), 'request');
+};
 // TOS presigned GET URL, signed locally with a long-lived read-only key.
 // Format verified against the official TOS test vector (docs 6427/129226):
 // X-Tos-SignedHeaders=host only, so any holder of the URL can GET it without
@@ -32,11 +43,9 @@ export function tosPresignGetUrl({ ak, sk, bucket, key, region, endpoint, expire
   requireValue(typeof ak === 'string' && ak && typeof sk === 'string' && sk, 'TOS signer credentials are required');
   requireValue(typeof bucket === 'string' && bucket && typeof key === 'string' && key, 'TOS bucket and key are required');
   requireValue(typeof region === 'string' && region, 'TOS region is required');
-  const host = `${bucket}.${String(endpoint).replace(/^https?:\/\//, '').replace(/\/$/, '')}`;
-  const amzDate = now.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+  const host = tosHostOf(bucket, endpoint);
+  const amzDate = amzDateOf(now);
   const dateStamp = amzDate.slice(0, 8);
-  const encodeRfc3986 = value => encodeURIComponent(value)
-    .replace(/[!'()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase());
   const canonicalQuery = [
     ['X-Tos-Algorithm', 'TOS4-HMAC-SHA256'],
     ['X-Tos-Credential', `${ak}/${dateStamp}/${region}/tos/request`],
@@ -44,13 +53,10 @@ export function tosPresignGetUrl({ ak, sk, bucket, key, region, endpoint, expire
     ['X-Tos-Expires', String(expires)],
     ['X-Tos-SignedHeaders', 'host'],
   ].map(([name, value]) => `${name}=${encodeRfc3986(value)}`).join('&');
-  const canonicalUri = '/' + key.split('/').map(encodeRfc3986).join('/');
-  const canonicalRequest = `GET\n${canonicalUri}\n${canonicalQuery}\nhost:${host}\n\nhost\nUNSIGNED-PAYLOAD`;
+  const canonicalRequest = `GET\n${tosCanonicalUri(key)}\n${canonicalQuery}\nhost:${host}\n\nhost\nUNSIGNED-PAYLOAD`;
   const stringToSign = `TOS4-HMAC-SHA256\n${amzDate}\n${dateStamp}/${region}/tos/request\n${sha(Buffer.from(canonicalRequest))}`;
-  const hmac = (keyBuffer, value) => createHmac('sha256', keyBuffer).update(value).digest();
-  const signingKey = hmac(hmac(hmac(hmac(Buffer.from(sk, 'utf8'), dateStamp), region), 'tos'), 'request');
-  const signature = createHmac('sha256', signingKey).update(stringToSign).digest('hex');
-  return `https://${host}${canonicalUri}?${canonicalQuery}&X-Tos-Signature=${signature}`;
+  const signature = createHmac('sha256', tosSigningKey(sk, dateStamp, region)).update(stringToSign).digest('hex');
+  return `https://${host}${tosCanonicalUri(key)}?${canonicalQuery}&X-Tos-Signature=${signature}`;
 }
 export class VideoTasks {
   constructor(ctx, config = {}, deps = {}) {
@@ -60,7 +66,6 @@ export class VideoTasks {
     this.cacheRoot = homePath(config.assetCacheRoot || '~/.dsh/ads-video/assets');
     this.skillsRoot = homePath(config.skillRoot || '~/.dsh/skills');
     this.fetch = deps.fetch || globalThis.fetch;
-    this.tos = deps.tos || (args => this.tosCLI(args));
     this.resolveCredentials = deps.credentials || (() => this.credentials());
     this.locks = new Map();
   }
@@ -92,6 +97,7 @@ export class VideoTasks {
     return { version: '0.3.1', credentialSource: 'dsh-provider', provider: this.config.provider || 'volcengine-ark', credentialConfigured: true,
       credentialRef: credential.ref, model: this.config.videoModel || 'doubao-seedance-2-0-fast-260128', runsRoot: this.root,
       skillRoot: this.skillsRoot, assetCacheRoot: this.cacheRoot, tosConfigured: Boolean(this.config.tosBucket),
+      tosBucket: this.config.tosBucket || null,
       tosSignerConfigured, bodyLimitBytes: BODY_LIMIT };
   }
   location(args) {
@@ -251,57 +257,98 @@ export class VideoTasks {
   view(state) {
     return { ...state, serverManaged: true, ...(state.status === 'succeeded' ? { videoAvailable: Boolean(state.videoFile) } : {}) };
   }
-  async tosCLI(args) {
-    const binary = homePath(this.config.veBinary || '~/.local/bin/ve');
-    try {
-      const { stdout } = await exec(binary, ['ve-tos-cli', '--auth-mode', 'unified', '--region', this.config.tosRegion || 'cn-beijing',
-        '--endpoint', this.config.tosEndpoint || 'https://tos-cn-beijing.volces.com', ...args], {
-        env: { ...process.env, VE_CALLER_TYPE: 'ai_agent', VE_CALLER_NAME: 'codex', VE_SKILL_NAME: 'volcengine-tosutil' },
-        timeout: 240000, maxBuffer: 4 * 1024 * 1024 });
-      const result = JSON.parse(stdout); requireValue(result.success !== false, 'TOS operation failed'); return result;
-    } catch { throw new Error('Server TOS operation failed; verify the server unified login, region, and bucket permissions'); }
+  // Direct TOS object access with the same signing key as the presigned URLs.
+  // Replaces the former `ve-tos-cli` subprocess (unified login could expire and
+  // its errors were opaque). TOS error bodies are XML; surface Code/Message.
+  async tosSignedRequest(method, { bucket, key, body = null, contentType }) {
+    const { ak, sk } = await this.tosSignerCredentials();
+    const region = this.config.tosRegion || 'cn-beijing';
+    const host = tosHostOf(bucket, this.config.tosEndpoint || 'https://tos-cn-beijing.volces.com');
+    const amzDate = amzDateOf();
+    const dateStamp = amzDate.slice(0, 8);
+    const payloadHash = body === null ? sha(Buffer.alloc(0)) : sha(body);
+    const signedNames = ['host', 'x-tos-content-sha256', 'x-tos-date'];
+    const headerValues = { host, 'x-tos-content-sha256': payloadHash, 'x-tos-date': amzDate };
+    const canonicalHeaders = signedNames.map(name => `${name}:${headerValues[name]}\n`).join('');
+    const canonicalRequest = `${method}\n${tosCanonicalUri(key)}\n\n${canonicalHeaders}\n${signedNames.join(';')}\n${payloadHash}`;
+    const stringToSign = `TOS4-HMAC-SHA256\n${amzDate}\n${dateStamp}/${region}/tos/request\n${sha(Buffer.from(canonicalRequest))}`;
+    const signature = createHmac('sha256', tosSigningKey(sk, dateStamp, region)).update(stringToSign).digest('hex');
+    const response = await this.fetch(`https://${host}${tosCanonicalUri(key)}`, {
+      method, redirect: 'error', signal: AbortSignal.timeout(240000),
+      headers: {
+        'x-tos-date': amzDate,
+        'x-tos-content-sha256': payloadHash,
+        ...(contentType ? { 'content-type': contentType } : {}),
+        authorization: `TOS4-HMAC-SHA256 Credential=${ak}/${dateStamp}/${region}/tos/request, SignedHeaders=${signedNames.join(';')}, Signature=${signature}`,
+      },
+      ...(body === null ? {} : { body: new Uint8Array(body) }),
+    });
+    if (!response.ok) {
+      const text = await response.text().catch(() => '');
+      const code = (text.match(/<Code>([^<]+)<\/Code>/) || [])[1] || 'Unknown';
+      const message = (text.match(/<Message>([^<]*)<\/Message>/) || [])[1] || '';
+      throw new Error(`TOS ${method} ${key} failed: HTTP ${response.status} ${code}${message ? ': ' + message.slice(0, 160) : ''}`);
+    }
+    return response;
+  }
+  async tosHead(bucket, key) {
+    const response = await this.tosSignedRequest('HEAD', { bucket, key });
+    const contentLength = Number(response.headers.get('content-length'));
+    requireValue(Number.isFinite(contentLength) && contentLength >= 0, 'TOS HEAD returned no content-length');
+    return { contentLength };
+  }
+  async tosPut(bucket, key, bytes, mediaType) {
+    await this.tosSignedRequest('PUT', { bucket, key, body: bytes, contentType: mediaType });
   }
   async mediaURL(asset, dir) {
     const bytes = await fs.readFile(path.join(dir, asset.file));
     requireValue(sha(bytes) === asset.sha256, 'Prepared media snapshot changed');
-    let uri;
-    if (this.config.tosBucket) {
-      requireValue(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(this.config.tosBucket), 'Invalid server TOS bucket');
-      await fs.mkdir(this.cacheRoot, { recursive: true, mode: 0o700 });
-      const indexFile = path.join(this.cacheRoot, 'index.json');
-      const index = await exists(indexFile) ? await readJSON(indexFile) : { schema_version: 1, objects: {} };
-      uri = index.objects?.[asset.sha256]?.tos_uri;
-      if (uri) {
-        try { await this.tos(['stat', uri]); } catch { uri = undefined; }
-      }
-      if (!uri) {
-        uri = `tos://${this.config.tosBucket}/ai-for-ads/assets/${asset.sha256}/${path.basename(asset.file)}`;
-        await this.tos(['cp', path.join(dir, asset.file), uri, '--content-type', asset.mediaType, '--no-clobber']);
-        const head = await this.tos(['stat', uri]);
-        requireValue(Number(head.data?.headers?.['content-length']) === bytes.length, 'TOS upload size mismatch');
-        // Each object also has an immutable sidecar; index is a best-effort merged navigation cache.
-        await save(path.join(this.cacheRoot, `${asset.sha256}.json`), { sha256: asset.sha256, bytes: bytes.length, tos_uri: uri });
-        const latest = await exists(indexFile) ? await readJSON(indexFile) : { schema_version: 1, objects: {} };
-        latest.objects ||= {}; latest.objects[asset.sha256] = { sha256: asset.sha256, bytes: bytes.length, tos_uri: uri }; await save(indexFile, latest);
-      }
-      const { ak, sk } = await this.tosSignerCredentials();
-      const match = uri.match(/^tos:\/\/([^/]+)\/(.+)$/);
-      requireValue(match, 'Invalid TOS object URI');
-      const url = tosPresignGetUrl({
-        ak, sk, bucket: match[1], key: match[2],
-        region: this.config.tosRegion || 'cn-beijing',
-        endpoint: this.config.tosEndpoint || 'https://tos-cn-beijing.volces.com',
-        expires: 3600,
-      });
-      const response = await this.fetch(url, { signal: AbortSignal.timeout(45000), redirect: 'error' });
-      if (!response.ok) {
-        await response.body?.cancel().catch?.(() => {});
-        throw new Error(`Signed TOS URL is not anonymously readable (HTTP ${response.status}); refusing to submit instead of falling back to inline base64`);
-      }
-      requireValue(sha(Buffer.from(await response.arrayBuffer())) === asset.sha256, 'Signed TOS object checksum mismatch');
-      return { url, transport: 'tos-signed-url', tos_uri: uri };
+    requireValue(this.config.tosBucket, 'tosBucket is not configured; inline-base64 transport was removed');
+    requireValue(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(this.config.tosBucket), 'Invalid server TOS bucket');
+    const bucket = this.config.tosBucket;
+    const key = `ai-for-ads/assets/${asset.sha256}/${path.basename(asset.file)}`;
+    await fs.mkdir(this.cacheRoot, { recursive: true, mode: 0o700 });
+    const indexFile = path.join(this.cacheRoot, 'index.json');
+    const index = await exists(indexFile) ? await readJSON(indexFile) : { schema_version: 1, objects: {} };
+    let cached = index.objects?.[asset.sha256]?.tos_uri;
+    let uri = cached;
+    if (uri) {
+      // Reuse the object only when it still exists with the expected length.
+      const m = uri.match(/^tos:\/\/([^/]+)\/(.+)$/);
+      try { uri = m && (await this.tosHead(m[1], m[2])).contentLength === bytes.length ? uri : undefined; }
+      catch { uri = undefined; }
     }
-    throw new Error('tosBucket is not configured; inline-base64 transport was removed');
+    if (!uri) {
+      uri = `tos://${bucket}/${key}`;
+      await this.tosPut(bucket, key, bytes, asset.mediaType);
+      requireValue((await this.tosHead(bucket, key)).contentLength === bytes.length, 'TOS upload size mismatch');
+      // Each object also has an immutable sidecar; index is a best-effort merged navigation cache.
+      await save(path.join(this.cacheRoot, `${asset.sha256}.json`), { sha256: asset.sha256, bytes: bytes.length, tos_uri: uri });
+      const latest = await exists(indexFile) ? await readJSON(indexFile) : { schema_version: 1, objects: {} };
+      latest.objects ||= {}; latest.objects[asset.sha256] = { sha256: asset.sha256, bytes: bytes.length, tos_uri: uri }; await save(indexFile, latest);
+    }
+    const { ak, sk } = await this.tosSignerCredentials();
+    const url = tosPresignGetUrl({
+      ak, sk, bucket, key: uri.match(/^tos:\/\/[^/]+\/(.+)$/)[1],
+      region: this.config.tosRegion || 'cn-beijing',
+      endpoint: this.config.tosEndpoint || 'https://tos-cn-beijing.volces.com',
+      expires: 3600,
+    });
+    // Anonymous readability probe with a tiny Range request instead of a full
+    // download: the object is content-addressed and its length was just
+    // verified, so a 206 with the right total is sufficient evidence.
+    const response = await this.fetch(url, {
+      headers: { Range: 'bytes=0-1023' }, signal: AbortSignal.timeout(45000), redirect: 'error',
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch?.(() => {});
+      throw new Error(`Signed TOS URL is not anonymously readable (HTTP ${response.status}); refusing to submit instead of falling back to inline base64`);
+    }
+    const contentRange = response.headers.get('content-range') || '';
+    const total = Number(contentRange.split('/')[1]) || Number(response.headers.get('content-length'));
+    await response.body?.cancel().catch?.(() => {});
+    requireValue(total === bytes.length, 'Signed TOS URL length mismatch');
+    return { url, transport: 'tos-signed-url', tos_uri: uri };
   }
   async providerRequest(method, suffix, body) {
     const credential = await this.resolveCredentials();

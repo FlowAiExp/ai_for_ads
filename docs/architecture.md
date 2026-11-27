@@ -88,7 +88,7 @@ DSH 服务端按 SHA256 查跨 run 缓存，并验证 TOS 对象；缺失时上�
 
 DSH 插件 `0.3.1` 曾在固定 `63646` 实例的 doctor 回报中显示已加载；每次执行仍应重新检查当前服务状态。04按02编剧稿中的选定编号与启用状态，从 `~/.dsh/skills` 解析主播、音色和场地资产，检查 manifest 的 SHA256；返回素材与项目清单校验。商品图由 Python 客户端通过认证的 DSH Web RPC 分块上传，服务端快照到对应 attempt，插件不接受调用方提供的任意服务器路径。00的人脸处理也在 DSH 服务端用 Pillow 执行，处理图分块取回本次 run。
 
-DSH 插件从它自己的 `volcengine-ark` provider 配置读取 `apiKeyEnv` 凭证引用访问 Seedance。服务端按内容 SHA256 复用/上传 TOS 对象；下载 URL 由服务端用一对只读 TOS 签名密钥（引用 `TOS_ACCESS_KEY_ID` / `TOS_SECRET_ACCESS_KEY`，经 `~/.dsh/.env` 注入）按官方 TOS4-HMAC-SHA256 规范本地签发，签名实现内置于插件并有官方测试向量的离线单测。签名 URL 提交前会做匿名 GET 与哈希校验，不可读时显式失败，不回退 data URL。客户端不接触 provider key 与签名密钥。`prepare`负责上传和核对，`run 04`才创建视频生成任务，`collect 04`只查询同一 `task_id` 并取回视频。导演稿保存为 `system.md` 审计快照；由于 contents API没有独立 system role，远端收到的是导演稿和 user prompt 合并后的文本。
+DSH 插件从它自己的 `volcengine-ark` provider 配置读取 `apiKeyEnv` 凭证引用访问 Seedance。TOS 素材链路完全直连：服务端按内容 SHA256 复用/上传对象（签名 PUT 直传 + HEAD 核对长度），下载 URL 用同一对签名密钥按官方 TOS4-HMAC-SHA256 规范本地签发；签名实现内置于插件并有官方测试向量的离线单测。密钥引用 `TOS_ACCESS_KEY_ID` / `TOS_SECRET_ACCESS_KEY`，经 `~/.dsh/.env` 注入，对应 IAM 用户只授予读写 `ai-for-ads/assets/*` 前缀，不依赖任何 CLI 或登录会话。签名 URL 提交前用 Range 请求做匿名可读性探测，不可读时显式失败，不回退 data URL。客户端不接触 provider key 与签名密钥；`config/video_stage.json` 的 `tosBucket` 在 prepare 时与服务端核对。`prepare`负责上传和核对，`run 04`才创建视频生成任务，`collect 04`只查询同一 `task_id` 并取回视频。导演稿保存为 `system.md` 审计快照；由于 contents API没有独立 system role，远端收到的是导演稿和 user prompt 合并后的文本。
 
 失败或状态未知的提交保留在同一 run 的旧 attempt 中，重试另建 attempt，不覆盖已有证据。
 

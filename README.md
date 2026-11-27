@@ -47,7 +47,7 @@ ai_for_ads/
 ├── tests/                    # 代码测试，不是业务 case
 ├── scripts/video_stage.py    # 04 素材上传、准备、提交、查询与取回
 ├── .local/                   # 本机共享私有状态；不提交 Git
-│   ├── dsh/                  # 登录 cookie 与 TOS 签名密钥引用（.env）等客户端状态
+│   ├── dsh/                  # DSH Web 登录 cookie（签名密钥在 ~/.dsh/.env，不在本项目）
 │   └── assets/index.json     # TOS 上传缓存索引，按 SHA256 记录
 └── runs/                     # 所有业务运行产物；不提交 Git
     ├── README.md             # 运行记录导航
