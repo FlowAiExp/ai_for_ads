@@ -21,6 +21,8 @@ from dsh_web import DEFAULT_URL, DshError, DshWeb
 from input_stage import materialize_images
 from production import effective_production, locked_production, validate_writer_speech, video_settings
 from video_stage import collect_video, prepare_video, submit_video
+from matching import (matching_sources, matching_input, checked_matching_files,
+                      validate_matching_knowledge, used_matching_ids)
 
 ROOT = Path(__file__).resolve().parents[1]
 PE_NAMES = {"00": "00_客户资料整理元提示词.md", "01": "01_商品理解元提示词.md", "02": "02_海外电商带货编剧元提示词.md", "03": "03_海外电商带货导演元提示词.md"}
@@ -58,7 +60,7 @@ CUSTOMER_SECTIONS = ("图片文字", "商品资料", "创作要求", "客户表�
 
 
 def customer_sources(original):
-    """Separate the three current customer-input channels."""
+    """Keep customer text channels and their provenance separate."""
     creative = original.get("创作要求", "")
     product = original.get("商品详情", "")
     documents = original.get("补充文件", [])
@@ -72,7 +74,12 @@ def customer_sources(original):
                 item["来源"] in sources):
             raise DshError("Each 补充文件 item needs unique 来源 and nonempty 文本")
         sources.add(item["来源"])
-    return {"创作要求": creative, "商品详情": product, "补充文件": documents}
+    result = {"创作要求": creative, "商品详情": product, "补充文件": documents}
+    if "搭配要求" in original:
+        if not isinstance(original["搭配要求"], str):
+            raise DshError("搭配要求 must be text")
+        result["搭配要求"] = original["搭配要求"]
+    return result
 
 
 def ensure_locked_snapshot(state, original):
@@ -91,9 +98,10 @@ def input_fingerprint(original):
 
 def customer_brief(result):
     brief = result.get("客户信息整理")
-    if not isinstance(brief, dict) or set(brief) != set(CUSTOMER_SECTIONS):
+    if (not isinstance(brief, dict) or not set(CUSTOMER_SECTIONS) <= set(brief) or
+            set(brief) - set(CUSTOMER_SECTIONS) - {"搭配要求", "搭配图片文字"}):
         raise DshError("Stage 00 must return complete 客户信息整理")
-    for section in CUSTOMER_SECTIONS:
+    for section in brief:
         if not isinstance(brief[section], list):
             raise DshError("Stage 00 section must be a list: " + section)
     for item in brief["图片文字"]:
@@ -102,8 +110,8 @@ def customer_brief(result):
                 not isinstance(item["文本"], str) or not item["文本"].strip() or
                 item["读取置信度"] not in {"高", "中", "低"}):
             raise DshError("Invalid stage-00 image text entry")
-    for section in ("商品资料", "创作要求", "客户表达重点", "疑点与冲突"):
-        for item in brief[section]:
+    for section in ("商品资料", "创作要求", "客户表达重点", "疑点与冲突", "搭配要求"):
+        for item in brief.get(section, []):
             if (not isinstance(item, dict) or set(item) != {"内容", "来源"} or
                     any(not isinstance(item[key], str) or not item[key].strip() for key in ("内容", "来源"))):
                 raise DshError("Invalid stage-00 entry in " + section)
@@ -114,24 +122,33 @@ def customer_brief(result):
                 not isinstance(item["固定内容"], list) or
                 any(not isinstance(value, str) or not value.strip() for value in item["固定内容"])):
             raise DshError("Invalid stage-00 creative reference")
+    for item in brief.get("搭配图片文字", []):
+        if (not isinstance(item, dict) or set(item) != {"素材编号", "文本", "读取置信度"} or
+                not isinstance(item["素材编号"], str) or not isinstance(item["文本"], str) or
+                not item["文本"].strip() or item["读取置信度"] not in {"高", "中", "低"}):
+            raise DshError("Invalid matching image text entry")
     return brief
 
 
-def validate_customer_provenance(brief, original, image_count):
+def validate_customer_provenance(brief, original, image_count, matching_ids=()):
     sources = customer_sources(original)
     allowed = {"商品图:" + str(index) for index in range(1, image_count + 1)}
-    for key in ("创作要求", "商品详情"):
-        if sources[key].strip():
+    for key in ("创作要求", "商品详情", "搭配要求"):
+        if sources.get(key, "").strip():
             allowed.add(key)
     allowed.update("补充文件:" + item["来源"] for item in sources["补充文件"])
+    allowed.update("搭配图:" + asset_id for asset_id in matching_ids)
+    for item in brief.get("搭配图片文字", []):
+        if item["素材编号"] not in matching_ids:
+            raise DshError("00 cited a nonexistent matching image")
     for item in brief["图片文字"]:
         if item["index"] > image_count:
             raise DshError("Stage 00 cited a nonexistent product image")
-    for section in ("商品资料", "创作要求", "客户表达重点", "疑点与冲突", "创作参考"):
+    for section in ("商品资料", "创作要求", "客户表达重点", "疑点与冲突", "创作参考", "搭配要求"):
         # Empty optional text fields can be cited to describe missing information,
         # but cannot support product facts, customer requests or references.
-        section_sources = allowed | {"创作要求", "商品详情"} if section == "疑点与冲突" else allowed
-        for item in brief[section]:
+        section_sources = allowed | {"创作要求", "商品详情", "搭配要求"} if section == "疑点与冲突" else allowed
+        for item in brief.get(section, []):
             if item["来源"] not in section_sources:
                 raise DshError("Stage 00 cited an unknown source in " + section + ": " + item["来源"])
 
@@ -140,7 +157,9 @@ def validate_customer_provenance(brief, original, image_count):
 def load_case(path):
     path = path.resolve(strict=True)
     spec = read_json(path)
-    if not isinstance(spec, dict) or set(spec) != {"input", "images"} or not isinstance(spec["images"], list) or not spec["images"]:
+    if (not isinstance(spec, dict) or not {"input", "images"} <= set(spec) or
+            set(spec) - {"input", "images", "matching_images"} or
+            not isinstance(spec["images"], list) or not spec["images"]):
         raise DshError("Case must contain input and a nonempty images list")
     def resource(value):
         if not isinstance(value, str) or not value:
@@ -149,6 +168,7 @@ def load_case(path):
         if path.parent not in candidate.parents or not candidate.is_file():
             raise DshError("Case resources must be files inside the case directory")
         return candidate
+    matching_sources(spec, path.parent)
     return resource(spec["input"]), [resource(value) for value in spec["images"]]
 
 
@@ -192,7 +212,7 @@ def write_run_index(run_dir, state):
     if input_step.get("status") == "completed":
         relative = Path(input_step["attempt"]) / "image-manifest.json"
         if (run_dir / relative).is_file():
-            lines += ["", f"[有效商品图清单]({relative.as_posix()})"]
+            lines += ["", f"[有效商品图与搭配图清单]({relative.as_posix()})"]
     video_step = state.get("steps", {}).get("04", {})
     if video_step.get("status") == "completed":
         for video in sorted((run_dir / video_step.get("attempt", ".") / "generated").glob("*.mp4")):
@@ -282,11 +302,12 @@ def validate_output(stage, value):
         raise DshError("Stage output must be one JSON object")
     reject_null(value)
     if stage == "00":
-        if set(value) != {"状态", "问题", "images", "客户信息整理"} or not isinstance(value["images"], list):
+        if (set(value) - {"状态", "问题", "images", "matching_images", "客户信息整理"} or
+                not {"状态", "问题", "images", "客户信息整理"} <= set(value) or not isinstance(value["images"], list)):
             raise DshError("Stage 00 must return 状态, 问题, images and 客户信息整理")
         customer_brief(value)
         if value["状态"] == "不正常":
-            if value["images"] != [] or not isinstance(value["问题"], list) or not value["问题"] or not all(isinstance(x, str) and x.strip() for x in value["问题"]):
+            if value["images"] != [] or value.get("matching_images", []) != [] or not isinstance(value["问题"], list) or not value["问题"] or not all(isinstance(x, str) and x.strip() for x in value["问题"]):
                 raise DshError("Stage 00 conflict must give reasons and no image boxes")
             return "blocked"
         if value["状态"] != "正常" or value["问题"] != []:
@@ -301,12 +322,14 @@ def validate_output(stage, value):
         return "blocked"
     if stage == "01":
         expected = {"状态", "商品", "资料概况", "外观约束", "未经确认应避免", "问题"}
-        if set(value) != expected or not isinstance(value["商品"], dict) or value["问题"] != []:
+        if (not expected <= set(value) or set(value) - expected - {"搭配参考"} or
+                not isinstance(value["商品"], dict) or value["问题"] != []):
             raise DshError("Product output does not match the stage-01 envelope")
         for key in ["名称", "领域", "具体类别", "识别依据", "详细描述"]:
             if not isinstance(value["商品"].get(key), str) or not value["商品"][key].strip():
                 raise DshError("Missing required product content: " + key)
     elif stage == "02":
+        used_matching_ids(value)
         for key in ["本片创作基础", "制作参数调整", "卖点与表达方式", "剧情设计", "口播字幕与配时", "详细分镜", "编剧提醒"]:
             if not isinstance(value.get(key), dict):
                 raise DshError("Missing writer section: " + key)
@@ -340,22 +363,25 @@ def validate_output(stage, value):
     return "completed"
 
 
-def stage_input(stage, original, results):
+def stage_input(stage, original, results, matching_refs=None):
     sources = customer_sources(original) if stage in {"00", "01"} else None
+    refs = {"搭配参考图": matching_refs} if matching_refs else {}
     if stage == "00":
-        return {**sources, "制作参数": locked_production(original["制作参数"])}
+        return {**sources, **refs, "制作参数": locked_production(original["制作参数"])}
     if stage == "01":
-        return {**sources, "客户信息整理": customer_brief(results["00"])}
+        return {**sources, **refs, "客户信息整理": customer_brief(results["00"])}
     if stage == "02":
         allowed = ["制作参数", "客户指定主播", "客户指定主播基础穿搭", "场地名字", "编剧名字", "剧情构想数量", "主播 skill", "场地 skill", "编剧 skill"]
         value = {key: original[key] for key in allowed if key in original}
         value["客户信息整理"] = customer_brief(results["00"])
         value["商品理解"] = results["01"]
+        value.update(refs)
         return value
     value = {"制作参数": results.get("有效制作参数", original["制作参数"]), "商品理解": results["01"], "编剧稿": results["02"],
              "主播 skill": original.get("主播 skill", "ecommerce-hosts"),
              "场地 skill": original.get("场地 skill", "ecommerce-locations"),
              "导演 skill": original.get("导演 skill", "overseas-ecommerce-director")}
+    value.update(refs)
     return value
 
 
@@ -432,11 +458,25 @@ def wait_and_save(client, run_dir, state, stage, seconds):
             value = strict_json(text)
             step["status"] = validate_output(stage, value)
             if stage == "00":
-                validate_customer_provenance(customer_brief(value), read_json(run_dir / "input.json"), len(state["images"]))
+                original = read_json(run_dir / "input.json")
+                brief = customer_brief(value)
+                validate_customer_provenance(brief, original, len(state["images"]),
+                                             [x["id"] for x in state.get("matching_images", [])])
+                if value["状态"] == "正常" and original.get("搭配要求", "").strip() and not brief.get("搭配要求"):
+                    raise DshError("00 omitted the customer's matching requirement")
+            if stage == "01" and step["status"] == "completed":
+                validate_matching_knowledge(value.get("搭配参考", []), [x["id"] for x in state.get("matching_images", [])])
+            if stage == "02" and step["status"] == "completed":
+                ids = used_matching_ids(value)
+                if set(ids) - {x["id"] for x in state.get("matching_images", [])}:
+                    raise DshError("02 referenced a nonexistent matching image")
+                brief = customer_brief(read_json(run_dir / state["steps"]["00"]["result"]))
+                if brief.get("搭配要求") and not value.get("本片展示搭配"):
+                    raise DshError("02 omitted the adopted matching arrangement")
             save_json(attempt / "result.json", value)
             step["result"] = str((attempt / "result.json").relative_to(run_dir))
             if stage == "00" and step["status"] == "completed":
-                materialize_images(client, run_dir, state, attempt, {"images": value["images"]}, save_json)
+                materialize_images(client, run_dir, state, attempt, value, save_json)
             if stage == "02" and step["status"] == "completed":
                 original = read_json(run_dir / "input.json")["制作参数"]
                 effective = effective_production(original, value["制作参数调整"])
@@ -491,6 +531,7 @@ def main(argv=None):
     prepare.add_argument("stage", choices=["04"])
     prepare.add_argument("--product-index", type=int, action="append", help="1-based product image index; repeat for each selected product image (required)")
     prepare.add_argument("--user-prompt-file", type=Path, default=ROOT / "prompts" / "v2" / "04_视频生成用户提示词.md")
+    prepare.add_argument("--matching-assets", type=Path, help="Optional JSON manifest of supplemental matching images linked to 03 suggestions")
     args = parser.parse_args(argv)
     client = DshWeb(args.url, args.cookies)
     if args.command == "login":
@@ -503,15 +544,18 @@ def main(argv=None):
         health = client.rpc("health", {}, channel="ads-video")
         video_health = client.rpc("video/health", {}, channel="ads-video")
         video_summary = {key: video_health.get(key) for key in
-                         ("version", "provider", "credentialConfigured", "model", "tosConfigured", "tosSignerConfigured", "bodyLimitBytes")}
+                         ("version", "provider", "credentialConfigured", "model", "tosConfigured", "tosSignerConfigured", "matchingReferences", "bodyLimitBytes")}
         print(json.dumps({"url": client.base, "stage_plugin": health, "video_plugin": video_summary,
                           "providers": [{"id": group["id"], "models": [model["id"] for model in group["models"]]} for group in catalog["groups"]]}, ensure_ascii=False, indent=2))
         return
     if args.command == "init":
+        matching = []
         if args.case:
             if args.input or args.image:
                 raise DshError("Use --case or --input/--image, not both")
             args.input, args.image = load_case(args.case)
+            case_file = args.case.resolve(strict=True)
+            matching = matching_sources(read_json(case_file), case_file.parent)
         if not args.input or not args.image:
             raise DshError("Provide --case or --input plus at least one --image")
         if args.server_cwd is None and urllib.parse.urlsplit(client.base).hostname not in {"localhost", "127.0.0.1", "::1"}:
@@ -527,6 +571,8 @@ def main(argv=None):
         catalog = client.rpc("session/modelCatalog", {})
         require_available_models(catalog, schedule)
         client.rpc("health", {}, channel="ads-video")
+        if matching and client.rpc("video/health", {}, channel="ads-video").get("matchingReferences") is not True:
+            raise DshError("DSH plugin lacks matching reference support; install the current plugin before starting this case")
         run_id = "ads-" + uuid.uuid4().hex[:16]
         run_dir = ROOT / "runs" / run_id
         run_dir.mkdir(parents=True, mode=0o700)
@@ -539,12 +585,22 @@ def main(argv=None):
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(image, destination)
             snapshot_images.append(str(destination.relative_to(run_dir)))
+        matching_snapshots = []
+        for row in matching:
+            destination = run_dir / "inputs" / "matching" / (row["id"] + row["file"].suffix.lower())
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(row["file"], destination)
+            matching_snapshots.append({"id": row["id"], "说明": row["说明"],
+                                       "file": str(destination.relative_to(run_dir)),
+                                       "sha256": hashlib.sha256(destination.read_bytes()).hexdigest()})
         # The server is authoritative: persist the returned identity, never replace it later.
         created = client.request("session/create", {"cwd": server_cwd, "sessionId": run_id})
         state = {"run_id": run_id, "session_id": created["sessionId"], "url": client.base,
                  "server_cwd": server_cwd, "stage_models": schedule,
                  "video_settings": settings, "locked_production": fixed, "input_sha256": input_fingerprint(original),
                  "images": snapshot_images, "steps": {}}
+        if matching_snapshots:
+            state["matching_images"] = matching_snapshots
         save_json(run_dir / "state.json", state)
         # Native selectModel also saves the deployment default. This endpoint
         # changes only our task's Session and leaves other Web users unchanged.
@@ -569,10 +625,11 @@ def main(argv=None):
         if state["url"] != client.base:
             raise DshError("This run belongs to a different DSH server")
         ensure_locked_snapshot(state, read_json(run_dir / "input.json"))
+        checked_matching_files(run_dir, state)
         if args.command == "prepare":
             require_previous(state, "04")
             prepare_video(client, ROOT, run_dir, state, args.product_index,
-                          args.user_prompt_file.resolve(strict=True), save_json)
+                          args.user_prompt_file.resolve(strict=True), save_json, args.matching_assets)
             return
         if not 0 < args.wait <= 86400:
             raise DshError("--wait must be between 0 and 86400 seconds")
@@ -612,7 +669,7 @@ def main(argv=None):
                 results["有效制作参数"] = read_json(run_dir / effective_path)
                 if state.get("locked_production") is not None and locked_production(results["有效制作参数"]) != state["locked_production"]:
                     raise DshError("Effective production differs from the initialized locked settings")
-        payload = stage_input(stage, original, results)
+        payload = stage_input(stage, original, results, matching_input(state))
         prompt = (ROOT / "prompts" / "v2" / PE_NAMES[stage]).read_text(encoding="utf-8")
         installed = client.rpc("stage", {"sessionId": state["session_id"], "stage": stage, "prompt": prompt}, channel="ads-video")
         prompt_hash = hashlib.sha256(prompt.encode()).hexdigest()
@@ -632,6 +689,13 @@ def main(argv=None):
                 content[0]["text"] += "\n原始图片编号与文件名：" + json.dumps(
                     [{"index": i, "filename": Path(name).name} for i, name in enumerate(images_for_stage, 1)], ensure_ascii=False)
             content += [client.upload_image(state["session_id"], run_dir / image) for image in images_for_stage]
+            matching_for_stage = state.get("matching_images", []) if stage == "00" else state.get("effective_matching_images", [])
+            if len(matching_for_stage) != len(state.get("matching_images", [])):
+                raise DshError("Stage 00 has no complete effective matching image list")
+            if matching_for_stage:
+                content.append({"type": "text", "text": "以下为搭配参考图，不是售卖商品图；顺序：" +
+                                json.dumps(matching_input(state), ensure_ascii=False)})
+                content += [client.upload_image(state["session_id"], run_dir / row["file"]) for row in matching_for_stage]
         # A durable request id is recorded before sending. Never auto-resubmit on timeout.
         request = {"sessionId": state["session_id"], "requestId": str(uuid.uuid4()), "mode": "queue",
                    "content": content, "clientTimeZone": "Asia/Shanghai"}

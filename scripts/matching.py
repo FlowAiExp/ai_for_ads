@@ -1,0 +1,80 @@
+"""Matching references retain their identity and purpose across all stages."""
+from __future__ import annotations
+
+import hashlib
+import re
+from pathlib import Path
+
+from dsh_web import DshError
+
+
+def matching_sources(spec, case_dir):
+    case_dir = case_dir.resolve(strict=True)
+    rows = spec.get("matching_images", [])
+    if not isinstance(rows, list):
+        raise DshError("matching_images must be a list")
+    seen = set()
+    result = []
+    for row in rows:
+        if (not isinstance(row, dict) or not {"id", "file"} <= set(row) or set(row) - {"id", "file", "说明"} or
+                any(not isinstance(row[k], str) for k in row) or
+                not re.fullmatch(r"matching-\d{2}", row["id"]) or row["id"] in seen or not row["file"]):
+            raise DshError("Each matching image needs a unique matching-NN id and file; 说明 is optional text")
+        file = (case_dir / row["file"]).resolve(strict=True)
+        if case_dir not in file.parents or not file.is_file():
+            raise DshError("Matching images must be files inside the case directory")
+        seen.add(row["id"])
+        result.append({**row, "file": file, "说明": row.get("说明", "")})
+    return result
+
+
+def matching_input(state):
+    return [{"素材编号": x["id"], "说明": x["说明"]} for x in state.get("matching_images", [])]
+
+
+def validate_matching_knowledge(rows, ids):
+    keys = {"素材编号", "对象", "可见描述", "用途", "局限"}
+    if not isinstance(rows, list) or len(rows) != len(ids):
+        raise DshError("01 must describe every matching reference once")
+    if any(not isinstance(x, dict) or set(x) != keys or
+           any(not isinstance(v, str) for v in x.values()) or
+           not x["可见描述"].strip() for x in rows):
+        raise DshError("Invalid matching reference description")
+    if [x["素材编号"] for x in rows] != ids:
+        raise DshError("01 matching reference IDs differ from the input order")
+
+
+def used_matching_ids(writer):
+    rows = writer.get("本片展示搭配", [])
+    if not isinstance(rows, list):
+        raise DshError("本片展示搭配 must be a list")
+    keys = {"对象", "选择来源", "外观", "使用关系", "初始状态", "变化安排", "参考素材", "保持要求"}
+    result = []
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != keys or
+                any(not isinstance(row[k], str) for k in keys - {"参考素材", "保持要求"}) or
+                any(not row[k].strip() for k in ("对象", "外观", "使用关系", "初始状态")) or
+                row["选择来源"] not in {"客户指定", "自主选配"}):
+            raise DshError("Invalid 本片展示搭配 entry")
+        for key in ("参考素材", "保持要求"):
+            if not isinstance(row[key], list) or any(not isinstance(v, str) or not v.strip() for v in row[key]):
+                raise DshError("Matching references and requirements must be text lists")
+        for asset_id in row["参考素材"]:
+            if not re.fullmatch(r"matching-\d{2}", asset_id):
+                raise DshError("Writer referenced an invalid matching asset ID")
+            if asset_id not in result:
+                result.append(asset_id)
+    return result
+
+
+def checked_matching_files(run_dir, state):
+    """Verify immutable originals and processed versions, including text-stage use."""
+    rows = state.get("matching_images", [])
+    effective = state.get("effective_matching_images", [])
+    if effective and [x.get("id") for x in effective] != [x["id"] for x in rows]:
+        raise DshError("Effective matching image identities differ from the input")
+    for row in [*rows, *effective]:
+        file = (run_dir / row["file"]).resolve(strict=True)
+        if run_dir.resolve() not in file.parents or hashlib.sha256(file.read_bytes()).hexdigest() != row["sha256"]:
+            raise DshError("Matching image differs from its run snapshot: " + row["id"])
+    return effective

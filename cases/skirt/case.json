@@ -1,0 +1,15 @@
+{
+  "input": "input.json",
+  "images": [
+    "images/商品图1.jpg",
+    "images/商品图2.jpg",
+    "images/商品图3.jpg",
+    "images/商品图4.jpg"
+  ],
+  "matching_images": [
+    {
+      "id": "matching-01",
+      "file": "matching/搭配图1.jpg"
+    }
+  ]
+}

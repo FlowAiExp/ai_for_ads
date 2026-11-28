@@ -91,6 +91,11 @@
     .preview-item img { width: 100%; height: 100%; object-fit: cover; }
     .remove-image { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; display: grid; place-items: center; border: 0; border-radius: 50%; background: rgba(40, 39, 34, .75); color: white; cursor: pointer; font-size: 15px; line-height: 1; }
     .add-more { width: 92px; height: 92px; display: grid; place-items: center; border: 1px dashed #cfc9be; border-radius: 10px; background: transparent; cursor: pointer; color: var(--muted); font-size: 24px; }
+    .matching-help { color: var(--muted); font-size: 12px; line-height: 1.7; margin: 0 0 12px; }
+    .matching-list { display: grid; gap: 12px; margin-top: 14px; }
+    .matching-card { display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 12px; text-align: left; }
+    .matching-card label { display: block; margin-bottom: 6px; font-size: 12px; }
+    .matching-card .field { min-height: 72px; font-size: 12px; }
 
     .summary { position: sticky; top: 24px; overflow: hidden; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); }
     .summary-head { padding: 18px 19px 14px; display: flex; align-items: center; justify-content: space-between; }
@@ -100,9 +105,9 @@
     .mock-frame { position: relative; width: calc(100% - 38px); aspect-ratio: 9 / 16; margin: 0 19px; overflow: hidden; display: grid; place-items: center; border-radius: 12px; background: linear-gradient(150deg, #e8e6dc 0%, #e8e6dc 48%, #dce0d4 48%, #dce0d4 100%); transition: aspect-ratio .2s ease; }
     .mock-frame::before { content: ""; position: absolute; width: 150px; height: 150px; right: -35px; top: -32px; border: 1px solid rgba(95, 101, 82, .18); border-radius: 50%; }
     .mock-frame::after { content: ""; position: absolute; width: 120px; height: 120px; left: -28px; bottom: -45px; border: 1px solid rgba(95, 101, 82, .18); border-radius: 50%; }
-    .mock-frame.wide { aspect-ratio: 16 / 10; }
+    .mock-frame.wide { aspect-ratio: 16 / 9; }
     .mock-frame.square { aspect-ratio: 1 / 1; }
-    .mock-frame.portrait { aspect-ratio: 4 / 5; }
+    .mock-frame.portrait { aspect-ratio: 3 / 4; }
     .mock-frame.story { aspect-ratio: 9 / 16; }
     .mock-label { position: relative; z-index: 1; padding: 9px 13px; border: 1px solid rgba(255,255,255,.65); border-radius: 9px; background: rgba(255, 254, 250, .66); color: #66665c; font-family: Georgia, serif; font-size: 12px; }
     .mock-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -157,9 +162,8 @@
             <div class="param">
               <span class="param-label">分辨率</span>
               <div class="options" role="group" aria-label="选择分辨率" data-setting="resolution">
-                <button class="option" type="button" aria-pressed="false">720p</button>
-                <button class="option" type="button" aria-pressed="true">1080p</button>
-                <button class="option" type="button" aria-pressed="false">2K</button>
+                <button class="option" type="button" aria-pressed="false">480p</button>
+                <button class="option" type="button" aria-pressed="true">720p</button>
               </div>
             </div>
             <div class="param">
@@ -168,7 +172,7 @@
                 <button class="option" type="button" aria-pressed="true" data-ratio="story">9:16</button>
                 <button class="option" type="button" aria-pressed="false" data-ratio="wide">16:9</button>
                 <button class="option" type="button" aria-pressed="false" data-ratio="square">1:1</button>
-                <button class="option" type="button" aria-pressed="false" data-ratio="portrait">4:5</button>
+                <button class="option" type="button" aria-pressed="false" data-ratio="portrait">3:4</button>
               </div>
             </div>
             <div class="param">
@@ -206,13 +210,23 @@
           </div>
           <input class="file-input" id="image-input" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="选择商品图片">
         </section>
+        <section class="step" aria-labelledby="step-matching">
+          <div class="step-heading"><span class="step-number">05</span><h2 id="step-matching">展示搭配</h2><span class="step-hint">选填</span></div>
+          <p class="matching-help">说明商品与哪些衣物或物件搭配；如需展示搭配过程，请明确说明。</p>
+          <textarea class="field" id="matching-brief" maxlength="1200" placeholder="描述希望呈现的搭配和开场状态。没有具体款式时，可交给系统选配。" aria-label="搭配要求"></textarea>
+          <div class="char-count"><span id="matching-count">0</span> / 1200</div>
+          <p class="matching-help">可上传搭配参考图；需要区分图中对象或参考范围时，再补充说明。搭配物不自动属于售卖商品。</p>
+          <button class="upload-button" type="button" id="choose-matching">选择搭配参考图</button>
+          <input class="file-input" id="matching-input" type="file" accept="image/png,image/jpeg,image/webp" multiple aria-label="选择搭配参考图">
+          <div class="matching-list" id="matching-previews"></div>
+        </section>
       </form>
 
       <aside class="summary" aria-label="视频规格预览">
         <div class="summary-head"><h2>视频规格</h2><span class="live-mark">实时更新</span></div>
         <div class="mock-frame story" id="mock-frame"><span class="mock-label" id="mock-label">商品预览</span></div>
         <div class="specs">
-          <div class="spec"><span class="spec-label">分辨率</span><span class="spec-value" id="summary-resolution">1080p</span></div>
+          <div class="spec"><span class="spec-label">分辨率</span><span class="spec-value" id="summary-resolution">720p</span></div>
           <div class="spec"><span class="spec-label">画幅</span><span class="spec-value" id="summary-ratio">9:16</span></div>
           <div class="spec"><span class="spec-label">时长</span><span class="spec-value" id="summary-duration">10 秒</span></div>
         </div>
@@ -240,7 +254,7 @@
       });
     });
 
-    [['creative-brief', 'brief-count'], ['product-details', 'product-count']].forEach(([fieldId, countId]) => {
+    [['creative-brief', 'brief-count'], ['product-details', 'product-count'], ['matching-brief', 'matching-count']].forEach(([fieldId, countId]) => {
       const field = document.getElementById(fieldId);
       const count = document.getElementById(countId);
       field.addEventListener('input', () => { count.textContent = field.value.length; });
@@ -308,6 +322,45 @@
       previews.hidden = imageFiles.length === 0;
       content.hidden = imageFiles.length > 0;
     }
+    const matchingInput = document.getElementById('matching-input');
+    const matchingPreviews = document.getElementById('matching-previews');
+    let nextMatchingId = 1;
+    document.getElementById('choose-matching').addEventListener('click', () => matchingInput.click());
+    matchingInput.addEventListener('change', () => {
+      for (const file of matchingInput.files) {
+        if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) continue;
+        const number = nextMatchingId++;
+        const card = document.createElement('div');
+        card.className = 'matching-card';
+        card.dataset.assetId = `matching-${String(number).padStart(2, '0')}`;
+        const preview = document.createElement('div');
+        preview.className = 'preview-item';
+        const img = document.createElement('img');
+        const objectUrl = URL.createObjectURL(file);
+        img.src = objectUrl;
+        img.alt = file.name;
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'remove-image';
+        remove.textContent = '×';
+        remove.setAttribute('aria-label', `移除搭配图${number}`);
+        remove.addEventListener('click', () => { URL.revokeObjectURL(objectUrl); card.remove(); });
+        preview.append(img, remove);
+        const details = document.createElement('div');
+        const label = document.createElement('label');
+        const note = document.createElement('textarea');
+        note.id = `matching-note-${number}`;
+        note.className = 'field';
+        note.maxLength = 600;
+        note.placeholder = '选填：仅参考图中的哪些对象或部分';
+        label.htmlFor = note.id;
+        label.textContent = `搭配图 ${number} · ${file.name}`;
+        details.append(label, note);
+        card.append(preview, details);
+        matchingPreviews.append(card);
+      }
+      matchingInput.value = '';
+    });
   </script>
 </body>
 </html>

@@ -8,23 +8,23 @@
 
 | 阶段 | 调度入口 | 实际执行端 | 状态 |
 | --- | --- | --- | --- |
-| 00 客户资料整理 | `scripts/run_pipeline.py run <run_id> 00` | DSH Web 的 DeepSeek 整理三路文本、识别人脸，DSH 端 Pillow 处理图片 | 已接入；当前服务状态以 doctor 为准 |
+| 00 客户资料整理 | `scripts/run_pipeline.py run <run_id> 00` | DSH Web 的 DeepSeek 整理客户文本与搭配说明、识别人脸，DSH 端 Pillow 处理图片 | 已接入；当前服务状态以 doctor 为准 |
 | 01 商品理解 | `scripts/run_pipeline.py run <run_id> 01` | 已有 DSH Web | 已实现 |
 | 02 编剧 | 同上，阶段 `02` | 同一个 DSH 会话 | 已实现 |
 | 03 导演 | 同上，阶段 `03` | 同一个 DSH 会话 | 已实现 |
 | 04 视频生成 | `scripts/run_pipeline.py prepare <run_id> 04` → `run <run_id> 04` → `collect <run_id> 04` | DSH Web 的 ads-video 插件，服务端解析 skills 与 provider 凭证 | 已接入；每次新建 run 执行 prepare → run → collect |
 
-00～03 在同一个 DSH Web `session_id` 中逐阶段执行。00 整理创作要求、商品详情、已解析的补充文件及视觉图片文字，核对锁定规格并定位人脸；无冲突时生成按原编号排列的有效商品图清单。01使用三路原始文本、00整理结果和清单中全部图片，04使用其中显式选择的图片。04 按02编剧稿所选的主播、穿搭、场地与口播情况从 DSH 已安装 skills 解析媒体，不能按测试案例固定 C002/客厅。04 使用相同 `run_id` 和 `session_id` 绑定本次任务，但在 DSH 服务端创建独立的 Seedance `task_id`。`prepare` 只上传/核对素材；只有执行 `run <run_id> 04` 才会提交 Seedance 生成任务。
+00～03 在同一个 DSH Web `session_id` 中逐阶段执行。00 整理客户文本与图片文字，核对锁定规格并定位人脸；无冲突时分别生成有效商品图与搭配图清单。01读取客户原文、00整理结果及全部有效图片。04使用显式选择的商品图、02实际采用的搭配图及可选补图，并按02所选主播、穿搭、场地与口播情况从 DSH 已安装 skills 解析媒体，不能按测试案例固定 C002/客厅。04 使用相同 `run_id` 和 `session_id` 绑定本次任务，但在 DSH 服务端创建独立的 Seedance `task_id`。`prepare` 只上传/核对素材；只有执行 `run <run_id> 04` 才会提交 Seedance 生成任务。
 
 ## 00～04 的调用关系
 
 | 阶段 | 命令的实际动作 | 输入如何组装 | 模型与产物 |
 | --- | --- | --- | --- |
-| 00 客户资料整理 | `run <run_id> 00` | 创作要求、商品详情、已解析的补充文件、九项锁定设置及原始视觉图片 | DeepSeek V4.1 Flash / high 整理来源、创作意图和图片文字，核对规格并定位人脸；正常时由 DSH Pillow 处理图片 |
-| 01 商品理解 | `run <run_id> 01` 在既有 DSH session 提交一轮 | 三路原始文本、00整理结果及全部有效视觉图片；不传制作参数 | Doubao Seed 2.1 Pro / high；结果写入 `result.json` |
-| 02 编剧 | `run <run_id> 02` 仍用同一 DSH session | 原始制作参数、主播/服装/场地选择、00整理结果及01商品理解 | DeepSeek V4.1 Flash / high；产出编剧稿和非锁定参数调整，客户端保存完整 `effective-production.json` |
-| 03 导演 | `run <run_id> 03` 仍用同一 DSH session | 有效制作参数 + 01商品理解 + 02编剧稿 + 主播、场地、导演 skill 名称 | DeepSeek V4.1 Flash / high；产出导演稿与 `director.md` |
-| 04 视频 | `prepare` 准备，`run 04` 提交，`collect 04` 查询并取回 | 完整导演稿 + 填好素材编号的 04 user prompt + 按02选择解析的 DSH skill 媒体 + 有效商品图中的显式选择 | 从九项锁定设置中取片长、画幅、清晰度和音频开关作生成参数；DSH 服务端调用 Seedance Fast，视频 `task_id` 独立于 DSH `session_id` |
+| 00 客户资料整理 | `run <run_id> 00` | 创作要求、商品详情、搭配要求、已解析的补充文件、九项锁定设置及分别标明用途的原始商品图和搭配图 | DeepSeek V4.1 Flash / high 整理来源、创作意图和图片文字，核对规格并定位人脸；正常时由 DSH Pillow 处理图片 |
+| 01 商品理解 | `run <run_id> 01` 在既有 DSH session 提交一轮 | 客户原始文本与搭配说明、00整理结果及全部有效视觉图片；不传制作参数 | Doubao Seed 2.1 Pro / high；结果写入 `result.json` |
+| 02 编剧 | `run <run_id> 02` 仍用同一 DSH session | 原始制作参数、主播/服装/场地选择、00整理结果、01商品理解及搭配图编号与说明 | DeepSeek V4.1 Flash / high；产出含展示搭配的编剧稿和非锁定参数调整，客户端保存完整 `effective-production.json` |
+| 03 导演 | `run <run_id> 03` 仍用同一 DSH session | 有效制作参数 + 01商品理解 + 02编剧稿 + 搭配图编号与说明 + 主播、场地、导演 skill 名称 | DeepSeek V4.1 Flash / high；产出导演稿、`director.md` 及原补充建议的可选生图提示词 |
+| 04 视频 | `prepare` 准备，`run 04` 提交，`collect 04` 查询并取回 | 完整导演稿 + 填好素材编号的 04 user prompt + 按02选择解析的 DSH skill 媒体 + 显式选择的有效商品图 + 02采用的有效搭配图 + 可选补图 | 从九项锁定设置中取片长、画幅、清晰度和音频开关作生成参数；DSH 服务端调用 Seedance Fast，视频 `task_id` 独立于 DSH `session_id` |
 
 00～03 的模型值保存在 [stage_models.json](config/stage_models.json)，04 的模型在 [video_stage.json](config/video_stage.json)。`视频时长`、`清晰度`、`是否生成音频`、`主播是否穿戴`、`语音语言`、`主播是否口播`、`画幅`、`画风`、`全片听感` 由每个 case 的原始制作参数确定，初始化后不能通过客户输入或编剧稿更改。完整入参规则见[架构说明](docs/architecture.md)。
 
@@ -40,14 +40,14 @@ ai_for_ads/
 ├── scripts/                  # Python 调度、Web 协议、skill 安装代码
 ├── dsh-plugin/               # DSH 服务端阶段 PE、模型选择、Seedance 任务插件
 ├── cases/                    # 可重复使用的 case 输入；不写生成结果
-│   └── shoes_v1/
+│   └── shoes/
 │       ├── case.json         # 输入文件与商品图的相对路径
 │       ├── input.json        # 原始业务参数，不包含旧商品理解或编剧成果
 │       └── images/           # 原始商品图片
 ├── tests/                    # 代码测试，不是业务 case
 ├── scripts/video_stage.py    # 04 素材上传、准备、提交、查询与取回
 ├── .local/                   # 本机共享私有状态；不提交 Git
-│   ├── dsh/                  # DSH Web 登录 cookie（签名密钥在 ~/.dsh/.env，不在本项目）
+│   ├── dsh/                  # DSH Web 登录 cookie（签名密钥在当前服务的 DSH_HOME/.env）
 │   └── assets/index.json     # TOS 上传缓存索引，按 SHA256 记录
 └── runs/                     # 所有业务运行产物；不提交 Git
     ├── README.md             # 运行记录导航
@@ -55,6 +55,10 @@ ai_for_ads/
 ```
 
 区别：**cases 是下次可以再次使用的输入；runs 是某一次执行的记录；tests 是验证程序逻辑的代码。** `.agents/skills/*/assets.json` 只记录素材标识、源文件和内容版本；TOS 上传状态归 `.local/assets/` 与 run 素材清单管理。
+
+## 展示搭配
+
+`input.json.搭配要求` 填写搭配意图，图片放在 case 的 `matching/` 并登记到 `case.json.matching_images`。字段和交接规则见[展示搭配](docs/matching.md)。
 
 ## 开始一个 case
 
@@ -66,7 +70,7 @@ python3 -B scripts/run_pipeline.py login
 python3 -B scripts/run_pipeline.py doctor
 
 # 初始化只创建任务和会话，不进行模型推理。
-python3 -B scripts/run_pipeline.py init --case cases/shoes_v1/case.json
+python3 -B scripts/run_pipeline.py init --case cases/shoes/case.json
 ```
 
 取得 `run_id` 后，每次只执行一个阶段：
@@ -123,4 +127,4 @@ runs/<run_id>/
 
 ## 外部状态
 
-DSH 自己的会话数据库、服务日志仍由 DSH 放在服务端 `~/.dsh/`；CLI 登录缓存仍由对应工具管理。这些是外部服务的共享状态，不能通过移动本项目文件强行归入某个 run。需要审计时，将选定会话的可见事件导出到本 run 的 `reports/`。
+DSH 自己的会话数据库、服务日志由服务端的 `DSH_HOME` 管理；未指定时默认 `~/.dsh/`，本机当前 `63646` 实例使用 `~/.dsh-headless/`。CLI 登录缓存仍由对应工具管理。这些是外部服务的共享状态，不能通过移动本项目文件强行归入某个 run。需要审计时，将选定会话的可见事件导出到本 run 的 `reports/`。

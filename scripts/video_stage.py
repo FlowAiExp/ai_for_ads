@@ -7,11 +7,13 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import uuid
 from pathlib import Path
 
 from dsh_web import DshError
 from production import locked_production, video_settings
+from matching import checked_matching_files, used_matching_ids
 
 
 def read_json(path: Path):
@@ -44,11 +46,20 @@ def _director(run_dir: Path, state: dict) -> str:
 
 
 def _upload_product(client, run_id, session_id, attempt_id, asset_id, path, source_rel):
-    """Stage-04 server-side asset upload (chunked video/upload RPC).
+    """Upload a product, matching or supplemental image via video/upload RPC.
 
     Distinct from dsh_web.upload_image: that one attaches prompt images to a
     chat session; this one snapshots durable attempt assets on the server."""
     media_type = mimetypes.guess_type(path.name)[0]
+    # Trust content over extension: cases often contain JPEGs named *.png.
+    with path.open("rb") as fh:
+        magic = fh.read(12)
+    if magic.startswith(b"\x89PNG\r\n\x1a\n"):
+        media_type = "image/png"
+    elif magic.startswith(b"\xff\xd8\xff"):
+        media_type = "image/jpeg"
+    elif magic[:4] == b"RIFF" and magic[8:12] == b"WEBP":
+        media_type = "image/webp"
     if media_type not in {"image/png", "image/jpeg", "image/webp"}:
         raise DshError(f"Unsupported product image type: {path.name}")
     data = path.read_bytes()
@@ -63,6 +74,12 @@ def _upload_product(client, run_id, session_id, attempt_id, asset_id, path, sour
             "data": base64.b64encode(chunk).decode("ascii")
         }, channel="ads-video", timeout=120)
         offset += len(chunk)
+        # The server short-circuits immutable re-uploads with the full byte count.
+        if receipt.get("complete"):
+            if receipt.get("received") != len(data):
+                raise DshError(f"DSH product upload receipt disagrees with file size: {asset_id}")
+            offset = len(data)
+            break
         if receipt.get("received") != offset:
             raise DshError(f"DSH product upload offset mismatch for {asset_id}")
     if not receipt.get("complete"):
@@ -80,56 +97,113 @@ def selected_creative_assets(writer: dict, host_manifest: dict, location_manifes
     if not isinstance(location_id, str) or not location_id:
         raise DshError("04 needs an actual location reference image; proposed new-scene images are not generated yet")
     assets = [{"skill": "ecommerce-locations", "assetId": f"{location_id}-room-image", "role": "reference_image", "label": "room"}]
-    if host.get("是否启用") != "是" or outfit.get("是否启用") != "是":
-        raise DshError("Current 04 prompt requires an enabled host and outfit line-art image")
-    if not isinstance(host_id, str) or not host_id or outfit.get("归属主播编号") != host_id or not isinstance(outfit_id, str) or not outfit_id:
-        raise DshError("Writer outfit does not belong to selected host")
-    assets.insert(0, {"skill": "ecommerce-hosts", "assetId": f"{host_id}-{outfit_id}-look-image", "role": "reference_image", "label": "host"})
+    if outfit.get("是否启用") == "是":
+        if host.get("是否启用") != "是" or not host_id or outfit.get("归属主播编号") != host_id or not outfit_id:
+            raise DshError("Writer outfit does not belong to selected host")
+        assets.insert(0, {"skill": "ecommerce-hosts", "assetId": f"{host_id}-{outfit_id}-look-image", "role": "reference_image", "label": "host"})
     voice_used = bool(writer.get("口播字幕与配时", {}).get("口播全文", "").strip())
     if voice_used:
+        if host.get("是否启用") != "是" or not host_id:
+            raise DshError("Spoken video needs an enabled voice identity")
         assets.append({"skill": "ecommerce-hosts", "assetId": f"{host_id}-voice-audio", "role": "reference_audio", "label": "voice"})
     manifests = {"ecommerce-hosts": host_manifest, "ecommerce-locations": location_manifest}
     for asset in assets:
         if asset["assetId"] not in manifests[asset["skill"]].get("assets", {}):
             raise DshError("Selected skill media is unavailable: " + asset["assetId"])
-    if host_manifest["assets"][assets[0]["assetId"]].get("kind") not in {"lineart", "masked_photo"}:
-        raise DshError("Selected host reference has an unsupported image kind")
+    for asset in assets:
+        if asset["label"] == "host" and host_manifest["assets"][asset["assetId"]].get("kind") not in {"lineart", "masked_photo"}:
+            raise DshError("Selected host reference has an unsupported image kind")
     return assets
 
 
-def render_user_prompt(template: str, creative_assets: list, product_ids: list):
+def render_user_prompt(template: str, creative_assets: list, product_ids: list, matching_assets=()):
     """Refer to the exact image/audio order sent in Seedance content."""
     references = []
     image_number = audio_number = 0
-    for asset in [*creative_assets, *({"assetId": item, "label": "product", "role": "reference_image"} for item in product_ids)]:
+    for asset in [*creative_assets, *({"assetId": item, "label": "product", "role": "reference_image"} for item in product_ids),
+                  *({"assetId": x["id"], "label": "matching", "role": "reference_image", "说明": x["说明"]} for x in matching_assets)]:
         if asset["role"] == "reference_image":
             image_number += 1
             medium, number = "图片", image_number
         else:
             audio_number += 1
             medium, number = "音频", audio_number
-        references.append({"assetId": asset["assetId"], "label": asset["label"], "medium": medium, "number": number})
+        references.append({"assetId": asset["assetId"], "label": asset["label"], "medium": medium, "number": number,
+                           **({"说明": asset["说明"]} if "说明" in asset else {})})
     def indices(label, medium):
         return [f"{item['medium']}{item['number']}" for item in references if item["label"] == label and item["medium"] == medium]
     hosts, rooms, products, voices = (indices(label, medium) for label, medium in
                                       (("host", "图片"), ("room", "图片"), ("product", "图片"), ("voice", "音频")))
-    if len(hosts) != 1 or not rooms or not products or len(voices) > 1:
-        raise DshError("04 needs one host reference, location reference and product images")
-    lines = [f"- {hosts[0]}：主播身份与基础造型参考。",
-             f"- {'、'.join(rooms)}：拍摄场地的布局、材质与光源关系参考。",
-             f"- {'、'.join(products)}：选中商品的外观、材质、局部细节及适用的比例关系参考。"]
+    if len(hosts) > 1 or not rooms or not products or len(voices) > 1:
+        raise DshError("04 needs location and product references, with at most one host and one voice reference")
+    lines = ([f"- {hosts[0]}：主播参考。"] if hosts else []) + [
+             f"- {'、'.join(rooms)}：拍摄场地参考。",
+             f"- {'、'.join(products)}：选中商品参考。"]
     if voices:
-        lines.append(f"- {voices[0]}：对应主播的声音身份参考。")
-    if template.count("{主播图片编号}") != 1 or template.count("{参考素材清单}") != 1:
+        lines.append(f"- {voices[0]}：对应主播音色参考。")
+    for item in references:
+        if item["label"] == "matching":
+            lines.append(f"- 图片{item['number']}（{item['assetId']}）：搭配参考。{item['说明']}")
+    if template.count("{参考素材清单}") != 1:
         raise DshError("04 user prompt template has missing or duplicate placeholders")
-    prompt = template.replace("{主播图片编号}", str(next(item["number"] for item in references if item["label"] == "host")))
+    remaining_template = re.sub(r"\{(?:参考素材清单|主播参考说明|主播图片编号)\}", "", template)
+    if re.search(r"\{[^{}]+\}", remaining_template):
+        raise DshError("04 user prompt template has an unknown placeholder")
+    if template.count("{主播参考说明}") == 1 and "{主播图片编号}" not in template:
+        host_text = f"主播参考为{hosts[0]}。" if hosts else "本次不使用主播定妆图。"
+        prompt = template.replace("{主播参考说明}", host_text)
+    elif template.count("{主播图片编号}") == 1 and "{主播参考说明}" not in template and hosts:
+        prompt = template.replace("{主播图片编号}", str(next(item["number"] for item in references if item["label"] == "host")))
+    else:
+        raise DshError("04 template needs one 主播参考说明 placeholder (or legacy 主播图片编号 with a host reference)")
     prompt = prompt.replace("{参考素材清单}", "\n".join(lines))
-    if re.search(r"\{[^{}]+\}", prompt):
-        raise DshError("04 user prompt has an unfilled placeholder")
     return prompt, references
 
 
-def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indices, prompt_file, save_state):
+def matching_for_video(run_dir, state, writer, supplemental_file=None):
+    effective = checked_matching_files(run_dir, state)
+    if len(effective) != len(state.get("matching_images", [])):
+        raise DshError("Stage 00 has no complete effective matching image list")
+    by_id = {x["id"]: x for x in effective}
+    adopted = used_matching_ids(writer)
+    if set(adopted) - set(by_id):
+        raise DshError("Writer selected an unavailable matching reference")
+    matching = [dict(by_id[asset_id]) for asset_id in adopted]
+    for row in matching:
+        uses = [f"{x['对象']}：{x['外观']}；{x['使用关系']}；初始状态：{x['初始状态']}；变化：{x['变化安排']}；保持：{'、'.join(x['保持要求'])}"
+                for x in writer["本片展示搭配"] if row["id"] in x["参考素材"]]
+        row["说明"] += " 本片采用：" + "；".join(uses)
+    supplemental = []
+    if supplemental_file:
+        manifest_file = Path(supplemental_file).resolve(strict=True)
+        supplemental = read_json(manifest_file)
+        suggestions = read_json(run_dir / state["steps"]["03"]["result"]).get("创作资产补充建议", [])
+        suggestions = {x["补充编号"]: x for x in suggestions}
+        seen = set()
+        if not isinstance(supplemental, list):
+            raise DshError("Supplemental matching assets must be a JSON list")
+        for row in supplemental:
+            if (not isinstance(row, dict) or not {"id", "file", "补充编号"} <= set(row) or
+                    set(row) - {"id", "file", "说明", "补充编号"} or
+                    any(not isinstance(row[k], str) or not row[k].strip() for k in ("id", "file", "补充编号")) or
+                    not isinstance(row.get("说明", ""), str) or
+                    not re.fullmatch(r"generated-\d{2}", row["id"]) or row["id"] in seen or
+                    row["补充编号"] not in suggestions):
+                raise DshError("Supplemental image needs a unique generated-NN id, file and an existing 03 补充编号; 说明 is optional text")
+            seen.add(row["id"])
+            row["file"] = (manifest_file.parent / row["file"]).resolve(strict=True)
+            if not row["file"].is_file():
+                raise DshError("Supplemental reference is not a file")
+            row["sha256"] = hashlib.sha256(row["file"].read_bytes()).hexdigest()
+            suggestion = suggestions[row["补充编号"]]
+            purpose = [f"{key}：{suggestion[key]}" for key in ("名称", "内容要求", "沿用依据与限制")
+                       if isinstance(suggestion.get(key), str) and suggestion[key].strip()]
+            row["说明"] = (row.get("说明", "").strip() + f" 对应补充建议 {row['补充编号']}。" + "；".join(purpose)).strip()
+        matching += supplemental
+    return matching, adopted
+
+
+def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indices, prompt_file, save_state, matching_assets_file=None):
     """Upload client-owned products and snapshot installed skill assets; no generation call."""
     source = read_json(run_dir / "input.json")
     if source.get("主播 skill", "ecommerce-hosts") != "ecommerce-hosts" or source.get("场地 skill", "ecommerce-locations") != "ecommerce-locations":
@@ -162,20 +236,35 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
     if len(state.get("effective_images", [])) != len(state["images"]):
         raise DshError("Stage 00 has no complete effective image list")
     writer = read_json(run_dir / state["steps"]["02"]["result"])
+    matching, adopted = matching_for_video(run_dir, state, writer, matching_assets_file)
     local_manifests = {
         "ecommerce-hosts": read_json(root / ".agents" / "skills" / "ecommerce-hosts" / "assets.json"),
         "ecommerce-locations": read_json(root / ".agents" / "skills" / "ecommerce-locations" / "assets.json")
     }
     selected_assets = selected_creative_assets(writer, *local_manifests.values())
+    image_count = sum(x["role"] == "reference_image" for x in selected_assets) + len(selected) + len(matching)
+    if image_count > 9:
+        raise DshError("Selected references exceed 9 images; reduce product views or supplemental images without dropping adopted matching references")
+    if matching and health.get("matchingReferences") is not True:
+        raise DshError("DSH plugin lacks matching reference support; install the current plugin and restart the existing Web instance")
     if not settings["generate_audio"] and any(item["role"] == "reference_audio" for item in selected_assets):
         raise DshError("Video audio is disabled but the writer included spoken lines")
     template = prompt_file.read_text(encoding="utf-8")
     product_ids = [f"product-{index:02d}" for index in selected]
-    prompt, references = render_user_prompt(template, selected_assets, product_ids)
+    prompt, references = render_user_prompt(template, selected_assets, product_ids, matching)
     director = _director(run_dir, state)
     attempt_id = "04-dsh-" + uuid.uuid4().hex[:12]
     attempt = run_dir / "attempts" / attempt_id
     attempt.mkdir(parents=True, mode=0o700)
+    for row in matching:
+        if row["id"].startswith("generated-"):
+            source_file = row["file"]
+            target = attempt / "supplemental" / (row["id"] + source_file.suffix.lower())
+            target.parent.mkdir(exist_ok=True)
+            shutil.copyfile(source_file, target)
+            row["file"] = str(target.relative_to(run_dir))
+            if hashlib.sha256(target.read_bytes()).hexdigest() != row["sha256"]:
+                raise DshError("Supplemental reference changed while taking its snapshot")
     (attempt / "system.md").write_text(director, encoding="utf-8")
     (attempt / "user-prompt-template.md").write_text(template, encoding="utf-8")
     (attempt / "user-prompt.txt").write_text(prompt, encoding="utf-8")
@@ -193,6 +282,19 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
     request = {"runId": state["run_id"], "sessionId": state["session_id"], "attemptId": attempt_id,
                "director": director, "userPrompt": prompt, "products": [item["asset_id"] for item in product_receipts],
                "creativeAssets": selected_assets, "settings": settings}
+    matching_receipts = []
+    for row in matching:
+        file = run_dir / row["file"]
+        receipt = _upload_product(client, state["run_id"], state["session_id"], attempt_id, row["id"], file, row["file"])
+        if receipt["sha256"] != row["sha256"]:
+            raise DshError("Matching reference changed during preparation")
+        matching_receipts.append({**receipt, "说明": row["说明"]})
+    if matching_receipts:
+        request["matching"] = [{"assetId": x["asset_id"], "说明": x["说明"]} for x in matching_receipts]
+    save_state(attempt / "matching-selection.json", {"adopted": adopted,
+               "unused": [x["id"] for x in state.get("matching_images", []) if x["id"] not in adopted],
+               "supplemental": [{"id": x["id"], "补充编号": x["补充编号"], "file": x["file"]} for x in matching if x["id"].startswith("generated-")]})
+    save_state(attempt / "uploaded-matching.json", matching_receipts)
     (attempt / "prepare-request.json").write_text(json.dumps(request, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (attempt / "uploaded-products.json").write_text(json.dumps(product_receipts, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     reply = client.rpc("video/prepare", request, channel="ads-video", timeout=120)
@@ -200,14 +302,14 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         raise DshError("DSH video configuration does not match this run's stage snapshot")
     expected = {item["assetId"]: local_manifests[item["skill"]]["assets"][item["assetId"]] for item in selected_assets}
     actual = {asset.get("assetId"): asset for asset in reply.get("assets", [])}
-    expected_order = [item["assetId"] for item in selected_assets] + product_ids
+    expected_order = [item["assetId"] for item in selected_assets] + product_ids + [x["asset_id"] for x in matching_receipts]
     if [asset.get("assetId") for asset in reply.get("assets", [])] != expected_order:
         raise DshError("DSH media order differs from the numbered user prompt")
     for asset_id, metadata in expected.items():
         asset = actual.get(asset_id)
         if not asset or asset.get("sha256") != metadata["sha256"] or asset.get("bytes") != metadata["bytes"]:
             raise DshError(f"DSH installed skill asset differs from this project source: {asset_id}")
-    for receipt in product_receipts:
+    for receipt in [*product_receipts, *matching_receipts]:
         asset = actual.get(receipt["asset_id"])
         if not asset or asset.get("sha256") != receipt["sha256"] or asset.get("bytes") != receipt["bytes"]:
             raise DshError(f"DSH product snapshot differs from uploaded file: {receipt['asset_id']}")
@@ -274,7 +376,8 @@ def collect_video(client, run_dir: Path, state: dict, save_state):
         raise DshError("DSH download receipt is invalid")
     (attempt / "download.json").write_text(json.dumps(downloaded, indent=2) + "\n", encoding="utf-8")
     generated = attempt / "generated"
-    generated.mkdir(exist_ok=True)
+    if not generated.is_dir():
+        generated.mkdir(exist_ok=True)
     target = generated / "video.mp4"
     part = target.with_suffix(".mp4.part")
     digest = hashlib.sha256()

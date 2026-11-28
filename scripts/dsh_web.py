@@ -109,6 +109,15 @@ class DshWeb:
         paths have different lifetimes and audit trails by design."""
         import mimetypes
         media_type = mimetypes.guess_type(path.name)[0]
+        # Trust content over extension: clients often hand us JPEGs named *.png.
+        with path.open("rb") as fh:
+            magic = fh.read(12)
+        if magic.startswith(b"\x89PNG\r\n\x1a\n"):
+            media_type = "image/png"
+        elif magic.startswith(b"\xff\xd8\xff"):
+            media_type = "image/jpeg"
+        elif magic[:4] == b"RIFF" and magic[8:12] == b"WEBP":
+            media_type = "image/webp"
         if media_type not in {"image/png", "image/jpeg", "image/webp"}:
             raise DshError("Only PNG/JPEG/WebP prompt images are accepted")
         query = urllib.parse.urlencode({"sessionId": session_id, "name": path.name, "mediaType": media_type})

@@ -35,7 +35,7 @@ const tosSigningKey = (sk, dateStamp, region) => {
   const hmac = (keyBuffer, value) => createHmac('sha256', keyBuffer).update(value).digest();
   return hmac(hmac(hmac(hmac(Buffer.from(sk, 'utf8'), dateStamp), region), 'tos'), 'request');
 };
-// TOS presigned GET URL, signed locally with a long-lived read-only key.
+// TOS presigned GET URL, signed locally with the configured TOS signing key.
 // Format verified against the official TOS test vector (docs 6427/129226):
 // X-Tos-SignedHeaders=host only, so any holder of the URL can GET it without
 // extra headers — which is what Seedance reference URLs require.
@@ -62,9 +62,10 @@ export class VideoTasks {
   constructor(ctx, config = {}, deps = {}) {
     this.ctx = ctx;
     this.config = config;
-    this.root = homePath(config.runsRoot || '~/.dsh/ads-video/runs');
-    this.cacheRoot = homePath(config.assetCacheRoot || '~/.dsh/ads-video/assets');
-    this.skillsRoot = homePath(config.skillRoot || '~/.dsh/skills');
+    const dshHome = homePath(process.env.DSH_HOME || '~/.dsh');
+    this.root = homePath(config.runsRoot || path.join(dshHome, 'ads-video/runs'));
+    this.cacheRoot = homePath(config.assetCacheRoot || path.join(dshHome, 'ads-video/assets'));
+    this.skillsRoot = homePath(config.skillRoot || path.join(dshHome, 'skills'));
     this.fetch = deps.fetch || globalThis.fetch;
     this.resolveCredentials = deps.credentials || (() => this.credentials());
     this.locks = new Map();
@@ -94,7 +95,7 @@ export class VideoTasks {
     const credential = await this.resolveCredentials();
     let tosSignerConfigured = false;
     try { await this.tosSignerCredentials(); tosSignerConfigured = true; } catch { /* reported as false */ }
-    return { version: '0.3.1', credentialSource: 'dsh-provider', provider: this.config.provider || 'volcengine-ark', credentialConfigured: true,
+    return { version: '0.4.0', matchingReferences: true, credentialSource: 'dsh-provider', provider: this.config.provider || 'volcengine-ark', credentialConfigured: true,
       credentialRef: credential.ref, model: this.config.videoModel || 'doubao-seedance-2-0-fast-260128', runsRoot: this.root,
       skillRoot: this.skillsRoot, assetCacheRoot: this.cacheRoot, tosConfigured: Boolean(this.config.tosBucket),
       tosBucket: this.config.tosBucket || null,
@@ -127,7 +128,7 @@ export class VideoTasks {
   }
   async upload(args) {
     return this.exclusive(args, async dir => {
-      requireValue(/^product-\d{2}$/.test(args.assetId || ''), 'Invalid product asset id');
+      requireValue(/^(?:product|matching|generated)-\d{2}$/.test(args.assetId || ''), 'Invalid image asset id');
       requireValue(['image/png', 'image/jpeg', 'image/webp'].includes(args.mediaType), 'Unsupported product image format');
       requireValue(Number.isSafeInteger(args.total) && args.total > 0 && args.total < 30 * 1024 * 1024, 'Product image must be smaller than 30 MiB');
       requireValue(Number.isSafeInteger(args.offset) && args.offset >= 0 && args.offset < args.total, 'Invalid upload offset');
@@ -166,7 +167,7 @@ export class VideoTasks {
   async maskFaces(args) {
     return this.exclusive(args, async dir => {
       requireValue(args.attemptId.startsWith('00-'), 'Face processing belongs to stage 00');
-      requireValue(/^product-\d{2}$/.test(args.assetId || ''), 'Invalid product ID');
+      requireValue(/^(?:product|matching)-\d{2}$/.test(args.assetId || ''), 'Invalid image ID');
       requireValue(Array.isArray(args.faces) && args.faces.length > 0 && args.faces.length <= 20 &&
         args.faces.every(box => Array.isArray(box) && box.length === 4 && box.every(n => Number.isInteger(n) && n >= 0 && n <= 1000) && box[0] < box[2] && box[1] < box[3]), 'Invalid normalized face boxes');
       const source = await readJSON(path.join(dir, 'inputs', `${args.assetId}.json`));
@@ -186,7 +187,7 @@ export class VideoTasks {
   }
   async readMaskedImage(args) {
     const dir = await this.bind(args);
-    requireValue(args.attemptId.startsWith('00-') && /^product-\d{2}$/.test(args.assetId || ''), 'Invalid face processing identity');
+    requireValue(args.attemptId.startsWith('00-') && /^(?:product|matching)-\d{2}$/.test(args.assetId || ''), 'Invalid face processing identity');
     const result = await readJSON(path.join(dir, 'processed', `${args.assetId}.json`));
     requireValue(Number.isSafeInteger(args.offset) && args.offset >= 0 && args.offset <= result.bytes, 'Invalid read offset');
     const handle = await fs.open(path.join(dir, result.file), 'r');
@@ -230,8 +231,16 @@ export class VideoTasks {
       requireValue(new Set(args.creativeAssets.map(x => x.label)).size === args.creativeAssets.length &&
         args.creativeAssets.some(x => x.label === 'room'), 'Duplicate or missing creative asset role');
       requireValue(Array.isArray(args.products) && args.products.length > 0 && args.products.length <= 7 && new Set(args.products).size === args.products.length && args.products.every(x => /^product-\d{2}$/.test(x)), 'Select 1-7 distinct uploaded product images');
+      const matching = args.matching === undefined ? [] : args.matching;
+      requireValue(Array.isArray(matching) && matching.length <= 8 && matching.every(x => x &&
+        Object.keys(x).sort().join(',') === 'assetId,说明' && /^(?:matching|generated)-\d{2}$/.test(x.assetId) &&
+        typeof x.说明 === 'string' && x.说明.trim() && Buffer.byteLength(x.说明) <= 64 * 1024) &&
+        new Set(matching.map(x => x.assetId)).size === matching.length, 'Invalid matching reference selection');
+      requireValue(args.creativeAssets.filter(x => x.role === 'reference_image').length + args.products.length + matching.length <= 9,
+        'Reference images exceed the model limit of 9');
       const settings = this.settings(args.settings);
-      const requestHash = sha(JSON.stringify({ director: args.director, userPrompt: args.userPrompt, products: args.products, creativeAssets: args.creativeAssets, settings }));
+      const requestHash = sha(JSON.stringify({ director: args.director, userPrompt: args.userPrompt, products: args.products, creativeAssets: args.creativeAssets, settings,
+        ...(matching.length ? { matching } : {}) }));
       if (await exists(stateFile)) {
         const state = await readJSON(stateFile); requireValue(state.requestHash === requestHash, 'Attempt already prepared with different inputs');
         return this.view(state);
@@ -242,6 +251,11 @@ export class VideoTasks {
         const asset = await readJSON(path.join(dir, 'inputs', `${id}.json`));
         requireValue(sha(await fs.readFile(path.join(dir, asset.file))) === asset.sha256, 'Product snapshot checksum mismatch'); assets.push(asset);
       }
+      for (const item of matching) {
+        const asset = await readJSON(path.join(dir, 'inputs', `${item.assetId}.json`));
+        requireValue(sha(await fs.readFile(path.join(dir, asset.file))) === asset.sha256, 'Matching snapshot checksum mismatch');
+        assets.push({ ...asset, label: 'matching', description: item.说明 });
+      }
       const text = `【完整导演稿；本片创作依据】\n\n${args.director}\n\n【本次用户生成要求】\n\n${args.userPrompt}`;
       await fs.writeFile(path.join(dir, 'system.md'), args.director, { mode: 0o600 });
       await fs.writeFile(path.join(dir, 'user-prompt.txt'), args.userPrompt, { mode: 0o600 });
@@ -249,7 +263,7 @@ export class VideoTasks {
       await save(path.join(dir, 'assets.json'), assets);
       const state = { runId: args.runId, sessionId: args.sessionId, attemptId: args.attemptId, requestHash, status: 'prepared',
         provider: this.config.provider || 'volcengine-ark', model: this.config.videoModel || 'doubao-seedance-2-0-fast-260128',
-        settings, creativeAssets: args.creativeAssets, assets, createdAt: new Date().toISOString(), credentialSource: 'dsh-provider' };
+        settings, creativeAssets: args.creativeAssets, matching, assets, createdAt: new Date().toISOString(), credentialSource: 'dsh-provider' };
       await this.resolveCredentials(); // Check DSH credentials before any provider generation call.
       await save(stateFile, state); return this.view(state);
     });
@@ -376,7 +390,8 @@ export class VideoTasks {
       for (const asset of state.assets) {
         const media = await this.mediaURL(asset, dir); const type = asset.role === 'reference_audio' ? 'audio_url' : 'image_url';
         content.push({ type, [type]: { url: media.url }, role: asset.role });
-        transports.push({ assetId: asset.assetId, sha256: asset.sha256, transport: media.transport, ...(media.tos_uri ? { tos_uri: media.tos_uri } : {}) });
+        transports.push({ assetId: asset.assetId, sha256: asset.sha256, transport: media.transport,
+          ...(asset.label ? { label: asset.label, description: asset.description } : {}), ...(media.tos_uri ? { tos_uri: media.tos_uri } : {}) });
       }
       content.push({ type: 'text', text: await fs.readFile(path.join(dir, 'prompt.txt'), 'utf8') });
       const request = { model: state.model, content, ...state.settings };

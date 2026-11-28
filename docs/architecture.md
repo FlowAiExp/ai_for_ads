@@ -4,7 +4,7 @@
 
 ```mermaid
 flowchart TD
-    Case["cases：业务参数 + 三路文本 + 视觉图片"] --> Init["run_pipeline.py init"]
+    Case["cases：业务参数 + 客户文本与搭配说明 + 视觉图片"] --> Init["run_pipeline.py init"]
     Init --> Run["runs/run_id：快照、状态、独立工作区"]
     Run --> Web["dsh_web.py：已有 DSH Web"]
     Web --> Plugin["dsh-plugin：当前阶段 system section + 会话模型"]
@@ -45,13 +45,17 @@ flowchart TD
 
 | 阶段 | 模型 / system 指令 | 本阶段 user 输入 | 成功产物 |
 | --- | --- | --- | --- |
-| 00 客户资料整理 | `deepseek-v4-1-flash-261017` / high；资料整理 PE | 创作要求、商品详情、补充文件、九项锁定设置、原始视觉图片及文件名 | 输出带来源的客户信息整理与图片文字；规格冲突阻断，正常时定位人脸并生成有效商品图清单 |
-| 01 商品理解 | `doubao-seed-2-1-pro-260915` / high；商品理解 PE | 三路原始文本、00整理结果和全部有效视觉图片；不传制作参数 | 商品理解 JSON |
-| 02 编剧 | `deepseek-v4-1-flash-261017` / high；编剧 PE | 原始制作参数、主播/服装/场地选择、00整理结果和01商品理解 | 编剧稿 JSON；允许的非锁定字段调整；客户端生成完整有效制作参数 |
-| 03 导演 | `deepseek-v4-1-flash-261017` / high；导演 PE | 本 run 的有效制作参数 + 商品理解 + 编剧稿 + 主播、场地、导演 skill 名称 | 导演稿 JSON 与 `director.md` |
-| 04 视频 | `doubao-seedance-2-0-fast-260128`；规格取本 run 的原始锁定参数 | 03完整导演稿 + 已填图片/音频编号的 04 user prompt + 按02所选编号解析的 DSH skill 媒体 + 有效商品图中的显式选择 | Seedance `task_id`、状态、取回的视频和校验值 |
+| 00 客户资料整理 | `deepseek-v4-1-flash-261017` / high；资料整理 PE | 创作要求、商品详情、补充文件、搭配要求、九项锁定设置；分别标明商品图、搭配图及说明 | 输出带来源的客户信息整理与图片文字；规格冲突阻断，正常时定位人脸，分别生成有效商品图与搭配图清单 |
+| 01 商品理解 | `doubao-seed-2-1-pro-260915` / high；商品理解 PE | 客户原始文本与搭配说明、00整理结果和全部有效视觉图片；不传制作参数 | 商品理解 JSON |
+| 02 编剧 | `deepseek-v4-1-flash-261017` / high；编剧 PE | 原始制作参数、主播/服装/场地选择、00整理结果、01商品理解及搭配图编号与说明 | 编剧稿 JSON（含实际采用的展示搭配）；允许的非锁定字段调整；客户端生成完整有效制作参数 |
+| 03 导演 | `deepseek-v4-1-flash-261017` / high；导演 PE | 本 run 的有效制作参数 + 商品理解 + 编剧稿 + 搭配图编号与说明 + 主播、场地、导演 skill 名称 | 导演稿 JSON、`director.md` 及原补充建议的可选生图提示词 |
+| 04 视频 | `doubao-seedance-2-0-fast-260128`；规格取本 run 的原始锁定参数 | 03完整导演稿 + 已填图片/音频编号的 04 user prompt + 按02所选编号解析的 DSH skill 媒体 + 显式选择的有效商品图 + 02采用的有效搭配图 + 可选补图 | Seedance `task_id`、状态、取回的视频和校验值 |
 
 不会从 case 里复用旧的商品理解或编剧稿来替代本 run 的成果。原始制作参数保持原值；02 的参数调整由客户端合并成 `effective-production.json`，03 使用这份完整配置。`视频时长`、`清晰度`、`是否生成音频`、`主播是否穿戴`、`语音语言`、`主播是否口播`、`画幅`、`画风`、`全片听感` 从初始化起锁定；执行时校验整个原始输入的指纹和九项锁定值，03、04 再核验有效参数，04 从中提取四项视频生成规格。阶段00～03共享一个 DSH `session_id`，每条命令只提交一个文本阶段。阶段04仍绑定同一个 `run_id`/`session_id`，但它不是第四轮聊天：DSH 插件创建单独的视频 `task_id`。
+
+## 展示搭配的素材传递
+
+`scripts/matching.py` 统一搭配素材编号、来源、有效版本和结果校验；各阶段见上表，字段与补图协议见[展示搭配](matching.md)。
 
 ## run、attempt 与 workspace
 
@@ -86,9 +90,9 @@ DSH 服务端按 SHA256 查跨 run 缓存，并验证 TOS 对象；缺失时上�
 
 ## 第四步与素材管理
 
-DSH 插件 `0.3.1` 曾在固定 `63646` 实例的 doctor 回报中显示已加载；每次执行仍应重新检查当前服务状态。04按02编剧稿中的选定编号与启用状态，从 `~/.dsh/skills` 解析主播、音色和场地资产，检查 manifest 的 SHA256；返回素材与项目清单校验。商品图由 Python 客户端通过认证的 DSH Web RPC 分块上传，服务端快照到对应 attempt，插件不接受调用方提供的任意服务器路径。00的人脸处理也在 DSH 服务端用 Pillow 执行，处理图分块取回本次 run。
+源码插件版本为 `0.4.0`；运行前检查现有 `63646` 实例的 doctor 回报，搭配素材需要 `matchingReferences: true`。04按02编剧稿中的选定编号与启用状态，从当前服务的 `DSH_HOME/skills` 解析主播、音色和场地资产，未设置 `DSH_HOME` 时才用 `~/.dsh`；显式 `skillRoot` 可覆盖该位置。当前本机该端口使用 `~/.dsh-headless`，安装方法见运行指南。素材检查 manifest 的 SHA256，返回素材与项目清单校验。商品图由 Python 客户端通过认证的 DSH Web RPC 分块上传，服务端快照到对应 attempt，插件不接受调用方提供的任意服务器路径。00的人脸处理也在 DSH 服务端用 Pillow 执行，处理图分块取回本次 run。
 
-DSH 插件从它自己的 `volcengine-ark` provider 配置读取 `apiKeyEnv` 凭证引用访问 Seedance。TOS 素材链路完全直连：服务端按内容 SHA256 复用/上传对象（签名 PUT 直传 + HEAD 核对长度），下载 URL 用同一对签名密钥按官方 TOS4-HMAC-SHA256 规范本地签发；签名实现内置于插件并有官方测试向量的离线单测。密钥引用 `TOS_ACCESS_KEY_ID` / `TOS_SECRET_ACCESS_KEY`，经 `~/.dsh/.env` 注入，对应 IAM 用户只授予读写 `ai-for-ads/assets/*` 前缀，不依赖任何 CLI 或登录会话。签名 URL 提交前用 Range 请求做匿名可读性探测，不可读时显式失败，不回退 data URL。客户端不接触 provider key 与签名密钥；`config/video_stage.json` 的 `tosBucket` 在 prepare 时与服务端核对。`prepare`负责上传和核对，`run 04`才创建视频生成任务，`collect 04`只查询同一 `task_id` 并取回视频。导演稿保存为 `system.md` 审计快照；由于 contents API没有独立 system role，远端收到的是导演稿和 user prompt 合并后的文本。
+DSH 插件从它自己的 `volcengine-ark` provider 配置读取 `apiKeyEnv` 凭证引用访问 Seedance。TOS 素材链路完全直连：服务端按内容 SHA256 复用/上传对象（签名 PUT 直传 + HEAD 核对长度），下载 URL 用同一对签名密钥按官方 TOS4-HMAC-SHA256 规范本地签发；签名实现内置于插件并有官方测试向量的离线单测。密钥引用 `TOS_ACCESS_KEY_ID` / `TOS_SECRET_ACCESS_KEY`，经当前实例的 `$DSH_HOME/.env` 注入，对应 IAM 用户只授予读写 `ai-for-ads/assets/*` 前缀，不依赖任何 CLI 或登录会话。签名 URL 提交前用 Range 请求做匿名可读性探测，不可读时显式失败，不回退 data URL。客户端不接触 provider key 与签名密钥；`config/video_stage.json` 的 `tosBucket` 在 prepare 时与服务端核对。`prepare`负责上传和核对，`run 04`才创建视频生成任务，`collect 04`只查询同一 `task_id` 并取回视频。导演稿保存为 `system.md` 审计快照；由于 contents API没有独立 system role，远端收到的是导演稿和 user prompt 合并后的文本。
 
 失败或状态未知的提交保留在同一 run 的旧 attempt 中，重试另建 attempt，不覆盖已有证据。
 

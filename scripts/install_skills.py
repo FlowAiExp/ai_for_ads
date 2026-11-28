@@ -18,7 +18,7 @@ def manifest(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dsh-home", type=Path, default=Path.home() / ".dsh")
+    parser.add_argument("--dsh-home", type=Path, default=Path(os.environ.get("DSH_HOME", str(Path.home() / ".dsh"))))
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--update", action="store_true", help="Back up and replace differing installations")
     args = parser.parse_args()
