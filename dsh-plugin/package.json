@@ -1,6 +1,6 @@
 {
   "name": "dsh-ads-video",
-  "version": "0.4.0",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "description": "Session-scoped ads stages and server-managed Seedance video tasks",

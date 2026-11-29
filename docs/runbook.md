@@ -4,7 +4,7 @@
 
 本机服务为 `http://127.0.0.1:63646/`，由 `ai.deepseek.harness.web-fixed` LaunchAgent 管理，数据目录为 `~/.dsh-headless`。其他部署先确认实际 `DSH_HOME`；插件、skills、凭证和 `.env` 应属于同一实例，客户端不另起服务。
 
-先安装完整 skills 和插件：
+2026-11-29 已在此实例完成插件 `0.4.2` 与四个完整 skill 包更新，安装文件与项目源文件一致；重启后文本/视频 health 均为 `0.4.2`，能力与凭证配置、00～03模型目录、视频provider/model/bucket及服务资源路径已核对，服务环境的 Pillow `10.3.0` 可用。仅做部署和只读核验，未调用付费生成。以下保留后续安装与更新步骤；每次更新仍须重新核验。首次使用先安装完整 skills 和插件：
 
 ```sh
 export DSH_HOME="$HOME/.dsh-headless"
@@ -12,7 +12,16 @@ python3 -B scripts/install_skills.py --update
 dsh plugin --profile web add file:/Users/montxiao/ai_for_ads/dsh-plugin
 ```
 
-`--update` 会备份旧 skills。更新已有插件时先执行 `dsh plugin --profile web remove dsh-ads-video` 再 add，避免 pnpm 的本地包缓存；不依赖硬链接同步。确认 `$DSH_HOME/profiles/web/package.json` 的 `dsh.profile.bundles` 包含 `dsh-ads-video`，安装依赖不会自动启用 bundle。
+`--update` 会备份旧 skills，并同步完整包（包括导演补图等可选模块），不能只复制 `SKILL.md`。更新已有插件时，在确认同一服务的 `DSH_HOME` 后执行：
+
+```sh
+export DSH_HOME="$HOME/.dsh-headless"
+python3 -B scripts/install_skills.py --update
+dsh plugin --profile web remove dsh-ads-video
+dsh plugin --profile web add file:/Users/montxiao/ai_for_ads/dsh-plugin
+```
+
+remove/add 避免 pnpm 的本地包缓存；不依赖硬链接同步。确认 `$DSH_HOME/profiles/web/package.json` 的 `dsh.profile.bundles` 包含 `dsh-ads-video`，安装依赖不会自动启用 bundle。
 
 `dsh` 未在 PATH 时，本机 CLI 为 `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`，调用时将整个路径加引号。
 
@@ -24,7 +33,7 @@ python3 -B scripts/run_pipeline.py login
 python3 -B scripts/run_pipeline.py doctor
 ```
 
-确认文本、视频插件均为 `0.4.0`，`matchingReferences`、`credentialConfigured`、`tosConfigured`、`tosSignerConfigured` 为 true，且模型目录含配置中的 00～03 模型。00 图片处理还需服务端 `python3` 和 Pillow。
+确认文本、视频插件均为 `0.4.2`，`matchingReferences`、`preparationReselection`、`manualReconciliation`、`credentialConfigured`、`tosConfigured`、`tosSignerConfigured` 为 true，且模型目录含配置中的 00～03 模型。doctor 回报才证明运行实例已加载新版，源码版本不证明部署完成。00 图片处理还需服务端 `python3` 和 Pillow。
 
 模型路由与凭证使用该 Web 实例的配置。TOS 签名密钥引用为 `TOS_ACCESS_KEY_ID`、`TOS_SECRET_ACCESS_KEY`，由 `$DSH_HOME/.env`（权限0600）注入，重启后生效；`tosBucket` 须与 `config/video_stage.json` 一致。签名和传输机制见[架构说明](architecture.md#第四步与素材管理)。
 
@@ -57,7 +66,7 @@ PE 在阶段提交时读取，无需安装；已成功阶段不会随源码更�
   "搭配要求": "",
   "商品详情": "深棕色拼浅粉色厚底板鞋，有两组鞋带。",
   "补充文件": [{"来源": "商品说明书.pdf", "文本": "资料中解析出的原文"}],
-  "制作参数": {"视频时长": 15, "清晰度": "720p", "是否生成音频": true, "主播是否穿戴": "是", "语音语言": "英文", "主播是否口播": "是", "画幅": "9:16", "画风": "真人感", "全片听感": "现场听感"}
+  "制作参数": {"视频时长": 15, "清晰度": "720p", "是否生成音频": "是", "主播是否穿戴": "是", "语音语言": "英文", "主播是否口播": "是", "画幅": "9:16", "画风": "真人感", "全片听感": "现场听感"}
 }
 ```
 
@@ -67,7 +76,9 @@ PE 在阶段提交时读取，无需安装；已成功阶段不会随源码更�
 
 00 的 `客户信息整理` 按来源保存图片文字、商品资料、创作要求、客户表达重点、创作参考和疑点。01 接收客户原文、整理结果与全部有效视觉图；02 接收整理结果与 01 的商品理解，不重新接收客户原文。参考脚本的完整原文由 00 的 `创作参考` 保留给 02；03 从 02 编剧稿承接已采用范围。
 
-搭配输入及可选补图清单见[展示搭配](matching.md)。搭配图不混入商品图列表；没有搭配的旧清单无需修改。
+`制作参数.是否生成音频` 必填字符串“是／否”；顶层 `补充素材生图提示词` 同样使用“是／否”，省略时为“否”，均不接受布尔值。音频只在底层视频 API 映射为布尔值 `generate_audio`。非锁定制作字段可省略，程序按与 PE 对齐的合法默认值规范化后完整传给02；02可调整这些非锁定字段，包括原输入省略的字段，原始输入快照不会被补写。
+
+搭配输入及可选补图清单见[展示搭配](matching.md)。搭配图不混入商品图列表；没有搭配的旧清单无需修改。场景从独立场景 skill 选择，`--matching-assets` 不能替代场地参考；主播和基础穿搭的原选择逻辑不变。
 
 ## 3. 初始化并逐段执行
 
@@ -75,7 +86,7 @@ PE 在阶段提交时读取，无需安装；已成功阶段不会随源码更�
 python3 -B scripts/run_pipeline.py init --case cases/shoes/case.json
 ```
 
-返回 run_id 与实际 session_id。初始化保存输入与图片副本、模型表、skills 发现列表，并创建专用工作区，不推理。
+返回 run_id 与实际 session_id。初始化保存原始输入与图片副本、模型表、skills 发现列表，并创建专用工作区，不推理；新 run 在 `state.product_images` 记录每张原始商品图的编号、run 内路径与 SHA256。历史 run 不改写，缺初始化 hash 不能事后补证初始化原版，新规则用新 run。
 
 默认模型配置：
 
@@ -86,7 +97,7 @@ python3 -B scripts/run_pipeline.py init --case cases/shoes/case.json
 | 02 | volcengine-ark | deepseek-v4-1-flash-261017 | high |
 | 03 | volcengine-ark | deepseek-v4-1-flash-261017 | high |
 
-同一个 run 只创建一个 DSH Web `session_id`。00、01、02、03 逐条在此会话中提交，不会自动触发下一步。00 会整理创作要求、商品详情、补充文件与图片文字，检查九项锁定设置并定位人脸，再产生 `image-manifest.json`：每张原图只对应一张有效图，未修改图沿用原图，修改图指向 00 attempt 的 `processed/`。02 成功后还会保存 `effective-production.json`：原始制作参数加上编剧允许调整的非锁定字段，03 读取它。每步完成后查看 run 的导航、状态和当前 attempt 结果。
+同一个 run 只创建一个 DSH Web `session_id`。00、01、02、03 逐条在此会话中提交，不会自动触发下一步。00 会整理创作要求、商品详情、补充文件与图片文字，检查九项锁定设置并定位人脸，再产生 `image-manifest.json`：每张原图只对应一张有效图，未修改图沿用原图，修改图指向 00 attempt 的 `processed/`；逐图保存 `original_sha256` 和有效版本 `sha256`，对应记录保留在 `state.effective_product_images`。00/01/04 使用前检查路径与内容版本，上传前再按 `expected_hash` 核验实际读取内容，不能靠同文件名认定版本不变。02 接收完整规范化制作参数，成功后将允许调整的非锁定字段合并成完整 `effective-production.json` 交给03，九项原始锁定不变。每步完成后查看 run 的导航、状态和当前 attempt 结果。
 
 ```sh
 python3 -B scripts/run_pipeline.py run <run_id> 00
@@ -105,31 +116,34 @@ python3 -B scripts/run_pipeline.py run <run_id> 03
 python3 -B scripts/run_pipeline.py collect <run_id> 02
 ```
 
-run 默认等待600秒，超时不代表远端任务失败。collect 只查询已有提交，不创建会话、不重发 prompt。遇到 DSH 人工输入/审批时，在原 Web 会话处理，再 collect。
+00～03的run默认等待600秒，超时不代表远端任务失败。文本阶段collect只查询已有提交，不创建会话、不重发prompt。遇到DSH人工输入/审批时，在原Web会话处理，再collect。旧布尔值开关的已提交任务可继续collect；校验时仅使用临时兼容副本，不改原始输入或九项锁定快照，也不据此放宽新任务的“是／否”类型要求。
 
-00～03 明确结束的 failed/blocked 阶段可显式 `run <run_id> <stage> --retry`。submitted/submission-unknown 使用 collect；成功阶段不可覆盖，有后续阶段时不能重写上游。需要修改成功上游输入，应初始化新 run。04 另有视频服务端 attempt 状态：准备完成后 `run 04` 才提交生成；提交结果未知或已排队时只用 `collect 04`，不要重复提交。
+00～03 明确结束的 failed/blocked 阶段可显式 `run <run_id> <stage> --retry`。submitted/submission-unknown 使用 collect；成功阶段不可覆盖，有后续阶段时不能重写上游。需要修改成功上游输入，应初始化新 run。04 准备未知、提交未知和未提交重选分别处理，见[准备重选与提交恢复](#准备重选与提交恢复)；不可把状态未知当成失败重新提交。
 
-JSON 检查失败会保留 raw.txt 和 events.json，不自动修成另一份“成功”输出。基础结构检查不证明商品事实、口播效果和视频语义全部正确。
+JSON 检查失败会保留 raw.txt 和 events.json，不自动修成另一份“成功”输出。独立的 `scripts/contracts.py` 在运行时不读 PE/skill，只检查确定性结构、类型、枚举、编号引用、时间覆盖、口播词段及03固定章节和每镜 `画面／台词／拍摄` 三项、补图建议承接。正常 `completed` 表示执行与结构校验通过，不证明商品主张成立、口型同步或成片语义正确；这些仍须人工审核。
 
 ## 5. 第四步如何调用
 
-每个 run 的入口是 `runs/<run_id>/README.md`，由调度器自动维护。04 的 attempt 文件随状态产生，失败或重试另建 attempt，不覆盖已有证据：
+每个 run 的入口是 `runs/<run_id>/README.md`，由调度器自动维护。04 的 attempt 文件随状态产生，准备失败也保留已创建的 attempt、当前状态和错误，不覆盖已有证据：
 
-- 准备阶段：`system.md`（导演稿快照）、`user-prompt-template.md`、已填素材编号的 `user-prompt.txt`、与服务端一致的 `prompt.txt`、`media-map.json`、`prepare-request.json`、`uploaded-products.json`、`assets.json`、`prepared.json`。
+- 准备阶段：`system.md`（导演稿快照）、`user-prompt-template.md`、已填素材编号的 `user-prompt.txt`、与服务端一致的 `prompt.txt`、`media-map.json`、`prepare-request.json`、`uploaded-products.json`、`expected-assets.json`（预期资产hash/字节数档案）、`assets.json`、`prepared.json`。
 - 本机 DSH 服务端状态位于该 attempt 下的 `server/`：有 task identity、skills 媒体快照和 `task.json`；真正提交后增加 `submitted-inputs.json` 与任务记录。
 - 提交/收取后，客户端 attempt 增加 `submit-request.json`、`submit-result.json`、`task-latest.json`、`download.json` 和 `generated/video.mp4`。
+- 人工绑定已有任务时增加 `reconcile-request.json`、`reconcile-result.json`；重选废弃的旧准备记录进入 `state.video_history`。
 
-提交结果未知时先 `collect` 查回 DSH 侧任务状态，不要重复提交已有 task_id。
+状态未知时先 `collect` 查询 DSH 侧记录；已有 task_id 不重复提交，没有 task_id 也不保证自动查回。
 
 ### 用 DSH 执行04
 
-先完成本 run 的00～03。04根据02的“本片创作基础”中所选主播、基础穿搭、场地及口播情况，从 DSH 已安装 skills 读取对应媒体；不会固定使用 C002 或客厅。目前 04 的媒体准备只支持 `ecommerce-hosts` 和 `ecommerce-locations`，按启用状态读取主播和基础穿搭；无人或仅声音的商品组合展示可省略主播图。若编剧选择尚无实际场地图的创作补充场地，准备阶段也会阻断。02 采用的搭配图自动从本次有效版本加载，与商品图共用 9 张图片上限；03 的建议图片可通过 `--matching-assets` 挂接。商品图序号必须显式选择，读取的是00清单中的有效版本。当前配置的视频模型为 `doubao-seedance-2-0-fast-260128`；视频生成使用九项锁定设置中的片长、画幅、清晰度和生成音频开关。以下示例只选商品图2、3、4：
+先完成本 run 的00～03。04根据02的“本片创作基础”中所选主播、基础穿搭、场地及口播情况，从 DSH 已安装 skills 读取对应媒体；不会固定使用 C002 或客厅。目前 04 的媒体准备只支持 `ecommerce-hosts` 和 `ecommerce-locations`，按原启用和归属规则读取主播/基础穿搭，不改变主播穿搭耦合；无人或仅声音的商品组合展示可省略主播图。场地始终从 `ecommerce-locations/assets.json` 解析 room，新增场景须先作为独立场景 skill 资产维护，不能用通用补图或 `--matching-assets` 替代；没有已登记实际场地图时准备会阻断。02采用的搭配图自动从本次有效版本加载，03的0～2项建议可通过 `--matching-assets` 挂接补图，但不自动生图、审图或绕过建议数量。所有参考图共用9张上限。商品图序号必须显式选择，读取的是00清单中的有效版本。当前配置的视频模型为 `doubao-seedance-2-0-fast-260128`；视频生成使用九项锁定设置中的片长、画幅、清晰度和生成音频开关。以下示例只选商品图2、3、4：
 
 ```sh
 python3 -B scripts/run_pipeline.py prepare <run_id> 04 --product-index 2 --product-index 3 --product-index 4
 ```
 
-准备阶段会把商品图通过 DSH Web RPC 分块上传，并在 DSH 服务端读取安装好的 skills；返回的 skill 资产会与项目清单按 SHA256/字节数核对。它不会调用 Seedance，也不会产生视频生成费用。先检查 `attempts/04-dsh-*/media-map.json`（图片和音频各自的序号、职责及哈希）、`assets.json`、`prompt.txt`、`prepared.json`，确认主播、音色、场景、商品图选择和导演稿。准备成功后显式提交：
+准备阶段会把商品图通过 DSH Web RPC 分块上传，并在 DSH 服务端读取安装好的 skills；返回资产与准备时归档的 `expected-assets.json` 按 SHA256/字节数核对。它不会调用 Seedance，也不会产生视频生成费用。先检查 `attempts/04-dsh-*/media-map.json`（图片和音频独立序号、职责及哈希）、`expected-assets.json`、`assets.json`、`prompt.txt`、`prepared.json`，确认主播、音色、场景、商品图选择和导演稿。
+
+04 user模板只有 `{参考素材清单}` 必需且恰好一次；旧主播/线稿/搭配条件占位符可选且至多一次，两个主播占位符不得混用，未知占位符会阻断。清单保留遮脸/线稿不进入成片、未替换造型参考、音色不复制样音原话/语言/背景及搭配用途；真人要求只在对应画风下生效。模板变化不改变实际媒体顺序或主播穿搭选择。准备成功后显式提交：
 
 ```sh
 python3 -B scripts/run_pipeline.py run <run_id> 04
@@ -141,7 +155,34 @@ python3 -B scripts/run_pipeline.py run <run_id> 04
 python3 -B scripts/run_pipeline.py collect <run_id> 04
 ```
 
-如果网络在提交时断开，先 `collect` 查回 DSH 侧任务状态；不要重复运行 `run 04`。DSH server 从其 `volcengine-ark` provider 配置中的凭证引用取 API key，Python 客户端不读取或传递该 key。TOS 上传与缓存也在 DSH 服务端完成。
+### 准备重选与提交恢复
+
+`collect 04` 只查询原 attempt/任务并取回结果，不创建新生成任务：
+
+| 状态 | 含义与下一步 |
+| --- | --- |
+| `prepared` | 素材已准备，尚未提交。检查后显式 `run 04`；需要改选择时按下方 `--reselect` 规则处理。 |
+| `preparation-unknown` | 免费prepare结果未知。先collect查回，再按归档的 `expected-assets.json` 重新核验身份、配置、媒体顺序和hash/字节数；仅服务端明确不存在task记录时，collect可重放同attempt的免费prepare，不调用generation。 |
+| `queued` / `running` | 已排队/处理中，继续collect同task_id，不重发。 |
+| `submission-unknown` | 提交结果未知，禁止自动重发或重选。已知task_id继续collect；无id时按下方人工核对与reconcile处理。 |
+| `completed` | 视频已取回并校验，不能重选或覆盖。新输入/新方案用新run。 |
+
+更换已准备但未提交的商品/补图选择时显式执行，例如：
+
+```sh
+python3 -B scripts/run_pipeline.py prepare <run_id> 04 --product-index 1 --reselect
+```
+
+只有服务端原子确认旧attempt仍为 `prepared` 且未提交，才会废弃旧准备、新建attempt，旧记录写入 `video_history`；客户端为 `preparation-unknown` 但服务端确认为未提交prepared也可处理。已提交、提交未知、成功的任务一律不能重选。免费准备失败保留attempt与错误；明确终止的失败需先核对记录，再显式重新prepare，不覆盖证据。
+
+若网络在提交时断开，先collect，不要重复运行 `run 04`。若服务端保留为 `submission-unknown` 且没有taskId，不能假定自动查回或未产生费用。用户须在provider控制台根据服务端提交时间、模型、片长/画幅/清晰度/音频规格，以及本attempt的 `prompt.txt`、`expected-assets.json`、`media-map.json` 和可得 `server/submitted-inputs.json` 核对已有任务；确认对应的cgt任务号后执行：
+
+```sh
+python3 -B scripts/run_pipeline.py reconcile <run_id> 04 --task-id <已核对的cgt任务号> --confirm
+python3 -B scripts/run_pipeline.py collect <run_id> 04
+```
+
+reconcile仅对已有任务GET核验并绑定，不创建任务、不调用generation，保存 `reconcile-request.json` / `reconcile-result.json`。服务器在状态查询和reconcile时均核验返回id/status及可得model/settings，不匹配时保留原任务记录；`--confirm` 是用户核对声明，不是机器证明prompt/素材一致性。无法确认对应任务时保持未知状态，不盲目重提；已知task只需继续collect。
 
 `run_id` 和 DSH `session_id` 延续01～03；Seedance 自己创建独立 `task_id`，04 不再发起一轮聊天模型会话。导演稿和 user prompt 按 Seedance contents API 的结构合并为一个文本内容；该 API 没有独立的 system role，因此 `system.md` 是导演稿快照，远端收到的是组合后的文本以及角色化参考媒体。DSH 服务端从其 `volcengine-ark` provider 配置的 `apiKeyEnv` 凭证引用取 API key；Python 客户端不读取或传递该 key。TOS 上传与缓存在 DSH 服务端完成，下载 URL 由服务端用同一对 TOS 签名密钥本地签发并在提交前匿名校验。
 

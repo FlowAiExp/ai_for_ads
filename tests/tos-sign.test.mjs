@@ -78,6 +78,27 @@ test('mediaURL uploads via signed PUT, verifies with HEAD, probes with a Range G
   assert.deepEqual(calls, ['PUT', 'HEAD', 'GET+range']);
 });
 
+test('mediaURL never reuses an object from another bucket or content namespace', async () => {
+  for (const cachedBucket of ['old-bucket', 'test-bucket']) {
+    const { dir, asset } = await withAssetDir();
+    const { fetchImpl, calls } = directFetch(asset);
+    const tasks = makeTasks({ fetchImpl });
+    tasks.cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tos-cache-'));
+    try {
+      const cachedKey = cachedBucket === 'test-bucket' ? 'outside-prefix/product.png' : `ai-for-ads/assets/${asset.sha256}/product.png`;
+      await fs.writeFile(path.join(tasks.cacheRoot, 'index.json'), JSON.stringify({ objects: {
+        [asset.sha256]: { tos_uri: `tos://${cachedBucket}/${cachedKey}` }
+      } }));
+      const result = await tasks.mediaURL(asset, dir);
+      assert.ok(result.tos_uri.startsWith(`tos://test-bucket/ai-for-ads/assets/${asset.sha256}/`));
+      assert.deepEqual(calls, ['PUT', 'HEAD', 'GET+range']);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+      await fs.rm(tasks.cacheRoot, { recursive: true, force: true });
+    }
+  }
+});
+
 test('mediaURL fails loudly when the signed URL is not anonymously readable (no base64 fallback)', async () => {
   const { dir, asset } = await withAssetDir();
   const { fetchImpl } = directFetch(asset, { rangeStatus: 403 });

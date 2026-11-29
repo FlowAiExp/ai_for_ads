@@ -4,9 +4,35 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { VideoTasks } from '../dsh-plugin/video-tasks.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+
+test('C003 and outdoor P002 load their registered PNG assets without deployment or network', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'creative-skill-assets-'));
+  const skillRoot = fileURLToPath(new URL('../.agents/skills/', import.meta.url));
+  const tasks = new VideoTasks({}, { runsRoot: root, skillRoot }, {
+    credentials: async () => { throw new Error('Credentials must not be requested'); },
+    fetch: async () => { throw new Error('Network must not be used'); }
+  });
+  try {
+    for (const [skill, assetId, label] of [
+      ['ecommerce-hosts', 'Z001-C003-look-image', 'host'],
+      ['ecommerce-locations', 'P002-room-image', 'room']
+    ]) {
+      const manifest = JSON.parse(await fs.readFile(path.join(skillRoot, skill, 'assets.json'), 'utf8'));
+      const asset = await tasks.skillAsset(skill, assetId, root, label, 'reference_image');
+      assert.equal(asset.mediaType, 'image/png');
+      assert.equal(asset.bytes, manifest.assets[assetId].bytes);
+      assert.equal(asset.sha256, manifest.assets[assetId].sha256);
+      assert.equal(asset.kind, label === 'host' ? 'masked_photo' : undefined);
+      const saved = await fs.readFile(path.join(root, asset.file));
+      assert.equal(saved.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      assert.equal(hash(saved), manifest.assets[assetId].sha256);
+    }
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
 
 test('default asset directories follow the running DSH home, with explicit overrides retained', () => {
   const before = process.env.DSH_HOME;
@@ -86,6 +112,88 @@ test('matching uploads retain immutable bytes and reject path-like IDs', async (
     const metadata = JSON.parse(await fs.readFile(path.join(f.tasks.location(processed), 'inputs/matching-01.json'), 'utf8'));
     assert.equal(metadata.sha256, hash(f.bytes));
     assert.equal(metadata.assetId, 'matching-01');
+  } finally { await fs.rm(f.root, { recursive: true, force: true }); }
+});
+
+test('abandon only retires unsubmitted preparations and cannot trigger generation', async () => {
+  const f = await fixture();
+  try {
+    await f.upload('product-01'); await f.upload('matching-01'); await f.tasks.prepare(f.request);
+    assert.equal((await f.tasks.handle('video/abandon', f.args)).status, 'abandoned');
+    assert.equal((await f.tasks.abandon(f.args)).status, 'abandoned');
+    assert.equal((await f.tasks.status(f.args)).status, 'abandoned');
+    await assert.rejects(f.tasks.submit(f.args), /not prepared/);
+    const file = path.join(f.tasks.location(f.args), 'task.json');
+    const state = JSON.parse(await fs.readFile(file, 'utf8'));
+    for (const status of ['submission-unknown', 'queued', 'running', 'succeeded']) {
+      await fs.writeFile(file, JSON.stringify({ ...state, status, taskId: status === 'submission-unknown' ? undefined : 'cgt-existing' }));
+      await assert.rejects(f.tasks.abandon(f.args), /unsubmitted prepared/);
+    }
+  } finally { await fs.rm(f.root, { recursive: true, force: true }); }
+});
+
+test('manual reconciliation queries an existing task without creating another', async () => {
+  const f = await fixture();
+  try {
+    await f.upload('product-01'); await f.upload('matching-01'); await f.tasks.prepare(f.request);
+    const file = path.join(f.tasks.location(f.args), 'task.json');
+    const state = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...state, status: 'submission-unknown', submittedAt: new Date().toISOString() }));
+    const calls = [];
+    f.tasks.providerRequest = async (method, suffix) => {
+      calls.push(method);
+      assert.equal(suffix, '/cgt-existing');
+      return { id: 'cgt-existing', status: 'running', model: state.model, ...state.settings };
+    };
+    await assert.rejects(f.tasks.reconcile({ ...f.args, taskId: 'cgt-existing' }), /Confirm/);
+    const result = await f.tasks.handle('video/reconcile', { ...f.args, taskId: 'cgt-existing', confirmed: true });
+    assert.equal(result.taskId, 'cgt-existing');
+    assert.equal(result.status, 'running');
+    assert.equal(result.reconciliation.confirmedByCaller, true);
+    await f.tasks.reconcile({ ...f.args, taskId: 'cgt-existing', confirmed: true });
+    assert.deepEqual(calls, ['GET']);
+    await assert.rejects(f.tasks.reconcile({ ...f.args, taskId: 'cgt-other', confirmed: true }), /unknown submission/);
+  } finally { await fs.rm(f.root, { recursive: true, force: true }); }
+});
+
+test('manual reconciliation refuses provider model or settings drift', async () => {
+  const f = await fixture();
+  try {
+    await f.upload('product-01'); await f.upload('matching-01'); await f.tasks.prepare(f.request);
+    const file = path.join(f.tasks.location(f.args), 'task.json');
+    const state = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...state, status: 'submission-unknown' }));
+    for (const changed of [{ model: 'another-model' }, { duration: 10 }]) {
+      f.tasks.providerRequest = async (method) => {
+        assert.equal(method, 'GET');
+        return { id: 'cgt-existing', status: 'running', model: state.model, ...state.settings, ...changed };
+      };
+      await assert.rejects(f.tasks.reconcile({ ...f.args, taskId: 'cgt-existing', confirmed: true }), /differs/);
+      const preserved = JSON.parse(await fs.readFile(file, 'utf8'));
+      assert.equal(preserved.status, 'submission-unknown');
+      assert.equal(preserved.taskId, undefined);
+    }
+  } finally { await fs.rm(f.root, { recursive: true, force: true }); }
+});
+
+test('status refuses provider task identity or configuration drift without overwriting state', async () => {
+  const f = await fixture();
+  try {
+    await f.upload('product-01'); await f.upload('matching-01'); await f.tasks.prepare(f.request);
+    const file = path.join(f.tasks.location(f.args), 'task.json');
+    const prepared = JSON.parse(await fs.readFile(file, 'utf8'));
+    await fs.writeFile(file, JSON.stringify({ ...prepared, status: 'queued', taskId: 'cgt-existing' }));
+    const before = await fs.readFile(file, 'utf8');
+    for (const changed of [{ id: 'cgt-other' }, { id: undefined }, { model: 'another-model' }, { duration: 10 }]) {
+      f.tasks.providerRequest = async (method, suffix) => {
+        assert.equal(method, 'GET'); assert.equal(suffix, '/cgt-existing');
+        return { id: 'cgt-existing', status: 'running', model: prepared.model, ...prepared.settings, ...changed };
+      };
+      await assert.rejects(f.tasks.status(f.args), /mismatch|differs/);
+      assert.equal(await fs.readFile(file, 'utf8'), before);
+    }
+    f.tasks.providerRequest = async () => ({ id: 'cgt-existing', status: 'running' });
+    assert.equal((await f.tasks.status(f.args)).status, 'running');
   } finally { await fs.rm(f.root, { recursive: true, force: true }); }
 });
 

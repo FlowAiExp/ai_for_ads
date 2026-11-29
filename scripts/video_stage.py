@@ -12,8 +12,10 @@ import uuid
 from pathlib import Path
 
 from dsh_web import DshError
-from production import locked_production, video_settings
+from production import effective_production, locked_production, normalize_production, validate_writer_speech, video_settings
+from contracts import validate_stage_output
 from matching import checked_matching_files, used_matching_ids
+from input_stage import checked_product_files
 
 
 def read_json(path: Path):
@@ -37,7 +39,12 @@ def _director(run_dir: Path, state: dict) -> str:
     attempt = run_dir / step["attempt"]
     markdown = attempt / "director.md"
     if markdown.is_file():
-        return markdown.read_text(encoding="utf-8")
+        text = markdown.read_text(encoding="utf-8")
+        if not text.strip():
+            raise DshError("Completed stage 03 has an empty director snapshot")
+        if step.get("result") and text != read_json(run_dir / step["result"]).get("详细分镜剧本"):
+            raise DshError("director.md differs from the adopted stage-03 result")
+        return text
     result = read_json(run_dir / step["result"])
     text = result.get("详细分镜剧本")
     if not isinstance(text, str) or not text.strip():
@@ -45,15 +52,15 @@ def _director(run_dir: Path, state: dict) -> str:
     return text
 
 
-def _upload_product(client, run_id, session_id, attempt_id, asset_id, path, source_rel):
+def _upload_product(client, run_id, session_id, attempt_id, asset_id, path, source_rel, expected_hash=None):
     """Upload a product, matching or supplemental image via video/upload RPC.
 
     Distinct from dsh_web.upload_image: that one attaches prompt images to a
     chat session; this one snapshots durable attempt assets on the server."""
     media_type = mimetypes.guess_type(path.name)[0]
-    # Trust content over extension: cases often contain JPEGs named *.png.
-    with path.open("rb") as fh:
-        magic = fh.read(12)
+    # Use one byte snapshot for both format detection and version verification.
+    data = path.read_bytes()
+    magic = data[:12]
     if magic.startswith(b"\x89PNG\r\n\x1a\n"):
         media_type = "image/png"
     elif magic.startswith(b"\xff\xd8\xff"):
@@ -62,8 +69,9 @@ def _upload_product(client, run_id, session_id, attempt_id, asset_id, path, sour
         media_type = "image/webp"
     if media_type not in {"image/png", "image/jpeg", "image/webp"}:
         raise DshError(f"Unsupported product image type: {path.name}")
-    data = path.read_bytes()
     digest = hashlib.sha256(data).hexdigest()
+    if not data or expected_hash is not None and digest != expected_hash:
+        raise DshError("Image changed before upload or is empty: " + asset_id)
     offset = 0
     while offset < len(data):
         chunk = data[offset:offset + 360 * 1024]
@@ -95,7 +103,7 @@ def selected_creative_assets(writer: dict, host_manifest: dict, location_manifes
         raise DshError("Writer creative foundation is incomplete")
     host_id, outfit_id, location_id = host.get("编号", ""), outfit.get("编号", ""), location.get("编号", "")
     if not isinstance(location_id, str) or not location_id:
-        raise DshError("04 needs an actual location reference image; proposed new-scene images are not generated yet")
+        raise DshError("04 requires an installed scene-skill image with a valid P identifier; supplemental scene images are not supported")
     assets = [{"skill": "ecommerce-locations", "assetId": f"{location_id}-room-image", "role": "reference_image", "label": "room"}]
     if outfit.get("是否启用") == "是":
         if host.get("是否启用") != "是" or not host_id or outfit.get("归属主播编号") != host_id or not outfit_id:
@@ -116,7 +124,7 @@ def selected_creative_assets(writer: dict, host_manifest: dict, location_manifes
     return assets
 
 
-def render_user_prompt(template: str, creative_assets: list, product_ids: list, matching_assets=()):
+def render_user_prompt(template: str, creative_assets: list, product_ids: list, matching_assets=(), host_kind=None):
     """Refer to the exact image/audio order sent in Seedance content."""
     references = []
     image_number = audio_number = 0
@@ -136,26 +144,41 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
                                       (("host", "图片"), ("room", "图片"), ("product", "图片"), ("voice", "音频")))
     if len(hosts) > 1 or not rooms or not products or len(voices) > 1:
         raise DshError("04 needs location and product references, with at most one host and one voice reference")
-    lines = ([f"- {hosts[0]}：主播参考。"] if hosts else []) + [
-             f"- {'、'.join(rooms)}：拍摄场地参考。",
-             f"- {'、'.join(products)}：选中商品参考。"]
+    host_note = ""
+    if hosts and host_kind == "lineart":
+        host_note = "参考图中的线稿笔触只用于识别，不带入成片。"
+    elif hosts and host_kind == "masked_photo":
+        host_note = "遮脸标记不带入成片，被遮挡的五官不作为已核验的外观依据。"
+    lines = ([f"- {hosts[0]}：主播身份与未替换的基础造型参考；商品与搭配按导演稿替换，不复制白底、分格排版或静止姿态。" +
+              (host_note if "{线稿参考说明}" not in template else "")] if hosts else []) + [
+             f"- {'、'.join(rooms)}：拍摄场地参考；只使用已选场景，灯具状态、设备显隐和人物入画按导演稿执行，不复制边框或界面。",
+             f"- {'、'.join(products)}：选中商品参考，只参考图中的商品，不带入模特、鞋包或背景。"]
     if voices:
-        lines.append(f"- {voices[0]}：对应主播音色参考。")
+        lines.append(f"- {voices[0]}：对应主播音色参考；只保持声音身份，不复制样音原话、语言、伴奏或背景。")
     for item in references:
         if item["label"] == "matching":
-            lines.append(f"- 图片{item['number']}（{item['assetId']}）：搭配参考。{item['说明']}")
+            lines.append(f"- 图片{item['number']}：{item['说明']}" +
+                         ("只参考指定对象，不扩大售卖范围或引入附带人物、背景。" if "{搭配图边界}" not in template else ""))
     if template.count("{参考素材清单}") != 1:
         raise DshError("04 user prompt template has missing or duplicate placeholders")
-    remaining_template = re.sub(r"\{(?:参考素材清单|主播参考说明|主播图片编号)\}", "", template)
+    remaining_template = re.sub(r"\{(?:参考素材清单|主播参考说明|主播图片编号|线稿参考说明|搭配图边界)\}", "", template)
     if re.search(r"\{[^{}]+\}", remaining_template):
         raise DshError("04 user prompt template has an unknown placeholder")
-    if template.count("{主播参考说明}") == 1 and "{主播图片编号}" not in template:
+    optional = ("{主播参考说明}", "{主播图片编号}", "{线稿参考说明}", "{搭配图边界}")
+    if any(template.count(field) > 1 for field in optional):
+        raise DshError("04 template has duplicate conditional placeholders")
+    if "{主播参考说明}" in template and "{主播图片编号}" in template:
+        raise DshError("04 template must not mix current and legacy host placeholders")
+    prompt = template
+    if "{主播参考说明}" in template:
         host_text = f"主播参考为{hosts[0]}。" if hosts else "本次不使用主播定妆图。"
-        prompt = template.replace("{主播参考说明}", host_text)
-    elif template.count("{主播图片编号}") == 1 and "{主播参考说明}" not in template and hosts:
-        prompt = template.replace("{主播图片编号}", str(next(item["number"] for item in references if item["label"] == "host")))
-    else:
-        raise DshError("04 template needs one 主播参考说明 placeholder (or legacy 主播图片编号 with a host reference)")
+        prompt = prompt.replace("{主播参考说明}", host_text)
+    elif "{主播图片编号}" in template:
+        if not hosts:
+            raise DshError("Legacy 主播图片编号 requires an actual host image")
+        prompt = prompt.replace("{主播图片编号}", str(next(item["number"] for item in references if item["label"] == "host")))
+    prompt = prompt.replace("{线稿参考说明}", host_note)
+    prompt = prompt.replace("{搭配图边界}", "- 搭配图：只参考清单指定的对象和特征，不扩大售卖范围。\n" if matching_assets else "")
     prompt = prompt.replace("{参考素材清单}", "\n".join(lines))
     return prompt, references
 
@@ -170,9 +193,21 @@ def matching_for_video(run_dir, state, writer, supplemental_file=None):
         raise DshError("Writer selected an unavailable matching reference")
     matching = [dict(by_id[asset_id]) for asset_id in adopted]
     for row in matching:
-        uses = [f"{x['对象']}：{x['外观']}；{x['使用关系']}；初始状态：{x['初始状态']}；变化：{x['变化安排']}；保持：{'、'.join(x['保持要求'])}"
-                for x in writer["本片展示搭配"] if row["id"] in x["参考素材"]]
-        row["说明"] += " 本片采用：" + "；".join(uses)
+        uses = []
+        for x in writer["本片展示搭配"]:
+            if row["id"] not in x["参考素材"]:
+                continue
+            details = list(dict.fromkeys(part.strip("；。 ") for part in
+                                         (x["使用关系"], x["初始状态"], x["变化安排"]) if part.strip("；。 ")))
+            note = f"参考对象：{x['对象'].strip()}。本片用法：{'；'.join(details)}。"
+            requirements = list(dict.fromkeys(part.strip() for part in x["保持要求"]))
+            if requirements:
+                note += "保持要求：" + "；".join(requirements)
+                if not note.endswith(("。", "！", "？", ".", "!", "?")):
+                    note += "。"
+            if note not in uses:
+                uses.append(note)
+        row["说明"] = (row["说明"].strip() + " " + " ".join(uses)).strip()
     supplemental = []
     if supplemental_file:
         manifest_file = Path(supplemental_file).resolve(strict=True)
@@ -180,6 +215,7 @@ def matching_for_video(run_dir, state, writer, supplemental_file=None):
         suggestions = read_json(run_dir / state["steps"]["03"]["result"]).get("创作资产补充建议", [])
         suggestions = {x["补充编号"]: x for x in suggestions}
         seen = set()
+        seen_suggestions = set()
         if not isinstance(supplemental, list):
             raise DshError("Supplemental matching assets must be a JSON list")
         for row in supplemental:
@@ -190,12 +226,19 @@ def matching_for_video(run_dir, state, writer, supplemental_file=None):
                     not re.fullmatch(r"generated-\d{2}", row["id"]) or row["id"] in seen or
                     row["补充编号"] not in suggestions):
                 raise DshError("Supplemental image needs a unique generated-NN id, file and an existing 03 补充编号; 说明 is optional text")
+            if row["补充编号"] in seen_suggestions:
+                raise DshError("Each B suggestion may provide only one supplemental image")
             seen.add(row["id"])
+            seen_suggestions.add(row["补充编号"])
+            if Path(row["file"]).is_absolute():
+                raise DshError("Supplemental file must be relative to its manifest directory")
             row["file"] = (manifest_file.parent / row["file"]).resolve(strict=True)
-            if not row["file"].is_file():
-                raise DshError("Supplemental reference is not a file")
+            if manifest_file.parent not in row["file"].parents or not row["file"].is_file():
+                raise DshError("Supplemental reference must remain inside its manifest directory")
             row["sha256"] = hashlib.sha256(row["file"].read_bytes()).hexdigest()
             suggestion = suggestions[row["补充编号"]]
+            if suggestion.get("类别") == "场地":
+                raise DshError("Scene images must come from the scene skill; supplemental scenes are not supported")
             purpose = [f"{key}：{suggestion[key]}" for key in ("名称", "内容要求", "沿用依据与限制")
                        if isinstance(suggestion.get(key), str) and suggestion[key].strip()]
             row["说明"] = (row.get("说明", "").strip() + f" 对应补充建议 {row['补充编号']}。" + "；".join(purpose)).strip()
@@ -203,11 +246,86 @@ def matching_for_video(run_dir, state, writer, supplemental_file=None):
     return matching, adopted
 
 
-def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indices, prompt_file, save_state, matching_assets_file=None):
+def _accept_prepared(reply, attempt, step, save_state, recovering=False):
+    request = read_json(attempt / "prepare-request.json")
+    expected = read_json(attempt / "expected-assets.json")
+    allowed = {"prepared", "queued", "running", "succeeded", "failed", "cancelled", "expired", "submission-unknown"} if recovering else {"prepared"}
+    if reply.get("status") not in allowed or any(reply.get(key) != request[key] for key in ("runId", "sessionId", "attemptId")):
+        raise DshError("DSH preparation identity or status mismatch")
+    if reply.get("provider") != step["provider"] or reply.get("model") != step["model"] or reply.get("settings") != step["settings"]:
+        raise DshError("DSH video configuration does not match this attempt's snapshot")
+    if reply["status"] == "prepared" and reply.get("taskId"):
+        raise DshError("Prepared DSH attempt unexpectedly has a generation task")
+    order = [item["assetId"] for item in request["creativeAssets"]] + request["products"] + [x["assetId"] for x in request.get("matching", [])]
+    assets = reply.get("assets", [])
+    if not isinstance(assets, list) or any(not isinstance(row, dict) for row in assets) or [x.get("assetId") for x in assets] != order:
+        raise DshError("DSH media order differs from the numbered user prompt")
+    actual = {row["assetId"]: row for row in assets}
+    for asset_id, metadata in expected.items():
+        row = actual.get(asset_id)
+        if not row or row.get("sha256") != metadata["sha256"] or row.get("bytes") != metadata["bytes"]:
+            raise DshError("DSH asset snapshot differs from the prepared version: " + asset_id)
+    mapping = read_json(attempt / "media-map.json")
+    mapping["references"] = [{**row, "sha256": actual[row["assetId"]]["sha256"],
+                              "bytes": actual[row["assetId"]]["bytes"], "source": actual[row["assetId"]].get("source")}
+                             for row in mapping["references"]]
+    save_state(attempt / "media-map.json", mapping)
+    save_state(attempt / "prepared.json", reply)
+    save_state(attempt / "assets.json", assets)
+    step.update(status=reply["status"], server_managed=True)
+    if reply.get("taskId"):
+        step["task_id"] = reply["taskId"]
+    step.pop("error", None)
+
+
+def _prepare_video_attempt(client, run_dir, state, attempt, products, matching, adopted, manifests, media, save_state):
+    step = state["steps"]["04"]
+    for row in matching:
+        if row["id"].startswith("generated-"):
+            source = row["file"]
+            target = attempt / "supplemental" / (row["id"] + source.suffix.lower())
+            target.parent.mkdir(exist_ok=True)
+            shutil.copyfile(source, target)
+            row["file"] = str(target.relative_to(run_dir))
+            if hashlib.sha256(target.read_bytes()).hexdigest() != row["sha256"]:
+                raise DshError("Supplemental reference changed while taking its snapshot")
+    for filename, key in (("system.md", "director"), ("user-prompt-template.md", "template"), ("user-prompt.txt", "prompt")):
+        (attempt / filename).write_text(media[key], encoding="utf-8")
+    full_prompt = f"【完整导演稿；本片创作依据】\n\n{media['director']}\n\n【本次用户生成要求】\n\n{media['prompt']}"
+    (attempt / "prompt.txt").write_text(full_prompt, encoding="utf-8")
+    save_state(attempt / "media-map.json", {"references": media["references"], "note": "Image and audio numbering are independent and match Seedance content order"})
+    receipts = [_upload_product(client, state["run_id"], state["session_id"], attempt.name, f"product-{row['index']:02d}",
+                                run_dir / row["file"], row["file"], expected_hash=row["sha256"]) for row in products]
+    matching_receipts = [{**_upload_product(client, state["run_id"], state["session_id"], attempt.name, row["id"],
+                                            run_dir / row["file"], row["file"], expected_hash=row["sha256"]), "说明": row["说明"]}
+                         for row in matching]
+    request = {"runId": state["run_id"], "sessionId": state["session_id"], "attemptId": attempt.name,
+               "director": media["director"], "userPrompt": media["prompt"], "products": [x["asset_id"] for x in receipts],
+               "creativeAssets": step["creative_assets"], "settings": step["settings"]}
+    if matching_receipts:
+        request["matching"] = [{"assetId": row["asset_id"], "说明": row["说明"]} for row in matching_receipts]
+    expected = {row["assetId"]: manifests[row["skill"]]["assets"][row["assetId"]] for row in step["creative_assets"]}
+    expected.update({row["asset_id"]: {"sha256": row["sha256"], "bytes": row["bytes"]} for row in [*receipts, *matching_receipts]})
+    save_state(attempt / "expected-assets.json", expected)
+    save_state(attempt / "matching-selection.json", {"adopted": adopted,
+               "unused": [x["id"] for x in state.get("matching_images", []) if x["id"] not in adopted],
+               "supplemental": [{"id": x["id"], "补充编号": x["补充编号"], "file": x["file"]} for x in matching if x["id"].startswith("generated-")]})
+    save_state(attempt / "uploaded-products.json", receipts)
+    save_state(attempt / "uploaded-matching.json", matching_receipts)
+    save_state(attempt / "prepare-request.json", request)
+    step.update(status="preparation-unknown", server_managed=True)
+    save_state(run_dir / "state.json", state)
+    reply = client.rpc("video/prepare", request, channel="ads-video", timeout=120)
+    _accept_prepared(reply, attempt, step, save_state)
+
+
+def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indices, prompt_file, save_state, matching_assets_file=None, reselect=False):
     """Upload client-owned products and snapshot installed skill assets; no generation call."""
     source = read_json(run_dir / "input.json")
-    if source.get("主播 skill", "ecommerce-hosts") != "ecommerce-hosts" or source.get("场地 skill", "ecommerce-locations") != "ecommerce-locations":
-        raise DshError("Stage 04 currently supports media from ecommerce-hosts and ecommerce-locations only")
+    for field, default in (("主播 skill", "ecommerce-hosts"), ("场地 skill", "ecommerce-locations")):
+        value = source.get(field, default)
+        if not isinstance(value, str) or value.strip() not in {"", default}:
+            raise DshError("Stage 04 currently supports media from ecommerce-hosts and ecommerce-locations only")
     original = source["制作参数"]
     effective_path = state.get("steps", {}).get("02", {}).get("effective_production")
     if not effective_path:
@@ -222,8 +340,13 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
     if previous:
         if previous.get("status") == "completed":
             raise DshError("Stage 04 is already complete; start a new run to preserve that result")
-        if previous.get("status") not in {"failed", "cancelled", "expired"}:
-            raise DshError("Stage 04 already has an active attempt; use collect")
+        if previous.get("status") in {"prepared", "preparation-unknown"}:
+            if not reselect:
+                raise DshError("Stage 04 is prepared; use prepare 04 --reselect to change unsubmitted references")
+            if not previous.get("server_managed") or previous.get("task_id"):
+                raise DshError("Cannot reselect a submitted or unmanaged video attempt; use collect")
+        elif previous.get("status") not in {"failed", "cancelled", "expired", "abandoned"}:
+            raise DshError("Stage 04 may be active or its submission is unknown; use collect, not reselect")
     config = _video_config(root)
     health = client.rpc("video/health", {}, channel="ads-video")
     if health.get("tosBucket") != config["tosBucket"]:
@@ -236,6 +359,19 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
     if len(state.get("effective_images", [])) != len(state["images"]):
         raise DshError("Stage 00 has no complete effective image list")
     writer = read_json(run_dir / state["steps"]["02"]["result"])
+    product_step = state.get("steps", {}).get("01", {})
+    product = read_json(run_dir / product_step["result"]) if product_step.get("result") else None
+    if validate_stage_output("02", writer, production=original, product=product) != "completed":
+        raise DshError("Abnormal writer output cannot enter video preparation")
+    if normalize_production(effective) != effective_production(original, writer["制作参数调整"]):
+        raise DshError("Effective production snapshot differs from the adopted writer adjustments")
+    validate_writer_speech(effective, writer)
+    director_step = state["steps"]["03"]
+    if director_step.get("result"):
+        director_result = read_json(run_dir / director_step["result"])
+        if validate_stage_output("03", director_result, source.get("补充素材生图提示词", "否") == "是",
+                                 production=effective, product=product, writer=writer) != "completed":
+            raise DshError("Abnormal director output cannot enter video preparation")
     matching, adopted = matching_for_video(run_dir, state, writer, matching_assets_file)
     local_manifests = {
         "ecommerce-hosts": read_json(root / ".agents" / "skills" / "ecommerce-hosts" / "assets.json"),
@@ -251,81 +387,42 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         raise DshError("Video audio is disabled but the writer included spoken lines")
     template = prompt_file.read_text(encoding="utf-8")
     product_ids = [f"product-{index:02d}" for index in selected]
-    prompt, references = render_user_prompt(template, selected_assets, product_ids, matching)
+    host_asset = next((item for item in selected_assets if item["label"] == "host"), None)
+    host_kind = (local_manifests["ecommerce-hosts"]["assets"][host_asset["assetId"]].get("kind")
+                 if host_asset else None)
+    prompt, references = render_user_prompt(template, selected_assets, product_ids, matching, host_kind=host_kind)
     director = _director(run_dir, state)
-    attempt_id = "04-dsh-" + uuid.uuid4().hex[:12]
-    attempt = run_dir / "attempts" / attempt_id
+    product_versions = checked_product_files(run_dir, state, require_effective=True)
+    if previous and previous.get("status") in {"prepared", "preparation-unknown"}:
+        if health.get("preparationReselection") is not True:
+            raise DshError("DSH lacks safe preparation reselection; install the current plugin first")
+        args = {"runId": state["run_id"], "sessionId": state["session_id"], "attemptId": Path(previous["attempt"]).name}
+        retired = client.rpc("video/abandon", args, channel="ads-video", timeout=60)
+        if retired.get("status") != "abandoned" or retired.get("taskId"):
+            raise DshError("DSH did not confirm the old preparation is unsubmitted and abandoned")
+        previous["status"] = "abandoned"
+    if previous:
+        history = state.setdefault("video_history", [])
+        if not any(row.get("attempt") == previous["attempt"] for row in history):
+            history.append(dict(previous))
+        save_state(run_dir / "state.json", state)
+    attempt = run_dir / "attempts" / ("04-dsh-" + uuid.uuid4().hex[:12])
     attempt.mkdir(parents=True, mode=0o700)
-    for row in matching:
-        if row["id"].startswith("generated-"):
-            source_file = row["file"]
-            target = attempt / "supplemental" / (row["id"] + source_file.suffix.lower())
-            target.parent.mkdir(exist_ok=True)
-            shutil.copyfile(source_file, target)
-            row["file"] = str(target.relative_to(run_dir))
-            if hashlib.sha256(target.read_bytes()).hexdigest() != row["sha256"]:
-                raise DshError("Supplemental reference changed while taking its snapshot")
-    (attempt / "system.md").write_text(director, encoding="utf-8")
-    (attempt / "user-prompt-template.md").write_text(template, encoding="utf-8")
-    (attempt / "user-prompt.txt").write_text(prompt, encoding="utf-8")
-    full_prompt = f"【完整导演稿；本片创作依据】\n\n{director}\n\n【本次用户生成要求】\n\n{prompt}"
-    (attempt / "prompt.txt").write_text(full_prompt, encoding="utf-8")
-    save_state(attempt / "media-map.json", {"references": references, "note": "Image and audio numbering are independent and match Seedance content order"})
-    product_receipts = []
-    for index in selected:
-        image = run_dir / state.get("effective_images", state["images"])[index - 1]
-        if not image.is_file():
-            raise DshError(f"Run product image is missing: {image}")
-        product_id = f"product-{index:02d}"
-        product_receipts.append(_upload_product(client, state["run_id"], state["session_id"], attempt_id, product_id, image,
-                                                str(image.relative_to(run_dir))))
-    request = {"runId": state["run_id"], "sessionId": state["session_id"], "attemptId": attempt_id,
-               "director": director, "userPrompt": prompt, "products": [item["asset_id"] for item in product_receipts],
-               "creativeAssets": selected_assets, "settings": settings}
-    matching_receipts = []
-    for row in matching:
-        file = run_dir / row["file"]
-        receipt = _upload_product(client, state["run_id"], state["session_id"], attempt_id, row["id"], file, row["file"])
-        if receipt["sha256"] != row["sha256"]:
-            raise DshError("Matching reference changed during preparation")
-        matching_receipts.append({**receipt, "说明": row["说明"]})
-    if matching_receipts:
-        request["matching"] = [{"assetId": x["asset_id"], "说明": x["说明"]} for x in matching_receipts]
-    save_state(attempt / "matching-selection.json", {"adopted": adopted,
-               "unused": [x["id"] for x in state.get("matching_images", []) if x["id"] not in adopted],
-               "supplemental": [{"id": x["id"], "补充编号": x["补充编号"], "file": x["file"]} for x in matching if x["id"].startswith("generated-")]})
-    save_state(attempt / "uploaded-matching.json", matching_receipts)
-    (attempt / "prepare-request.json").write_text(json.dumps(request, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (attempt / "uploaded-products.json").write_text(json.dumps(product_receipts, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    reply = client.rpc("video/prepare", request, channel="ads-video", timeout=120)
-    if reply.get("provider") != config["provider"] or reply.get("model") != config["model"] or reply.get("settings") != settings:
-        raise DshError("DSH video configuration does not match this run's stage snapshot")
-    expected = {item["assetId"]: local_manifests[item["skill"]]["assets"][item["assetId"]] for item in selected_assets}
-    actual = {asset.get("assetId"): asset for asset in reply.get("assets", [])}
-    expected_order = [item["assetId"] for item in selected_assets] + product_ids + [x["asset_id"] for x in matching_receipts]
-    if [asset.get("assetId") for asset in reply.get("assets", [])] != expected_order:
-        raise DshError("DSH media order differs from the numbered user prompt")
-    for asset_id, metadata in expected.items():
-        asset = actual.get(asset_id)
-        if not asset or asset.get("sha256") != metadata["sha256"] or asset.get("bytes") != metadata["bytes"]:
-            raise DshError(f"DSH installed skill asset differs from this project source: {asset_id}")
-    for receipt in [*product_receipts, *matching_receipts]:
-        asset = actual.get(receipt["asset_id"])
-        if not asset or asset.get("sha256") != receipt["sha256"] or asset.get("bytes") != receipt["bytes"]:
-            raise DshError(f"DSH product snapshot differs from uploaded file: {receipt['asset_id']}")
-    save_state(attempt / "media-map.json", {
-        "references": [{**item, "sha256": actual[item["assetId"]]["sha256"],
-                        "bytes": actual[item["assetId"]]["bytes"],
-                        "source": actual[item["assetId"]].get("source")}
-                       for item in references],
-        "note": "Image and audio numbering are independent and match Seedance content order"})
-    (attempt / "prepared.json").write_text(json.dumps(reply, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    (attempt / "assets.json").write_text(json.dumps(reply["assets"], ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    state.setdefault("steps", {})["04"] = {
-        "status": "prepared", "attempt": str(attempt.relative_to(run_dir)), "server_managed": True,
-        "settings": settings, "creative_assets": selected_assets, "product_indices": selected,
-        "provider": config["provider"], "model": config["model"]
-    }
+    step = {"status": "preparing", "attempt": str(attempt.relative_to(run_dir)), "server_managed": False,
+            "settings": settings, "creative_assets": selected_assets, "product_indices": selected,
+            "provider": config["provider"], "model": config["model"]}
+    state.setdefault("steps", {})["04"] = step
+    save_state(run_dir / "state.json", state)
+    media = {"director": director, "template": template, "prompt": prompt, "references": references}
+    try:
+        _prepare_video_attempt(client, run_dir, state, attempt, [product_versions[i - 1] for i in selected],
+                               matching, adopted, local_manifests, media, save_state)
+    except (DshError, OSError, ValueError, KeyError) as exc:
+        if step["status"] == "preparing":
+            step["status"] = "failed"
+        step["error"] = str(exc)
+        save_state(run_dir / "state.json", state)
+        raise
     save_state(run_dir / "state.json", state)
     print(f"04 已准备：{attempt}\n服务器 skills 媒体与商品图已快照；尚未提交生成任务。确认后运行：run {state['run_id']} 04")
 
@@ -333,7 +430,7 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
 def submit_video(client, run_dir: Path, state: dict, save_state):
     step = state.get("steps", {}).get("04", {})
     if step.get("status") != "prepared" or not step.get("server_managed"):
-        raise DshError("Prepare stage 04 first; submit only a prepared DSH attempt")
+        raise DshError("Submit only a confirmed prepared attempt; pending or unknown attempts require collect 04 first")
     args = {"runId": state["run_id"], "sessionId": state["session_id"],
             "attemptId": Path(step["attempt"]).name}
     attempt = run_dir / step["attempt"]
@@ -351,6 +448,29 @@ def submit_video(client, run_dir: Path, state: dict, save_state):
     print(f"04 已提交：状态 {step['status']}；task_id {step.get('task_id', '等待回查')}。使用 collect {state['run_id']} 04 查询，不要重复提交。")
 
 
+def reconcile_video(client, run_dir: Path, state: dict, task_id, confirmed, save_state):
+    """Bind an explicitly verified existing provider task; never submit generation."""
+    if not confirmed:
+        raise DshError("Verify the provider task against this attempt's time, model, settings and prompt; then use --confirm")
+    if not isinstance(task_id, str) or not re.fullmatch(r"cgt-[a-zA-Z0-9-]+", task_id):
+        raise DshError("Invalid existing video task_id")
+    step = state.get("steps", {}).get("04", {})
+    if not step.get("server_managed") or step.get("status") != "submission-unknown" or step.get("task_id"):
+        raise DshError("Only submission-unknown without a task_id can be manually reconciled; otherwise use collect")
+    args = {"runId": state["run_id"], "sessionId": state["session_id"],
+            "attemptId": Path(step["attempt"]).name, "taskId": task_id, "confirmed": True}
+    attempt = run_dir / step["attempt"]
+    save_state(attempt / "reconcile-request.json", args)
+    reply = client.rpc("video/reconcile", args, channel="ads-video", timeout=120)
+    if reply.get("taskId") != task_id or reply.get("status") not in {"queued", "running", "succeeded", "failed", "cancelled", "expired"}:
+        raise DshError("DSH task reconciliation acknowledgement is inconsistent")
+    save_state(attempt / "reconcile-result.json", reply)
+    step["task_id"] = task_id
+    step["status"] = reply["status"]
+    save_state(run_dir / "state.json", state)
+    print(f"04 已绑定核对过的任务 {task_id}；未创建新生成。继续使用 collect {state['run_id']} 04。")
+
+
 def collect_video(client, run_dir: Path, state: dict, save_state):
     step = state.get("steps", {}).get("04", {})
     if not step.get("server_managed") or not step.get("attempt"):
@@ -358,18 +478,36 @@ def collect_video(client, run_dir: Path, state: dict, save_state):
     args = {"runId": state["run_id"], "sessionId": state["session_id"],
             "attemptId": Path(step["attempt"]).name}
     attempt = run_dir / step["attempt"]
-    reply = client.rpc("video/status", args, channel="ads-video", timeout=60)
+    recovering_preparation = step.get("status") == "preparation-unknown"
+    try:
+        reply = client.rpc("video/status", args, channel="ads-video", timeout=60)
+    except DshError as exc:
+        if not recovering_preparation or "ENOENT" not in str(exc) or "task.json" not in str(exc):
+            raise
+        reply = client.rpc("video/prepare", read_json(attempt / "prepare-request.json"), channel="ads-video", timeout=120)
+    if recovering_preparation:
+        _accept_prepared(reply, attempt, step, save_state, recovering=True)
     (attempt / "task-latest.json").write_text(json.dumps(reply, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    step["status"] = reply.get("status", "unknown")
+    status = reply.get("status")
+    if status not in {"prepared", "submission-unknown", "queued", "running", "succeeded", "failed", "cancelled", "expired", "abandoned"}:
+        raise DshError("DSH returned an unknown video status; preserved the previous state")
+    step["status"] = status
     step["task_id"] = reply.get("taskId", step.get("task_id"))
-    if step["status"] in {"failed", "cancelled", "expired"}:
+    if step["status"] in {"failed", "cancelled", "expired", "abandoned"}:
         (attempt / "result.json").write_text(json.dumps(reply, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         save_state(run_dir / "state.json", state)
         print(f"04 结束状态：{step['status']}；详情：{attempt / 'task-latest.json'}")
         return
     if step["status"] != "succeeded":
         save_state(run_dir / "state.json", state)
-        print(f"04 仍在生成：{step['status']}；task_id {step.get('task_id', '服务端待确认')}")
+        if step["status"] == "prepared":
+            print(f"04 尚未提交生成；确认素材后运行 run {state['run_id']} 04，或 prepare 04 --reselect 重选。")
+        elif step["status"] == "submission-unknown":
+            print(f"04 提交结果未知，不能重发或重选。证据：{attempt / 'submit-request.json'}；服务端提交时间：{reply.get('submittedAt', '待核对')}。")
+            if not step.get("task_id"):
+                print(f"在控制台核对已有任务后，可用 reconcile {state['run_id']} 04 --task-id 已核对的任务号 --confirm 绑定；该操作不新建生成。")
+        else:
+            print(f"04 仍在生成：{step['status']}；task_id {step.get('task_id', '服务端待确认')}")
         return
     downloaded = client.rpc("video/download", args, channel="ads-video", timeout=240)
     if not isinstance(downloaded.get("bytes"), int) or not isinstance(downloaded.get("sha256"), str):

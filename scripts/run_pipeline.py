@@ -15,12 +15,14 @@ import time
 import uuid
 import urllib.parse
 from contextlib import contextmanager
+from copy import deepcopy
 from pathlib import Path
 
 from dsh_web import DEFAULT_URL, DshError, DshWeb
-from input_stage import materialize_images
-from production import effective_production, locked_production, validate_writer_speech, video_settings
-from video_stage import collect_video, prepare_video, submit_video
+from input_stage import materialize_images, checked_product_files
+from production import LOCKED_FIELDS, effective_production, locked_production, normalize_production, validate_writer_speech, video_settings
+from contracts import validate_stage_output
+from video_stage import collect_video, prepare_video, reconcile_video, submit_video
 from matching import (matching_sources, matching_input, checked_matching_files,
                       validate_matching_knowledge, used_matching_ids)
 
@@ -82,13 +84,25 @@ def customer_sources(original):
     return result
 
 
-def ensure_locked_snapshot(state, original):
-    """Keep a run's source input stable across stages."""
+def collection_production(production):
+    """Temporary legacy context for read-only collection, never a new input."""
+    result = deepcopy(production)
+    if type(result.get("是否生成音频")) is bool:
+        result["是否生成音频"] = "是" if result["是否生成音频"] else "否"
+    return result
+
+
+def ensure_locked_snapshot(state, original, readonly_legacy=False):
+    """Keep original fingerprints and all nine raw locked values unchanged."""
     if state.get("input_sha256") is not None and input_fingerprint(original) != state["input_sha256"]:
         raise DshError("Run input differs from the initialized snapshot; initialize a new run")
     fixed = state.get("locked_production")
-    if fixed is not None and locked_production(original["制作参数"]) != fixed:
-        raise DshError("Nine locked production settings differ from the initialized run")
+    if fixed is not None:
+        production = original["制作参数"]
+        validated = locked_production(collection_production(production) if readonly_legacy else production)
+        current = {key: production[key] for key in LOCKED_FIELDS} if readonly_legacy else validated
+        if current != fixed or any(type(current[key]) is not type(fixed.get(key)) for key in current):
+            raise DshError("Nine locked production settings differ from the initialized run")
 
 
 def input_fingerprint(original):
@@ -297,70 +311,17 @@ def reject_null(value):
             reject_null(item)
 
 
-def validate_output(stage, value):
-    if not isinstance(value, dict):
-        raise DshError("Stage output must be one JSON object")
+def validate_output(stage, value, image_prompts_enabled=False, production=None, product=None, writer=None):
+    """Validate the literal stage contract, optionally against upstream context."""
     reject_null(value)
-    if stage == "00":
-        if (set(value) - {"状态", "问题", "images", "matching_images", "客户信息整理"} or
-                not {"状态", "问题", "images", "客户信息整理"} <= set(value) or not isinstance(value["images"], list)):
-            raise DshError("Stage 00 must return 状态, 问题, images and 客户信息整理")
-        customer_brief(value)
-        if value["状态"] == "不正常":
-            if value["images"] != [] or value.get("matching_images", []) != [] or not isinstance(value["问题"], list) or not value["问题"] or not all(isinstance(x, str) and x.strip() for x in value["问题"]):
-                raise DshError("Stage 00 conflict must give reasons and no image boxes")
-            return "blocked"
-        if value["状态"] != "正常" or value["问题"] != []:
-            raise DshError("Stage 00 normal output must have no problems")
-        return "completed"
-    if stage in {"01", "02"} and value.get("状态") not in {"正常", "不正常"}:
-        raise DshError("Stage output is missing a valid 状态")
-    if value.get("状态") == "不正常":
-        reasons = value.get("问题" if stage == "01" else "阻断原因")
-        if not isinstance(reasons, list) or not reasons or not all(isinstance(x, str) and x.strip() for x in reasons):
-            raise DshError("Abnormal output must contain concrete blocking reasons")
-        return "blocked"
-    if stage == "01":
-        expected = {"状态", "商品", "资料概况", "外观约束", "未经确认应避免", "问题"}
-        if (not expected <= set(value) or set(value) - expected - {"搭配参考"} or
-                not isinstance(value["商品"], dict) or value["问题"] != []):
-            raise DshError("Product output does not match the stage-01 envelope")
-        for key in ["名称", "领域", "具体类别", "识别依据", "详细描述"]:
-            if not isinstance(value["商品"].get(key), str) or not value["商品"][key].strip():
-                raise DshError("Missing required product content: " + key)
-    elif stage == "02":
-        used_matching_ids(value)
-        for key in ["本片创作基础", "制作参数调整", "卖点与表达方式", "剧情设计", "口播字幕与配时", "详细分镜", "编剧提醒"]:
-            if not isinstance(value.get(key), dict):
-                raise DshError("Missing writer section: " + key)
-        base = value["本片创作基础"]
-        if any(not isinstance(base.get(key), dict) for key in ("主播", "基础穿搭", "场地")):
-            raise DshError("Writer creative foundation is incomplete")
-        host, outfit, location = (base[key] for key in ("主播", "基础穿搭", "场地"))
-        if host.get("是否启用") not in {"是", "否"} or outfit.get("是否启用") not in {"是", "否"}:
-            raise DshError("Writer host/outfit activation is invalid")
-        host_id, outfit_id = host.get("编号", ""), outfit.get("编号", "")
-        if host["是否启用"] == "是" and (not isinstance(host_id, str) or not re.fullmatch(r"Z\d{3}", host_id)):
-            raise DshError("Writer enabled host without a valid ID")
-        if outfit["是否启用"] == "是" and (host["是否启用"] != "是" or not isinstance(outfit_id, str) or not re.fullmatch(r"C\d{3}", outfit_id) or outfit.get("归属主播编号") != host_id):
-            raise DshError("Writer outfit does not belong to the enabled host")
-        if location.get("选择来源") not in {"客户指定", "自动匹配", "创作补充"}:
-            raise DshError("Writer location source is invalid")
-        location_id = location.get("编号", "")
-        if location["选择来源"] == "创作补充":
-            if location_id != "":
-                raise DshError("New writer location must not claim an installed ID")
-        elif not isinstance(location_id, str) or not re.fullmatch(r"P\d{3}", location_id):
-            raise DshError("Writer installed location ID is invalid")
-        if not isinstance(value["口播字幕与配时"].get("口播全文"), str):
-            raise DshError("Writer 口播全文 must be text")
-        shots = value["详细分镜"].get("镜头列表")
-        if not isinstance(shots, list) or not shots or not all(isinstance(shot, dict) for shot in shots):
-            raise DshError("Writer output has no shots")
-    elif stage == "03":
-        if set(value) != {"详细分镜剧本", "创作资产补充建议"} or not isinstance(value["详细分镜剧本"], str) or not value["详细分镜剧本"].strip() or not isinstance(value["创作资产补充建议"], list):
-            raise DshError("Director output does not match the stage-03 envelope")
-    return "completed"
+    return validate_stage_output(stage, value, image_prompts_enabled, production, product, writer)
+
+
+def image_prompt_setting(original):
+    value = original.get("补充素材生图提示词", "否")
+    if not isinstance(value, str) or value not in {"是", "否"}:
+        raise DshError("补充素材生图提示词 must be 是 or 否")
+    return value == "是"
 
 
 def stage_input(stage, original, results, matching_refs=None):
@@ -373,6 +334,7 @@ def stage_input(stage, original, results, matching_refs=None):
     if stage == "02":
         allowed = ["制作参数", "客户指定主播", "客户指定主播基础穿搭", "场地名字", "编剧名字", "剧情构想数量", "主播 skill", "场地 skill", "编剧 skill"]
         value = {key: original[key] for key in allowed if key in original}
+        value["制作参数"] = normalize_production(original["制作参数"])
         value["客户信息整理"] = customer_brief(results["00"])
         value["商品理解"] = results["01"]
         value.update(refs)
@@ -380,7 +342,8 @@ def stage_input(stage, original, results, matching_refs=None):
     value = {"制作参数": results.get("有效制作参数", original["制作参数"]), "商品理解": results["01"], "编剧稿": results["02"],
              "主播 skill": original.get("主播 skill", "ecommerce-hosts"),
              "场地 skill": original.get("场地 skill", "ecommerce-locations"),
-             "导演 skill": original.get("导演 skill", "overseas-ecommerce-director")}
+             "导演 skill": original.get("导演 skill", "overseas-ecommerce-director"),
+             "补充素材生图提示词": "是" if image_prompt_setting(original) else "否"}
     value.update(refs)
     return value
 
@@ -425,7 +388,7 @@ def require_previous(state, stage):
             raise DshError(f"Stage {previous} must complete successfully before {stage}")
 
 
-def wait_and_save(client, run_dir, state, stage, seconds):
+def wait_and_save(client, run_dir, state, stage, seconds, readonly_legacy=False):
     step = state["steps"][stage]
     attempt = run_dir / step["attempt"]
     deadline = time.monotonic() + seconds
@@ -456,7 +419,26 @@ def wait_and_save(client, run_dir, state, stage, seconds):
             if finish != "completed":
                 raise DshError(f"DSH did not complete this turn: {finish}; original output was preserved")
             value = strict_json(text)
-            step["status"] = validate_output(stage, value)
+            original_input = read_json(run_dir / "input.json") if (run_dir / "input.json").exists() else None
+            if readonly_legacy and original_input is not None and type(original_input.get("补充素材生图提示词")) is bool:
+                original_input = deepcopy(original_input)
+                original_input["补充素材生图提示词"] = "是" if original_input["补充素材生图提示词"] else "否"
+            image_prompts = image_prompt_setting(original_input) if stage == "03" and original_input is not None else False
+            production = original_input["制作参数"] if stage == "02" and original_input is not None else None
+            product = writer = None
+            if stage in {"02", "03"}:
+                product_step = state["steps"].get("01", {})
+                if product_step.get("result"):
+                    product = read_json(run_dir / product_step["result"])
+            if stage == "03":
+                writer_step = state["steps"].get("02", {})
+                if writer_step.get("result"):
+                    writer = read_json(run_dir / writer_step["result"])
+                if writer_step.get("effective_production"):
+                    production = read_json(run_dir / writer_step["effective_production"])
+            if readonly_legacy and production is not None:
+                production = collection_production(production)
+            step["status"] = validate_output(stage, value, image_prompts, production, product, writer)
             if stage == "00":
                 original = read_json(run_dir / "input.json")
                 brief = customer_brief(value)
@@ -479,6 +461,8 @@ def wait_and_save(client, run_dir, state, stage, seconds):
                 materialize_images(client, run_dir, state, attempt, value, save_json)
             if stage == "02" and step["status"] == "completed":
                 original = read_json(run_dir / "input.json")["制作参数"]
+                if readonly_legacy:
+                    original = collection_production(original)
                 effective = effective_production(original, value["制作参数调整"])
                 settings = video_settings(effective)
                 if state.get("video_settings") and settings != state["video_settings"]:
@@ -532,6 +516,12 @@ def main(argv=None):
     prepare.add_argument("--product-index", type=int, action="append", help="1-based product image index; repeat for each selected product image (required)")
     prepare.add_argument("--user-prompt-file", type=Path, default=ROOT / "prompts" / "v2" / "04_视频生成用户提示词.md")
     prepare.add_argument("--matching-assets", type=Path, help="Optional JSON manifest of supplemental matching images linked to 03 suggestions")
+    prepare.add_argument("--reselect", action="store_true", help="Explicitly replace a prepared 04 selection that has not been submitted")
+    reconcile = commands.add_parser("reconcile", help="Explicitly bind an already-created video task after console verification; never generate")
+    reconcile.add_argument("run_id")
+    reconcile.add_argument("stage", choices=["04"])
+    reconcile.add_argument("--task-id", required=True)
+    reconcile.add_argument("--confirm", action="store_true", help="Confirm request time, settings and content were verified in the provider console")
     args = parser.parse_args(argv)
     client = DshWeb(args.url, args.cookies)
     if args.command == "login":
@@ -544,7 +534,7 @@ def main(argv=None):
         health = client.rpc("health", {}, channel="ads-video")
         video_health = client.rpc("video/health", {}, channel="ads-video")
         video_summary = {key: video_health.get(key) for key in
-                         ("version", "provider", "credentialConfigured", "model", "tosConfigured", "tosSignerConfigured", "matchingReferences", "bodyLimitBytes")}
+                         ("version", "provider", "credentialConfigured", "model", "tosConfigured", "tosSignerConfigured", "matchingReferences", "preparationReselection", "manualReconciliation", "bodyLimitBytes")}
         print(json.dumps({"url": client.base, "stage_plugin": health, "video_plugin": video_summary,
                           "providers": [{"id": group["id"], "models": [model["id"] for model in group["models"]]} for group in catalog["groups"]]}, ensure_ascii=False, indent=2))
         return
@@ -564,6 +554,8 @@ def main(argv=None):
         if not isinstance(original, dict) or not isinstance(original.get("制作参数"), dict):
             raise DshError("Input must contain 制作参数")
         customer_sources(original)
+        image_prompt_setting(original)
+        normalize_production(original["制作参数"])
         settings = video_settings(original["制作参数"])
         fixed = locked_production(original["制作参数"])
         images = [image.resolve(strict=True) for image in args.image]
@@ -580,11 +572,14 @@ def main(argv=None):
         (run_dir / "reports").mkdir()
         save_json(run_dir / "input.json", original)
         snapshot_images = []
+        product_snapshots = []
         for index, image in enumerate(images, 1):
             destination = run_dir / "inputs" / f"{index:02d}-{image.name}"
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(image, destination)
             snapshot_images.append(str(destination.relative_to(run_dir)))
+            product_snapshots.append({"index": index, "file": snapshot_images[-1],
+                                      "sha256": hashlib.sha256(destination.read_bytes()).hexdigest()})
         matching_snapshots = []
         for row in matching:
             destination = run_dir / "inputs" / "matching" / (row["id"] + row["file"].suffix.lower())
@@ -598,7 +593,7 @@ def main(argv=None):
         state = {"run_id": run_id, "session_id": created["sessionId"], "url": client.base,
                  "server_cwd": server_cwd, "stage_models": schedule,
                  "video_settings": settings, "locked_production": fixed, "input_sha256": input_fingerprint(original),
-                 "images": snapshot_images, "steps": {}}
+                 "images": snapshot_images, "product_images": product_snapshots, "steps": {}}
         if matching_snapshots:
             state["matching_images"] = matching_snapshots
         save_json(run_dir / "state.json", state)
@@ -624,12 +619,16 @@ def main(argv=None):
         state = read_json(run_dir / "state.json")
         if state["url"] != client.base:
             raise DshError("This run belongs to a different DSH server")
-        ensure_locked_snapshot(state, read_json(run_dir / "input.json"))
+        ensure_locked_snapshot(state, read_json(run_dir / "input.json"), readonly_legacy=args.command in {"collect", "reconcile"})
         checked_matching_files(run_dir, state)
         if args.command == "prepare":
             require_previous(state, "04")
             prepare_video(client, ROOT, run_dir, state, args.product_index,
-                          args.user_prompt_file.resolve(strict=True), save_json, args.matching_assets)
+                          args.user_prompt_file.resolve(strict=True), save_json, args.matching_assets, reselect=args.reselect)
+            return
+        if args.command == "reconcile":
+            require_previous(state, "04")
+            reconcile_video(client, run_dir, state, args.task_id, args.confirm, save_json)
             return
         if not 0 < args.wait <= 86400:
             raise DshError("--wait must be between 0 and 86400 seconds")
@@ -645,7 +644,7 @@ def main(argv=None):
         if args.command == "collect":
             if not previous or previous["status"] not in {"submitted", "submission-unknown"}:
                 raise DshError("There is no pending submission to collect")
-            wait_and_save(client, run_dir, state, stage, args.wait)
+            wait_and_save(client, run_dir, state, stage, args.wait, readonly_legacy=True)
             return
         if previous:
             if previous["status"] in {"submitted", "submission-unknown"}:
@@ -654,6 +653,8 @@ def main(argv=None):
                 raise DshError("This stage already ran; failed/blocked stages require explicit --retry")
         if any(key > stage for key in state["steps"]):
             raise DshError("Later stages already exist; initialize a new run for upstream revisions")
+        if stage in {"00", "01"}:
+            checked_product_files(run_dir, state, require_effective=stage == "01")
         server_state = client.request("session/state", {"sessionId": state["session_id"]})
         if server_state["running"] or server_state.get("pendingInput") or server_state.get("queue"):
             raise DshError("Session is busy or awaiting input; handle it in DSH Web first")
@@ -665,10 +666,11 @@ def main(argv=None):
             effective_path = state["steps"]["02"].get("effective_production")
             if not effective_path:
                 raise DshError("Stage 02 has no effective production snapshot")
-            if effective_path:
-                results["有效制作参数"] = read_json(run_dir / effective_path)
-                if state.get("locked_production") is not None and locked_production(results["有效制作参数"]) != state["locked_production"]:
-                    raise DshError("Effective production differs from the initialized locked settings")
+            results["有效制作参数"] = read_json(run_dir / effective_path)
+            if normalize_production(results["有效制作参数"]) != effective_production(original["制作参数"], results["02"]["制作参数调整"]):
+                raise DshError("Effective production snapshot differs from the adopted writer adjustments")
+            if state.get("locked_production") is not None and locked_production(results["有效制作参数"]) != state["locked_production"]:
+                raise DshError("Effective production differs from the initialized locked settings")
         payload = stage_input(stage, original, results, matching_input(state))
         prompt = (ROOT / "prompts" / "v2" / PE_NAMES[stage]).read_text(encoding="utf-8")
         installed = client.rpc("stage", {"sessionId": state["session_id"], "stage": stage, "prompt": prompt}, channel="ads-video")

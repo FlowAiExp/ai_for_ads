@@ -25,13 +25,15 @@ flowchart TD
 
 | 文件 | 职责 | 会写入什么 |
 | --- | --- | --- |
-| `scripts/run_pipeline.py` | 命令入口、case 读取、初始化、00～03阶段门控、文本输入组装、结果检查、等待与归档 | 对应 `runs/<run_id>/`；登录写 `.local/dsh/` |
-| `scripts/input_stage.py` | 00处理图从 DSH 分块取回、校验并建立有效商品图清单 | 00 attempt 的 `processed/`、`image-manifest.json` |
-| `scripts/video_stage.py` | 04商品图分块上传、服务端素材准备、Seedance提交、状态查询、视频分块取回与校验 | 04 attempt 目录；不持有 DSH provider key |
+| `scripts/run_pipeline.py` | 命令入口、case 快照与原图 hash 初始化、00～03阶段门控、文本输入组装、调用结果契约校验、等待与归档 | 对应 `runs/<run_id>/`；登录写 `.local/dsh/` |
+| `scripts/production.py` | 九项原始锁定值、非锁定参数默认/类型/枚举、规范化与02调整合并、视频API布尔映射 | 返回完整配置，不改原始输入快照 |
+| `scripts/contracts.py` | 纯确定性结构/类型/枚举、编号引用、时间覆盖、口播词段与03章节/建议承接校验；运行时不读 PE/skill | 返回校验状态，不做文件读写或模型判断 |
+| `scripts/input_stage.py` | 核验原图和有效版本的路径/内容，00处理图从 DSH 分块取回，建立原图→有效图映射 | 00 attempt 的 `processed/`、`image-manifest.json`；state 的有效版本记录 |
+| `scripts/video_stage.py` | 04素材版本核验与分块上传、服务端免费准备/安全重选、付费提交、状态查询、人工绑定已有任务、视频取回与校验 | 04 attempt 目录；不持有 DSH provider key |
 | `scripts/dsh_web.py` | 认证 cookie、RPC 信封、图片上传、响应核对 | cookie；远端 DSH 请求 |
 | `scripts/install_skills.py` | 复制完整 skill 包、校验 SHA256，更新前备份 | DSH_HOME/skills 和 skill-backups；与 run 调度分开 |
 | `dsh-plugin/index.mjs` | owner 鉴权、00～03阶段 PE 注册、只改变指定会话的模型、注册媒体 RPC | DSH 会话内状态，不改全局默认模型 |
-| `dsh-plugin/video-tasks.mjs` | 在 DSH 服务端读取 skills 媒体、从 provider 配置解析凭证、TOS/Seedance任务生命周期 | attempt/server/ 与 DSH 配置的素材缓存 |
+| `dsh-plugin/video-tasks.mjs` | 在 DSH 服务端读取 skills 媒体、从 provider 配置解析凭证、TOS/Seedance任务生命周期；原子废弃未提交准备、GET核验并绑定人工确认的已有任务 | attempt/server/ 与 DSH 配置的素材缓存 |
 | `config/stage_models.json` | 00～03 模型与推理等级 | 初始化时快照到 state |
 | `config/video_stage.json` | 04 服务商和模型 | prepare 时核对；视频规格来自本次原始制作参数 |
 | `prompts/v2/*.md` | 00～03 PE 与 04 user prompt | 只读；00～03复制到 system.md，04复制并与导演稿组合 |
@@ -43,24 +45,32 @@ flowchart TD
 
 ## 输入如何传递
 
+业务输入中的 `制作参数.是否生成音频` 必填字符串“是／否”，顶层 `补充素材生图提示词` 使用字符串“是／否”、省略时为“否”，不接受布尔值。仅在调用视频 API 时把音频开关映射为布尔值 `generate_audio`；补图开关也只在程序内部转换为布尔判断，传给 03 的值仍为“是／否”。历史 run 快照保持原样，不自动改写；已提交的旧布尔值任务仍可 collect，或核对后 reconcile，只在校验上下文中临时转换开关。新提交与 prepare 仍严格采用“是／否”；旧格式输入需在 case 中更新后新建 run。
+
 | 阶段 | 模型 / system 指令 | 本阶段 user 输入 | 成功产物 |
 | --- | --- | --- | --- |
 | 00 客户资料整理 | `deepseek-v4-1-flash-261017` / high；资料整理 PE | 创作要求、商品详情、补充文件、搭配要求、九项锁定设置；分别标明商品图、搭配图及说明 | 输出带来源的客户信息整理与图片文字；规格冲突阻断，正常时定位人脸，分别生成有效商品图与搭配图清单 |
 | 01 商品理解 | `doubao-seed-2-1-pro-260915` / high；商品理解 PE | 客户原始文本与搭配说明、00整理结果和全部有效视觉图片；不传制作参数 | 商品理解 JSON |
-| 02 编剧 | `deepseek-v4-1-flash-261017` / high；编剧 PE | 原始制作参数、主播/服装/场地选择、00整理结果、01商品理解及搭配图编号与说明 | 编剧稿 JSON（含实际采用的展示搭配）；允许的非锁定字段调整；客户端生成完整有效制作参数 |
-| 03 导演 | `deepseek-v4-1-flash-261017` / high；导演 PE | 本 run 的有效制作参数 + 商品理解 + 编剧稿 + 搭配图编号与说明 + 主播、场地、导演 skill 名称 | 导演稿 JSON、`director.md` 及原补充建议的可选生图提示词 |
+| 02 编剧 | `deepseek-v4-1-flash-261017` / high；编剧 PE | 规范化制作参数（原始输入另存）、主播/服装/场地选择、00整理结果、01商品理解及搭配图编号与说明 | 编剧稿 JSON（含实际采用的展示搭配）；允许的非锁定字段调整；客户端生成完整有效制作参数 |
+| 03 导演 | `deepseek-v4-1-flash-261017` / high；导演 PE | 本 run 的有效制作参数 + 商品理解 + 编剧稿 + 搭配图编号与说明 + 主播、场地、导演 skill 名称 | 导演稿 JSON 和 `director.md`；原补图建议保留，生图提示词需显式开启 |
 | 04 视频 | `doubao-seedance-2-0-fast-260128`；规格取本 run 的原始锁定参数 | 03完整导演稿 + 已填图片/音频编号的 04 user prompt + 按02所选编号解析的 DSH skill 媒体 + 显式选择的有效商品图 + 02采用的有效搭配图 + 可选补图 | Seedance `task_id`、状态、取回的视频和校验值 |
 
-不会从 case 里复用旧的商品理解或编剧稿来替代本 run 的成果。原始制作参数保持原值；02 的参数调整由客户端合并成 `effective-production.json`，03 使用这份完整配置。`视频时长`、`清晰度`、`是否生成音频`、`主播是否穿戴`、`语音语言`、`主播是否口播`、`画幅`、`画风`、`全片听感` 从初始化起锁定；执行时校验整个原始输入的指纹和九项锁定值，03、04 再核验有效参数，04 从中提取四项视频生成规格。阶段00～03共享一个 DSH `session_id`，每条命令只提交一个文本阶段。阶段04仍绑定同一个 `run_id`/`session_id`，但它不是第四轮聊天：DSH 插件创建单独的视频 `task_id`。
+不会从 case 里复用旧的商品理解或编剧稿来替代本 run 的成果。原始 `input.json` 与制作参数保持原值；`normalize_production` 根据与 PE 对齐的合法非锁定默认值补齐完整配置，校验类型/枚举后交给 02。02 可覆盖非锁定字段，包括原输入省略但规范化后已存在的字段，不能增加未知字段或修改九项锁定值。客户端基于规范化配置合并调整并保存完整 `effective-production.json`；03 提交前重新合并原始参数与02已采用调整，核对完整有效快照，非锁定字段漂移也阻断。`视频时长`、`清晰度`、`是否生成音频`、`主播是否穿戴`、`语音语言`、`主播是否口播`、`画幅`、`画风`、`全片听感` 从初始化起锁定；执行时校验整个原始输入的指纹和九项锁定值，03、04 再核验有效参数，04 从中提取四项视频生成规格。阶段00～03共享一个 DSH `session_id`，每条命令只提交一个文本阶段。阶段04仍绑定同一个 `run_id`/`session_id`，但它不是第四轮聊天：DSH 插件创建单独的视频 `task_id`。
+
+## 结果契约与校验边界
+
+`scripts/contracts.py` 是独立的纯校验模块，按代码内确定性契约检查结构、类型、枚举、编号唯一性与引用关系、分镜时间覆盖、人声窗口和实际口播词段承接。03 校验固定三级章节及每镜 `画面／台词／拍摄` 三项，补充建议须承接02的数量、顺序、B编号、类别与事件引用。生产参数默认与契约均不在运行时读取 PE 或 skill，创作方法仍由 PE/skill 提供。
+
+正常结果的 `completed` 表示执行与结构校验通过；04 还校验取回文件的字节数与 SHA256。它们不证明商品主张成立、口型同步、参考图适配或成片语义正确，仍须人工审核。校验失败保留原始响应，不自动修成成功结果。
 
 ## 展示搭配的素材传递
 
-`scripts/matching.py` 统一搭配素材编号、来源、有效版本和结果校验；各阶段见上表，字段与补图协议见[展示搭配](matching.md)。
+`scripts/matching.py` 统一搭配素材编号、来源和有效版本，交接结构由契约校验配合检查；各阶段见上表，字段与补图协议见[展示搭配](matching.md)。场地参考始终从 `ecommerce-locations/assets.json` 解析，`--matching-assets` 不替代 room。新增场景先作为独立场景 skill 资产维护；当前04只支持 `ecommerce-locations` 场地媒体，不支持把通用补图直接作为场景输入。主播与基础穿搭的选择、归属耦合沿用原逻辑。
 
 ## run、attempt 与 workspace
 
 - **run**：一次完整业务任务。输入快照、00处理图、三个创作文本阶段和04视频任务都归到同一个 run 目录。
-- **attempt**：某阶段的一次执行。失败重试建新 attempt，state 指向当前采用结果；旧尝试不覆盖。
+- **attempt**：某阶段的一次执行。明确失败后的显式重试可建新 attempt；04未提交准备须经服务端原子确认废弃后才能重选，新旧记录由 `video_history` 串联。准备/提交状态未知先 collect，不盲目另建任务；旧尝试不覆盖。
 - **workspace**：DSH 执行工具时的工作目录，容纳草稿、临时 Python、辅助检查输出。它不是最终成果目录。
 - **reports**：从任务记录整理出的审计与复盘；它与稳定的项目文档分开。
 
@@ -81,19 +91,25 @@ flowchart TD
 | 主播、服装、场地原图/线稿和声音原件 | skill references | 否，长期源素材 |
 | 商品图和原始业务参数 | cases | 否，可复用 case 输入 |
 | 本次原图快照、处理图及有效清单 | run 的 `inputs/` 与 00 attempt | 是 |
-| 04实际媒体版本、来源职责、资产 ID、SHA256 | 04 attempt/assets.json | 是 |
+| 04预期媒体版本、实际媒体版本、来源职责与顺序 | 04 attempt 的 `expected-assets.json`、`assets.json`、`media-map.json` | 是 |
 | DSH提交时实际传输方式和TOS URI | 本机 DSH 时为 04 attempt/server/submitted-inputs.json | 是，提交后产生 |
 | 已知上传对象的 SHA256→TOS URI 缓存 | DSH配置的 assetCacheRoot（本机当前为项目 `.local/assets/`） | 否，跨 run 共享私有状态 |
 | 短期签名 URL | DSH服务端只在请求中临时使用 | 不是长期素材身份 |
+
+新 run 在初始化时将原始商品图的编号、run 内路径和 SHA256 记入 `state.product_images`。00 的 `image-manifest.json` 逐图保存 `original_sha256` 和有效版本 `sha256`，相同映射保留在 `state.effective_product_images`。00/01/04 使用前核对路径属于本 run、原图内容和有效版本；上传函数再按 `expected_hash` 核验实际读取字节，避免同路径文件被替换。
+
+历史 run 不自动改写。缺少初始化 hash 的旧记录不能事后补证“初始化时的原版”证据；当前文件或00 manifest的 hash 不能冒充初始化证据，新规则用新 run。
 
 DSH 服务端按 SHA256 查跨 run 缓存，并验证 TOS 对象；缺失时上传，再生成本次请求的短期签名引用。不能凭同路径同文件名就认定内容没变。
 
 ## 第四步与素材管理
 
-源码插件版本为 `0.4.0`；运行前检查现有 `63646` 实例的 doctor 回报，搭配素材需要 `matchingReferences: true`。04按02编剧稿中的选定编号与启用状态，从当前服务的 `DSH_HOME/skills` 解析主播、音色和场地资产，未设置 `DSH_HOME` 时才用 `~/.dsh`；显式 `skillRoot` 可覆盖该位置。当前本机该端口使用 `~/.dsh-headless`，安装方法见运行指南。素材检查 manifest 的 SHA256，返回素材与项目清单校验。商品图由 Python 客户端通过认证的 DSH Web RPC 分块上传，服务端快照到对应 attempt，插件不接受调用方提供的任意服务器路径。00的人脸处理也在 DSH 服务端用 Pillow 执行，处理图分块取回本次 run。
+2026-11-29 已验证现有 `63646` 实例加载 `0.4.2`（package、文本 health、视频 health 一致），四个完整 skill 包与项目源文件一致，所需能力及配置核验通过；部署详情见[运行指南](runbook.md#1-准备已有-dsh-web)。后续运行仍以 doctor 回报为准，需 `matchingReferences`、`preparationReselection`、`manualReconciliation` 均为 true。04按02编剧稿中的选定编号与启用状态，从当前服务的 `DSH_HOME/skills` 解析主播、音色和场地资产，未设置 `DSH_HOME` 时才用 `~/.dsh`；显式 `skillRoot` 可覆盖该位置。当前本机该端口使用 `~/.dsh-headless`，安装方法见运行指南。素材检查 manifest 的 SHA256，返回素材与项目清单校验。商品图由 Python 客户端通过认证的 DSH Web RPC 分块上传，服务端快照到对应 attempt，插件不接受调用方提供的任意服务器路径。00的人脸处理也在 DSH 服务端用 Pillow 执行，处理图分块取回本次 run。
 
 DSH 插件从它自己的 `volcengine-ark` provider 配置读取 `apiKeyEnv` 凭证引用访问 Seedance。TOS 素材链路完全直连：服务端按内容 SHA256 复用/上传对象（签名 PUT 直传 + HEAD 核对长度），下载 URL 用同一对签名密钥按官方 TOS4-HMAC-SHA256 规范本地签发；签名实现内置于插件并有官方测试向量的离线单测。密钥引用 `TOS_ACCESS_KEY_ID` / `TOS_SECRET_ACCESS_KEY`，经当前实例的 `$DSH_HOME/.env` 注入，对应 IAM 用户只授予读写 `ai-for-ads/assets/*` 前缀，不依赖任何 CLI 或登录会话。签名 URL 提交前用 Range 请求做匿名可读性探测，不可读时显式失败，不回退 data URL。客户端不接触 provider key 与签名密钥；`config/video_stage.json` 的 `tosBucket` 在 prepare 时与服务端核对。`prepare`负责上传和核对，`run 04`才创建视频生成任务，`collect 04`只查询同一 `task_id` 并取回视频。导演稿保存为 `system.md` 审计快照；由于 contents API没有独立 system role，远端收到的是导演稿和 user prompt 合并后的文本。
 
-失败或状态未知的提交保留在同一 run 的旧 attempt 中，重试另建 attempt，不覆盖已有证据。
+04模板只需唯一的 `{参考素材清单}`，按实际上传顺序独立编号图片与音频，保留参考职责和画风边界，不改变主播与穿搭选择；兼容占位符规则见[第四步如何调用](runbook.md#5-第四步如何调用)。
+
+免费准备失败保留attempt与错误；准备未知先查回并核验归档的预期资产。重选必须由服务端原子确认未提交，旧记录进入 `video_history`；提交未知不得自动重发。完整状态规则、免费prepare重放条件及人工绑定命令统一见[准备重选与提交恢复](runbook.md#准备重选与提交恢复)。状态查询和人工绑定均核验返回任务id、status及可得model/settings，不匹配时不覆盖任务记录；人工确认不是机器证明prompt一致性。
 
 本机部署时 DSH 插件把任务记录保存在配置的 `runsRoot`，此处是项目 `runs/` 内当前 attempt 的 `server/`；客户端也在同一个 attempt 保存请求快照、素材清单、状态和最终 MP4。云端部署时服务端任务记录仍留在云端 DSH 的 runsRoot，客户端通过 DSH RPC 收取状态与视频文件；服务端调试明细不会自动复制回本地。

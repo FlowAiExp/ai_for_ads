@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from pathlib import Path
 
@@ -68,13 +69,43 @@ def used_matching_ids(writer):
 
 
 def checked_matching_files(run_dir, state):
-    """Verify immutable originals and processed versions, including text-stage use."""
+    """Verify run-owned content and the adopted stage-00 matching mapping."""
+    root = run_dir.resolve(strict=True)
     rows = state.get("matching_images", [])
     effective = state.get("effective_matching_images", [])
-    if effective and [x.get("id") for x in effective] != [x["id"] for x in rows]:
+    for pool in (rows, effective):
+        if (not isinstance(pool, list) or any(not isinstance(row, dict) or
+                not isinstance(row.get("id"), str) or not re.fullmatch(r"matching-\d{2}", row["id"]) or
+                not isinstance(row.get("说明"), str) for row in pool) or
+                len({row["id"] for row in pool}) != len(pool)):
+            raise DshError("Invalid matching image identities or descriptions")
+    if effective and [x["id"] for x in effective] != [x["id"] for x in rows]:
         raise DshError("Effective matching image identities differ from the input")
+    step = state.get("steps", {}).get("00", {})
+    if step.get("attempt"):
+        relative = step["attempt"]
+        if not isinstance(relative, str) or Path(relative).is_absolute():
+            raise DshError("Stage-00 manifest must be inside its run")
+        manifest = (root / relative / "image-manifest.json").resolve()
+        if root not in manifest.parents:
+            raise DshError("Stage-00 manifest escapes its run")
+        if manifest.is_file():
+            canonical = json.loads(manifest.read_text(encoding="utf-8")).get("matching_images", [])
+            if canonical != effective:
+                raise DshError("Effective matching metadata differs from the stage-00 manifest")
+    originals = {row["id"]: row for row in rows}
     for row in [*rows, *effective]:
-        file = (run_dir / row["file"]).resolve(strict=True)
-        if run_dir.resolve() not in file.parents or hashlib.sha256(file.read_bytes()).hexdigest() != row["sha256"]:
+        if (not isinstance(row.get("file"), str) or not row["file"] or Path(row["file"]).is_absolute() or
+                not isinstance(row.get("sha256"), str) or not re.fullmatch(r"[a-f0-9]{64}", row["sha256"])):
+            raise DshError("Matching image must have a relative run-owned file and checksum")
+        file = (root / row["file"]).resolve(strict=True)
+        if root not in file.parents or not file.is_file() or hashlib.sha256(file.read_bytes()).hexdigest() != row["sha256"]:
             raise DshError("Matching image differs from its run snapshot: " + row["id"])
+    for row in effective:
+        original = originals[row["id"]]
+        if (row["说明"] != original["说明"] or
+                ("original" in row and row["original"] != original["file"]) or
+                ("original_sha256" in row and row["original_sha256"] != original["sha256"]) or
+                ("effective" in row and row["effective"] != row["file"])):
+            raise DshError("Effective matching mapping differs from its original: " + row["id"])
     return effective

@@ -95,7 +95,7 @@ export class VideoTasks {
     const credential = await this.resolveCredentials();
     let tosSignerConfigured = false;
     try { await this.tosSignerCredentials(); tosSignerConfigured = true; } catch { /* reported as false */ }
-    return { version: '0.4.0', matchingReferences: true, credentialSource: 'dsh-provider', provider: this.config.provider || 'volcengine-ark', credentialConfigured: true,
+    return { version: '0.4.2', matchingReferences: true, preparationReselection: true, manualReconciliation: true, credentialSource: 'dsh-provider', provider: this.config.provider || 'volcengine-ark', credentialConfigured: true,
       credentialRef: credential.ref, model: this.config.videoModel || 'doubao-seedance-2-0-fast-260128', runsRoot: this.root,
       skillRoot: this.skillsRoot, assetCacheRoot: this.cacheRoot, tosConfigured: Boolean(this.config.tosBucket),
       tosBucket: this.config.tosBucket || null,
@@ -329,7 +329,8 @@ export class VideoTasks {
     if (uri) {
       // Reuse the object only when it still exists with the expected length.
       const m = uri.match(/^tos:\/\/([^/]+)\/(.+)$/);
-      try { uri = m && (await this.tosHead(m[1], m[2])).contentLength === bytes.length ? uri : undefined; }
+      try { uri = m && m[1] === bucket && m[2].startsWith(`ai-for-ads/assets/${asset.sha256}/`) &&
+        (await this.tosHead(m[1], m[2])).contentLength === bytes.length ? uri : undefined; }
       catch { uri = undefined; }
     }
     if (!uri) {
@@ -411,12 +412,45 @@ export class VideoTasks {
       return this.view(state);
     });
   }
+  async abandon(args) {
+    return this.exclusive(args, async dir => {
+      requireValue(args.attemptId.startsWith('04-'), 'Only a video preparation can be abandoned');
+      const file = path.join(dir, 'task.json'); const state = await readJSON(file);
+      if (state.status === 'abandoned' && !state.taskId) return this.view(state);
+      requireValue(state.status === 'prepared' && !state.taskId, 'Only an unsubmitted prepared attempt can be abandoned');
+      state.status = 'abandoned'; state.abandonedAt = new Date().toISOString();
+      await save(file, state); return this.view(state);
+    });
+  }
+  async reconcile(args) {
+    return this.exclusive(args, async dir => {
+      requireValue(args.confirmed === true, 'Confirm the provider task matches this attempt before binding');
+      requireValue(typeof args.taskId === 'string' && /^cgt-[a-zA-Z0-9-]+$/.test(args.taskId), 'Invalid taskId');
+      const file = path.join(dir, 'task.json'); const state = await readJSON(file);
+      if (state.taskId === args.taskId) return this.view(state);
+      requireValue(state.status === 'submission-unknown' && !state.taskId, 'Only an unknown submission without a taskId can be reconciled');
+      const response = await this.providerRequest('GET', `/${encodeURIComponent(args.taskId)}`);
+      requireValue(response.id === args.taskId && ['queued', 'running', ...TERMINAL].includes(response.status), 'Provider task identity or status mismatch');
+      requireValue(!response.model || response.model === state.model, 'Provider task model differs from this attempt');
+      for (const [key, expected] of Object.entries(state.settings)) {
+        requireValue(response[key] === undefined || response[key] === expected, `Provider task ${key} differs from this attempt`);
+      }
+      state.taskId = args.taskId; state.status = response.status; state.providerResponse = response;
+      state.reconciliation = { taskId: args.taskId, confirmedByCaller: true, boundAt: new Date().toISOString(),
+        submittedAt: state.submittedAt, note: 'Caller confirmed the task against request evidence; no generation was resubmitted.' };
+      delete state.error; await save(file, state); return this.view(state);
+    });
+  }
   async status(args) {
     return this.exclusive(args, async dir => {
       const file = path.join(dir, 'task.json'); const state = await readJSON(file);
       if (!state.taskId || TERMINAL.has(state.status)) return this.view(state);
       const response = await this.providerRequest('GET', `/${encodeURIComponent(state.taskId)}`);
-      requireValue(['queued', 'running', ...TERMINAL].includes(response.status), 'Unknown provider task status');
+      requireValue(response.id === state.taskId && ['queued', 'running', ...TERMINAL].includes(response.status), 'Provider task identity or status mismatch');
+      requireValue(!response.model || response.model === state.model, 'Provider task model differs from this attempt');
+      for (const [key, expected] of Object.entries(state.settings)) {
+        requireValue(response[key] === undefined || response[key] === expected, `Provider task ${key} differs from this attempt`);
+      }
       state.status = response.status; state.providerResponse = response; state.checkedAt = new Date().toISOString();
       if (response.error) state.error = { code: response.error.code, message: publicError(response.error) };
       await save(file, state); return this.view(state);
@@ -462,7 +496,8 @@ export class VideoTasks {
     const routes = { 'video/health': () => this.health(), 'video/upload': () => this.upload(args),
       'video/mask': () => this.maskFaces(args), 'video/read-mask': () => this.readMaskedImage(args), 'video/prepare': () => this.prepare(args),
       'video/submit': () => this.submit(args), 'video/status': () => this.status(args), 'video/download': () => this.download(args),
-      'video/read': () => this.readVideo(args), 'video/inspect': () => this.inspect(args) };
+      'video/read': () => this.readVideo(args), 'video/inspect': () => this.inspect(args),
+      'video/abandon': () => this.abandon(args), 'video/reconcile': () => this.reconcile(args) };
     requireValue(routes[method], 'Unknown video method'); return routes[method]();
   }
 }
