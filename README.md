@@ -14,17 +14,17 @@
 | 03 导演 | 同上，阶段 `03` | 同一个 DSH 会话 | 已实现 |
 | 04 视频生成 | `scripts/run_pipeline.py prepare <run_id> 04` → `run <run_id> 04` → `collect <run_id> 04` | DSH Web 的 ads-video 插件，服务端解析 skills 与 provider 凭证 | 已接入；每次新建 run 执行 prepare → run → collect |
 
-00～03 在同一个主 DSH Web `session_id` 中逐阶段执行；02、03 生成后各开一个 `<run_id>-review-02/03` 独立会话做一次定向审修，审修完成才进入下一阶段。00 整理客户文本与图片文字，核对锁定规格并定位人脸；无冲突时分别生成有效商品图与搭配图清单。01读取客户原文、00整理结果及全部有效图片。04使用显式选择的商品图、02实际采用的搭配图及可选补图，并按02所选主播、穿搭、场地与口播情况从 DSH 已安装 skills 解析媒体，不能按测试案例固定 C002/客厅。04 使用相同 `run_id` 和 `session_id` 绑定本次任务，但在 DSH 服务端创建独立的 Seedance `task_id`。`prepare` 只上传/核对素材；只有执行 `run <run_id> 04` 才会提交 Seedance 生成任务。
+00～03 每个阶段各用一个独立 DSH 会话（`<run_id>-00/01/02/03`），互不继承上下文；02、03 生成后再各开一个 `<run_id>-review-02/03` 会话做一次定向审修，审修完成才进入下一阶段。00 整理客户文本与图片文字，核对锁定规格并定位人脸；无冲突时分别生成有效商品图与搭配图清单。01读取客户原文、00整理结果及全部有效图片。04使用显式选择的商品图、02实际采用的搭配图及可选补图，并按本次输入的主播、穿搭、场地与口播设置从 DSH 已安装 skills 解析媒体，不能按测试案例固定 C002/客厅。04 使用相同 `run_id` 和 00 会话作为任务身份，但在 DSH 服务端创建独立的 Seedance `task_id`。`prepare` 只上传/核对素材；只有执行 `run <run_id> 04` 才会提交 Seedance 生成任务。
 
 ## 00～04 的调用关系
 
 | 阶段 | 命令的实际动作 | 输入如何组装 | 模型与产物 |
 | --- | --- | --- | --- |
-| 00 客户资料整理 | `run <run_id> 00` | 创作要求、商品详情、搭配要求、已解析的补充文件、九项锁定设置及分别标明用途的原始商品图和搭配图 | DeepSeek V4.1 Flash / high 整理来源、创作意图和图片文字，核对规格并定位人脸；有可用人脸框时由 DSH Pillow 处理图片 |
-| 01 商品理解 | `run <run_id> 01` 在既有 DSH session 提交一轮 | 客户原始文本与搭配说明、00整理结果及全部有效视觉图片；不传制作参数 | Doubao Seed 2.1 Pro / high；结果写入 `result.json`，无法解析时写 `result.txt` |
-| 02 编剧 | `run <run_id> 02` 仍用同一 DSH session | 规范化制作参数（原始输入另存）、主播/服装/场地选择、00整理结果、01商品理解及搭配图编号与说明 | DeepSeek V4.1 Flash / high；产出含展示搭配的编剧稿和非锁定参数调整，客户端保存完整 `effective-production.json` |
-| 03 导演 | `run <run_id> 03` 仍用同一 DSH session | 有效制作参数 + 01商品理解 + 02编剧稿 + 搭配图编号与说明 + 主播、场地、导演 skill 名称 | DeepSeek V4.1 Flash / high；产出导演稿和 `director.md`；补图生图提示词默认关闭，可在输入中显式开启 |
-| 04 视频 | `prepare` 准备，`run 04` 提交，`collect 04` 查询并取回 | 完整导演稿 + 填好素材编号的 04 user prompt + 按02选择解析的 DSH skill 媒体 + 显式选择的有效商品图 + 02采用的有效搭配图 + 可选补图 | 从九项锁定设置中取片长、画幅、清晰度和音频开关作生成参数；DSH 服务端调用 Seedance Fast，视频 `task_id` 独立于 DSH `session_id` |
+| 00 客户资料整理 | `run <run_id> 00` | 创作要求、商品详情、搭配要求、已解析的补充文件、十项锁定设置及分别标明用途的原始商品图和搭配图 | DeepSeek V4.1 Flash / high 整理来源、创作意图和图片文字，核对规格并定位人脸；有可用人脸框时由 DSH Pillow 处理图片 |
+| 01 商品理解 | `run <run_id> 01` 在 01 独立会话提交一轮 | 客户原始文本与搭配说明、00整理结果及全部有效视觉图片；不传制作参数 | Doubao Seed 2.1 Pro / high；结果写入 `result.json`，无法解析时写 `result.txt` |
+| 02 编剧 | `run <run_id> 02` 在 02 独立会话 | 规范化制作参数（原始输入另存）、主播/服装/场地选择、00整理结果、01商品理解及搭配图编号与说明 | DeepSeek V4.1 Flash / high；产出含展示搭配的编剧稿和非锁定参数调整，客户端保存完整 `effective-production.json` |
+| 03 导演 | `run <run_id> 03` 在 03 独立会话 | 有效制作参数 + 01商品理解 + 02编剧稿 + 搭配图编号与说明 + 主播、场地、导演 skill 名称 | DeepSeek V4.1 Flash / high；产出导演稿和 `director.md`；补图生图提示词默认关闭，可在输入中显式开启 |
+| 04 视频 | `prepare` 准备，`run 04` 提交，`collect 04` 查询并取回 | 完整导演稿 + 填好素材编号的 04 user prompt + 按输入身份解析的 DSH skill 媒体 + 显式选择的有效商品图 + 02采用的有效搭配图 + 可选补图 | 从十项锁定设置中取片长、画幅、清晰度和音频开关作生成参数；DSH 服务端调用 Seedance Fast，视频 `task_id` 独立于 DSH `session_id` |
 
 00～03 与 02/03 审修的模型值保存在 [stage_models.json](config/stage_models.json)，04 的模型在 [video_stage.json](config/video_stage.json)。原始 `input.json` 快照不变；`normalize_production` 按 PE 的合法非锁定默认补齐配置后交给 02，允许调整这些非锁定字段（包括原输入省略的字段），合并后的完整 `effective-production.json` 交给 03。`视频时长`、`清晰度`、`是否生成音频`、`主播是否穿戴`、`语音语言`、`主播是否口播`、`画幅`、`画风`、`全片听感` 仍由原始输入锁定。业务音频和补图开关使用字符串“是／否”，底层 `generate_audio` 才是布尔值。
 
@@ -101,7 +101,7 @@ python3 -B scripts/run_pipeline.py collect <run_id> 04
 ```text
 runs/<run_id>/
 ├── README.md                  # 自动维护的产物导航，含导演稿/视频链接
-├── state.json                 # 状态、会话 ID、每阶段当前采用的 attempt
+├── state.json                 # 状态、各阶段会话 ID、每阶段当前采用的 attempt
 ├── input.json                 # 本次原始业务输入快照
 ├── inputs/                    # 商品图等输入副本
 ├── skills.json                # 初始化时 DSH 返回的可发现 skills

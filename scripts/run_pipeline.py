@@ -20,7 +20,7 @@ from pathlib import Path
 
 from dsh_web import DEFAULT_URL, DshError, DshWeb
 from input_stage import materialize_images, checked_product_files
-from production import LOCKED_FIELDS, effective_production, locked_production, normalize_production, validate_writer_speech, video_settings
+from production import LOCKED_FIELDS, effective_production, locked_production, normalize_production, selection_of, validate_writer_speech, video_settings
 from contracts import validate_stage_output
 from video_stage import collect_video, prepare_video, reconcile_video, submit_video
 from matching import (matching_sources, matching_input, checked_matching_files,
@@ -93,16 +93,17 @@ def collection_production(production):
 
 
 def ensure_locked_snapshot(state, original, readonly_legacy=False):
-    """Keep original fingerprints and all nine raw locked values unchanged."""
+    """Keep original fingerprints and all ten raw locked values unchanged."""
     if state.get("input_sha256") is not None and input_fingerprint(original) != state["input_sha256"]:
         raise DshError("Run input differs from the initialized snapshot; initialize a new run")
     fixed = state.get("locked_production")
     if fixed is not None:
         production = original["制作参数"]
         validated = locked_production(collection_production(production) if readonly_legacy else production)
-        current = {key: production[key] for key in LOCKED_FIELDS} if readonly_legacy else validated
+        current = ({key: production[key] if key in production else fixed.get(key) for key in LOCKED_FIELDS}
+                   if readonly_legacy else validated)
         if current != fixed or any(type(current[key]) is not type(fixed.get(key)) for key in current):
-            raise DshError("Nine locked production settings differ from the initialized run")
+            raise DshError("Locked production settings differ from the initialized run")
 
 
 def input_fingerprint(original):
@@ -176,7 +177,9 @@ def prepare_workspace(run_dir, url, server_cwd=None):
 
 
 def write_run_index(run_dir, state):
-    lines = ["# 运行导航", "", "run_id: `" + state["run_id"] + "`", "", "DSH session_id: `" + state.get("session_id", "") + "`", "",
+    sessions = state.get("sessions", {})
+    session_line = " · ".join(f"{stage}: `{sid}`" for stage, sid in sorted(sessions.items())) if sessions else "`" + state.get("session_id", "") + "`"
+    lines = ["# 运行导航", "", "run_id: `" + state["run_id"] + "`", "", "DSH 会话: " + session_line, "",
              "[任务状态](state.json) · [原始输入快照](input.json) · [输入素材](inputs/) · [模型工作区](workspace/) · [报告](reports/)", "",
              "| 阶段 | 状态 | 尝试目录 | 结果 |", "| --- | --- | --- | --- |"]
     for stage, item in sorted(state.get("steps", {}).items()):
@@ -245,10 +248,10 @@ def require_available_models(catalog, schedule):
             raise DshError(f"Stage {stage} model is unavailable on this DSH Web server: {selection['provider']} / {selection['model']}")
 
 
-def select_stage_model(client, state, stage):
+def select_stage_model(client, state, stage, session_id=None):
     selected = model_for_stage(state, stage)
     expected = {"provider": selected["provider"], "model": selected["model"], "reasoningEffort": selected["reasoning_effort"]}
-    reply = client.rpc("model", {"sessionId": state["session_id"], **expected}, channel="ads-video")
+    reply = client.rpc("model", {"sessionId": session_id or state["session_id"], **expected}, channel="ads-video")
     if reply.get("selected") != expected:
         raise DshError("Server model-selection acknowledgement mismatch")
     return selected
@@ -313,8 +316,12 @@ def stage_input(stage, original, results, matching_refs=None):
     if stage == "01":
         return {**sources, **refs, "客户信息整理": customer_brief(results["00"])}
     if stage == "02":
-        allowed = ["制作参数", "客户指定主播", "客户指定主播基础穿搭", "场地名字", "编剧名字", "剧情构想数量", "主播 skill", "场地 skill", "编剧 skill"]
+        allowed = ["制作参数", "编剧名字", "剧情构想数量", "主播 skill", "场地 skill", "编剧 skill"]
         value = {key: original[key] for key in allowed if key in original}
+        selection = selection_of(original)
+        value["客户指定主播"] = selection["主播"]
+        value["客户指定主播基础穿搭"] = selection["穿搭"]
+        value["场地名字"] = selection["场地"]
         value["制作参数"] = normalize_production(original["制作参数"])
         value["客户信息整理"] = customer_brief(results["00"])
         value["商品理解"] = results["01"]
@@ -325,8 +332,14 @@ def stage_input(stage, original, results, matching_refs=None):
              "场地 skill": original.get("场地 skill", "ecommerce-locations"),
              "导演 skill": original.get("导演 skill", "overseas-ecommerce-director"),
              "补充素材生图提示词": "是" if image_prompt_setting(original) else "否"}
+    selection = selection_of(original)
+    value["主播编号"] = selection["主播"]
+    value["穿搭编号"] = selection["穿搭"]
+    value["场地编号"] = selection["场地"]
     if results.get("编剧稿问题"):
         value["编剧稿问题"] = results["编剧稿问题"]
+    if results.get("动作与辨认窗口") is not None:
+        value["动作与辨认窗口"] = results["动作与辨认窗口"]
     value.update(refs)
     return value
 
@@ -415,7 +428,7 @@ def adopt_text(run_dir, state, stage, text, extra_issues=()):
         path = attempt / "adopted-result.json"
         save_json(path, value)
         step["result"] = str(path.relative_to(run_dir))
-    else:
+    elif stage != "03" or "result" not in step:
         step.pop("result", None)
     if stage == "02":
         original = read_json(run_dir / "input.json")["制作参数"]
@@ -558,7 +571,8 @@ def wait_and_save(client, run_dir, state, stage, seconds, readonly_legacy=False)
         if remaining <= 0:
             print("等待期限已到，DSH 任务可能仍在运行。使用 collect 继续查询，不要重复运行。")
             return
-        reply = client.request("session/wait", {"sessionId": state["session_id"], "afterSeq": step["after_seq"],
+        session_id = step.get("session_id") or state["session_id"]
+        reply = client.request("session/wait", {"sessionId": session_id, "afterSeq": step["after_seq"],
                                "timeoutMs": max(1, int(min(15, remaining) * 1000)), "maxMessages": 50}, timeout=25)
         save_json(attempt / "wait.json", reply)
         if reply["reason"] == "timeout":
@@ -569,7 +583,7 @@ def wait_and_save(client, run_dir, state, stage, seconds, readonly_legacy=False)
             return
         if reply["reason"] != "idle":
             raise DshError("Unknown DSH wait outcome")
-        history = get_history(client, state["session_id"], step["after_seq"])
+        history = get_history(client, session_id, step["after_seq"])
         save_json(attempt / "events.json", history)
         text = latest_text(reply["output"]["records"])
         (attempt / "raw.txt").write_text(text, encoding="utf-8")
@@ -612,7 +626,8 @@ def wait_and_save(client, run_dir, state, stage, seconds, readonly_legacy=False)
                 step["result"] = str((attempt / "result.json").relative_to(run_dir))
                 step["status"] = "blocked" if value.get("状态") == "不正常" else "completed"
             if stage == "00" and step["status"] == "completed":
-                materialize_images(client, run_dir, state, attempt, value, text, save_json)
+                step["issues"] = list(dict.fromkeys([*step.get("issues", []),
+                                                     *materialize_images(client, run_dir, state, attempt, value, text, save_json)]))
             if stage == "02" and step["status"] == "completed" and value is not None:
                 original = read_json(run_dir / "input.json")["制作参数"]
                 effective = effective_production(original, value.get("制作参数调整", {}))
@@ -781,8 +796,11 @@ def main(argv=None):
                                        "file": str(destination.relative_to(run_dir)),
                                        "sha256": hashlib.sha256(destination.read_bytes()).hexdigest()})
         # The server is authoritative: persist the returned identity, never replace it later.
-        created = client.request("session/create", {"cwd": server_cwd, "sessionId": run_id})
-        state = {"run_id": run_id, "session_id": created["sessionId"], "url": client.base,
+        created = client.request("session/create", {"cwd": server_cwd, "sessionId": run_id + "-00"})
+        state = {"run_id": run_id, "session_id": created["sessionId"],
+                 "sessions": {"00": created["sessionId"]},
+                 "selection": selection_of(original),
+                 "url": client.base,
                  "server_cwd": server_cwd, "stage_models": schedule,
                  "video_settings": settings, "locked_production": fixed, "input_sha256": input_fingerprint(original),
                  "workflow_mode": "review-once", "images": snapshot_images, "product_images": product_snapshots, "steps": {}}
@@ -884,10 +902,17 @@ def main(argv=None):
             raise DshError("Later stages already exist; initialize a new run for upstream revisions")
         if stage in {"00", "01"}:
             checked_product_files(run_dir, state, require_effective=stage == "01")
-        server_state = client.request("session/state", {"sessionId": state["session_id"]})
+        session_id = (previous or {}).get("session_id") or state.get("sessions", {}).get(stage)
+        if not session_id:
+            created = client.request("session/create", {"cwd": state.get("server_cwd") or str(run_dir / "workspace"),
+                                                       "sessionId": state["run_id"] + "-" + stage})
+            session_id = created["sessionId"]
+        state.setdefault("sessions", {})[stage] = session_id
+        save_json(run_dir / "state.json", state)
+        server_state = client.request("session/state", {"sessionId": session_id})
         if server_state["running"] or server_state.get("pendingInput") or server_state.get("queue"):
             raise DshError("Session is busy or awaiting input; handle it in DSH Web first")
-        selection = select_stage_model(client, state, stage)
+        selection = select_stage_model(client, state, stage, session_id)
         print(f"阶段 {stage} 使用 {selection['provider']} / {selection['model']}，推理等级 {selection['reasoning_effort']}", flush=True)
         original = read_json(run_dir / "input.json")
         results = {key: load_result(run_dir, item) for key, item in state["steps"].items()
@@ -896,6 +921,19 @@ def main(argv=None):
             writer_step = state["steps"]["02"]
             if "02" not in results and review_enabled(state, "02"):
                 results["02"] = (run_dir / writer_step["attempt"] / "adopted.txt").read_text(encoding="utf-8")
+            window = None
+            if isinstance(results.get("02"), dict):
+                window = results["02"].get("口播字幕与配时", {}).get("配时评估", {}).get("动作与辨认窗口")
+            else:
+                adopted_result = run_dir / writer_step["attempt"] / "adopted-result.json"
+                if adopted_result.is_file():
+                    try:
+                        structured = read_json(adopted_result)
+                        window = structured.get("口播字幕与配时", {}).get("配时评估", {}).get("动作与辨认窗口")
+                    except (DshError, OSError, ValueError):
+                        window = None
+            if window is not None:
+                results["动作与辨认窗口"] = window
             if review_enabled(state, "02"):
                 results["编剧稿问题"] = writer_step.get("issues", [])
             effective_path = writer_step.get("effective_production")
@@ -909,7 +947,7 @@ def main(argv=None):
                 raise DshError("Effective production differs from the initialized locked settings")
         payload = stage_input(stage, original, results, matching_input(state))
         prompt = (ROOT / "prompts" / "v2" / PE_NAMES[stage]).read_text(encoding="utf-8")
-        installed = client.rpc("stage", {"sessionId": state["session_id"], "stage": stage, "prompt": prompt}, channel="ads-video")
+        installed = client.rpc("stage", {"sessionId": session_id, "stage": stage, "prompt": prompt}, channel="ads-video")
         prompt_hash = hashlib.sha256(prompt.encode()).hexdigest()
         if installed.get("promptSha256") != prompt_hash:
             raise DshError("Server stage-prompt hash mismatch")
@@ -926,21 +964,22 @@ def main(argv=None):
             if stage == "00":
                 content[0]["text"] += "\n原始图片编号与文件名：" + json.dumps(
                     [{"index": i, "filename": Path(name).name} for i, name in enumerate(images_for_stage, 1)], ensure_ascii=False)
-            content += [client.upload_image(state["session_id"], run_dir / image) for image in images_for_stage]
+            content += [client.upload_image(session_id, run_dir / image) for image in images_for_stage]
             matching_for_stage = state.get("matching_images", []) if stage == "00" else state.get("effective_matching_images", [])
             if len(matching_for_stage) != len(state.get("matching_images", [])):
                 raise DshError("Stage 00 has no complete effective matching image list")
             if matching_for_stage:
                 content.append({"type": "text", "text": "以下为搭配参考图，不是售卖商品图；顺序：" +
                                 json.dumps(matching_input(state), ensure_ascii=False)})
-                content += [client.upload_image(state["session_id"], run_dir / row["file"]) for row in matching_for_stage]
+                content += [client.upload_image(session_id, run_dir / row["file"]) for row in matching_for_stage]
         # A durable request id is recorded before sending. Never auto-resubmit on timeout.
-        request = {"sessionId": state["session_id"], "requestId": str(uuid.uuid4()), "mode": "queue",
+        request = {"sessionId": session_id, "requestId": str(uuid.uuid4()), "mode": "queue",
                    "content": content, "clientTimeZone": "Asia/Shanghai"}
         save_json(attempt / "request.json", request)
         state["steps"][stage] = {"status": "submission-unknown", "request_id": request["requestId"],
                                   "after_seq": server_state["cursor"], "prompt_sha256": prompt_hash,
-                                  "attempt": str(attempt.relative_to(run_dir)), "model_selection": selection}
+                                  "attempt": str(attempt.relative_to(run_dir)), "model_selection": selection,
+                                  "session_id": session_id}
         save_json(run_dir / "state.json", state)
         receipt = client.request("session/prompt", request)
         if receipt.get("accepted") is not True:

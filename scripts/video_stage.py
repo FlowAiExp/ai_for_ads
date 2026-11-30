@@ -12,7 +12,7 @@ import uuid
 from pathlib import Path
 
 from dsh_web import DshError
-from production import effective_production, locked_production, normalize_production, validate_writer_speech, video_settings
+from production import effective_production, locked_production, normalize_production, selection_of, validate_writer_speech, video_settings
 from matching import checked_matching_files, used_matching_ids
 from input_stage import checked_product_files
 
@@ -95,24 +95,25 @@ def _upload_product(client, run_id, session_id, attempt_id, asset_id, path, sour
             "bytes": len(data), "media_type": media_type, "source": source_rel}
 
 
-def selected_creative_assets(writer: dict, host_manifest: dict, location_manifest: dict, effective: dict):
-    base = writer.get("本片创作基础", {})
-    host, outfit, location = (base.get(key, {}) for key in ("主播", "基础穿搭", "场地"))
-    if not all(isinstance(item, dict) for item in (host, outfit, location)):
-        raise DshError("Writer creative foundation is incomplete")
-    host_id, outfit_id, location_id = host.get("编号", ""), outfit.get("编号", ""), location.get("编号", "")
-    if not isinstance(location_id, str) or not location_id:
-        raise DshError("04 requires an installed scene-skill image with a valid P identifier; supplemental scene images are not supported")
+def selected_creative_assets(writer: dict, host_manifest: dict, location_manifest: dict, effective: dict, selection: dict):
+    host_id = selection.get("主播", "")
+    outfit_id = selection.get("穿搭", "")
+    location_id = selection.get("场地", "")
+    if not isinstance(location_id, str) or not re.fullmatch(r"P\d{3}", location_id):
+        raise DshError("04 requires an installed scene-skill image with a valid P identifier; register a new scene first")
+    host_enabled = effective.get("主播是否出镜") != "否"
     assets = [{"skill": "ecommerce-locations", "assetId": f"{location_id}-room-image", "role": "reference_image", "label": "room"}]
-    if outfit.get("是否启用") == "是":
-        if host.get("是否启用") != "是" or not host_id or outfit.get("归属主播编号") != host_id or not outfit_id:
-            raise DshError("Writer outfit does not belong to selected host")
-        assets.insert(0, {"skill": "ecommerce-hosts", "assetId": f"{host_id}-{outfit_id}-look-image", "role": "reference_image", "label": "host"})
+    if host_enabled and outfit_id:
+        if not host_id:
+            raise DshError("Selected outfit needs a host identifier")
+        assets.insert(0, {"skill": "ecommerce-hosts", "assetId": f"{host_id}-{outfit_id}-look-image",
+                          "role": "reference_image", "label": "host"})
     voice_used = effective["主播是否口播"] == "是"
     if voice_used:
-        if host.get("是否启用") != "是" or not host_id:
-            raise DshError("Spoken video needs an enabled voice identity")
-        assets.append({"skill": "ecommerce-hosts", "assetId": f"{host_id}-voice-audio", "role": "reference_audio", "label": "voice"})
+        if not host_id:
+            raise DshError("Spoken video needs a voice identity")
+        assets.append({"skill": "ecommerce-hosts", "assetId": f"{host_id}-voice-audio",
+                       "role": "reference_audio", "label": "voice"})
     manifests = {"ecommerce-hosts": host_manifest, "ecommerce-locations": location_manifest}
     for asset in assets:
         if asset["assetId"] not in manifests[asset["skill"]].get("assets", {}):
@@ -409,7 +410,8 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         "ecommerce-hosts": read_json(root / ".agents" / "skills" / "ecommerce-hosts" / "assets.json"),
         "ecommerce-locations": read_json(root / ".agents" / "skills" / "ecommerce-locations" / "assets.json")
     }
-    selected_assets = selected_creative_assets(writer, *local_manifests.values(), effective)
+    selection = state.get("selection") or selection_of(source)
+    selected_assets = selected_creative_assets(writer, *local_manifests.values(), effective, selection)
     image_count = sum(x["role"] == "reference_image" for x in selected_assets) + len(selected) + len(matching)
     if image_count > 9:
         raise DshError("Selected references exceed 9 images; reduce product views or supplemental images without dropping adopted matching references")

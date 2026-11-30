@@ -55,11 +55,11 @@ WRITER = {
     "状态": enum("正常", "不正常"),
     "本片创作基础": {
         "主播": {"是否启用": YES_NO, **texts("客户指定 编号 名称 匹配依据 身份与表演资料 声音资料与局限"),
-               "选择来源": enum("", "客户指定", "自动匹配")},
+               "选择来源": enum("", "客户指定", "默认")},
         "基础穿搭": {"是否启用": YES_NO, **texts("客户指定 编号 名称 归属主播编号 匹配依据 完整套装描述"),
-                 "选择来源": enum("", "客户指定", "自动匹配")},
+                 "选择来源": enum("", "客户指定", "默认")},
         "场地": {**texts("客户指定 编号 名称 补充编号 匹配依据 布局材质与陈设 光源与活动区"),
-               "选择来源": enum("", "客户指定", "自动匹配", "创作补充")},
+               "选择来源": enum("", "客户指定", "默认", "创作补充")},
         "最终造型": {**texts("穿戴判断与展示关系 完整造型"), "商品适配": [str], "保持项": [str]},
         "客户想法与要求": {"本次要求": [str], "固定内容": [str],
                     "参考沿用": [texts("参考内容摘录 采用范围 保留内容 调整内容 调整原因")]},
@@ -421,7 +421,7 @@ def validate_02(value, production=None, product=None):
     if location["选择来源"] == "创作补充":
         if location["编号"]:
             raise DshError("New location must not claim an installed P identifier")
-    elif location["选择来源"] not in {"客户指定", "自动匹配"} or not re.fullmatch(r"P\d{3}", location["编号"]):
+    elif location["选择来源"] not in {"客户指定", "默认"} or not re.fullmatch(r"P\d{3}", location["编号"]):
         raise DshError("Invalid selected location")
     for key in ("名称", "匹配依据", "布局材质与陈设", "光源与活动区"):
         nonempty(location[key], "场地." + key)

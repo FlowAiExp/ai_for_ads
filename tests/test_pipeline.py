@@ -54,11 +54,11 @@ def writer_fixture(production=None, duration=None, spoken=None):
     spoken = production["主播是否口播"] == "是" if spoken is None else spoken
     value = _empty_contract(WRITER)
     base = value["本片创作基础"]
-    base["主播"].update({"是否启用": "是", "编号": "Z001", "名称": "鹿鹿", "选择来源": "自动匹配",
+    base["主播"].update({"是否启用": "是", "编号": "Z001", "名称": "鹿鹿", "选择来源": "默认",
                        "匹配依据": "同一声音身份与基础形象", "身份与表演资料": "保留已选身份", "声音资料与局限": "同主播声音参考"})
     base["基础穿搭"].update({"是否启用": "是", "编号": "C002", "名称": "日常套装", "归属主播编号": "Z001",
-                         "选择来源": "自动匹配", "匹配依据": "与商品颜色相容", "完整套装描述": "保留所选整套穿搭"})
-    base["场地"].update({"编号": "P001", "名称": "明亮房间", "选择来源": "自动匹配", "匹配依据": "具备展示区域",
+                         "选择来源": "默认", "匹配依据": "与商品颜色相容", "完整套装描述": "保留所选整套穿搭"})
+    base["场地"].update({"编号": "P001", "名称": "明亮房间", "选择来源": "默认", "匹配依据": "具备展示区域",
                        "布局材质与陈设": "同一木质台面与空置活动区", "光源与活动区": "窗侧明亮区域"})
     base["最终造型"].update({"穿戴判断与展示关系": "从穿着目标鞋的状态开始", "完整造型": "已选套装与目标鞋"})
     value["剧情设计"].update({"实际剧情构想数量": 1, "表达主线": "观察棕色鞋的整体轮廓",
@@ -128,7 +128,7 @@ class PipelineTests(unittest.TestCase):
             save_json(run / '02/result.json', writer_fixture())
             drifted = normalize_production(production); drifted['整体光影氛围'] = '未被02采用的夜景'
             save_json(run / '02/effective.json', drifted)
-            state = {'run_id': run.name, 'session_id': 'session', 'url': 'http://127.0.0.1:63646/',
+            state = {'run_id': run.name, 'session_id': 'session', 'sessions': {'03': 'session'}, 'url': 'http://127.0.0.1:63646/',
                      'stage_models': pipeline.load_stage_models(Path(__file__).resolve().parents[1] / 'config/stage_models.json'),
                      'steps': {key: {'status': 'completed', 'attempt': key, 'result': f'{key}/result.json'} for key in ('00', '01', '02')}}
             state['steps']['02']['effective_production'] = '02/effective.json'
@@ -183,6 +183,8 @@ class PipelineTests(unittest.TestCase):
             with self.subTest(changes=changes), self.assertRaises(DshError):
                 normalize_production({**production_fixture(), **changes})
         for key in LOCKED_FIELDS:
+            if key == "主播是否出镜":
+                continue
             original = production_fixture()
             del original[key]
             with self.subTest(key=key), self.assertRaises(DshError):
@@ -547,7 +549,7 @@ class PipelineTests(unittest.TestCase):
             def request(self, method, request):
                 calls.append(method)
                 if method == "session/create":
-                    self_outer.assertEqual(Path(request["cwd"]).parent.name, request["sessionId"])
+                    self_outer.assertEqual(request["sessionId"], Path(request["cwd"]).parent.name + "-00")
                     self_outer.assertEqual(Path(request["cwd"]).name, "workspace")
                     return {"sessionId": request["sessionId"]}
                 if method == "skills/list":
@@ -703,14 +705,14 @@ class PipelineTests(unittest.TestCase):
                                    "基础穿搭": {"编号": "C001", "归属主播编号": "Z001", "是否启用": "是"},
                                    "场地": {"编号": "P001"}},
                   "口播字幕与配时": {"口播全文": "Hello"}}
-        self.assertEqual([x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "是"})],
+        self.assertEqual([x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "是"}, {"主播": "Z001", "穿搭": "C001", "场地": "P001", "出镜": "是"})],
                          ["Z001-C001-look-image", "P001-room-image", "Z001-voice-audio"])
         writer["本片创作基础"]["基础穿搭"]["编号"] = "C002"
-        self.assertEqual([x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "是"})],
+        self.assertEqual([x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "是"}, {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"})],
                          ["Z001-C002-look-image", "P001-room-image", "Z001-voice-audio"])
         writer["本片创作基础"]["基础穿搭"]["归属主播编号"] = "Z002"
         with self.assertRaises(DshError):
-            selected_creative_assets(writer, host, location, {"主播是否口播": "是"})
+            selected_creative_assets(writer, host, location, {"主播是否口播": "是"}, {"主播": "", "穿搭": "C002", "场地": "P001", "出镜": "是"})
 
     def test_audio_business_switch_is_strict_and_maps_to_api_bool(self):
         production = {"视频时长": 15, "画幅": "9:16", "清晰度": "720p", "是否生成音频": "是",
@@ -939,6 +941,7 @@ class PipelineTests(unittest.TestCase):
             prompt_file = root / "04.md"
             prompt_file.write_text("将图片{主播图片编号}转换为真人。\n{参考素材清单}")
             state = {"run_id": run.name, "session_id": "same-session",
+                     "selection": {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"},
                      "video_settings": video_settings(original), "images": ["inputs/product.png"],
                      "effective_images": ["inputs/product.png"], "steps": {
                          "02": {"result": "attempts/02/result.json", "effective_production": "attempts/02/effective-production.json"},
@@ -1077,7 +1080,9 @@ class PipelineTests(unittest.TestCase):
         from copy import deepcopy
         original = {"制作参数": production_fixture(), "补充素材生图提示词": False}
         original["制作参数"]["是否生成音频"] = True
-        fixed = {key: original["制作参数"][key] for key in LOCKED_FIELDS}
+        snapshot = dict(original["制作参数"])
+        snapshot.setdefault("主播是否出镜", "自动")
+        fixed = {key: snapshot[key] for key in LOCKED_FIELDS}
         frozen = deepcopy(original)
         state = {"input_sha256": input_fingerprint(original), "locked_production": fixed}
         ensure_locked_snapshot(state, original, readonly_legacy=True)
@@ -1267,7 +1272,7 @@ class PipelineTests(unittest.TestCase):
             save_json(run / "input.json", original)
             save_json(run / "00/result.json", {"客户信息整理": {key: [] for key in pipeline.CUSTOMER_SECTIONS}})
             save_json(run / "01/result.json", product_fixture())
-            state = {"run_id": run.name, "session_id": "session", "url": "http://127.0.0.1:63646/",
+            state = {"run_id": run.name, "session_id": "session", "sessions": {"03": "session"}, "url": "http://127.0.0.1:63646/",
                      "workflow_mode": "review-once", "stage_models": {"03": {"provider": "p", "model": "m", "reasoning_effort": "high"}, "review": {"provider": "volcengine-ark", "model": "deepseek-v4-1-flash-261017", "reasoning_effort": "high"}},
                      "video_settings": video_settings(original["制作参数"]), "steps": {
                          "00": {"status": "completed", "attempt": "00", "result": "00/result.json"},
@@ -1392,10 +1397,11 @@ class PipelineTests(unittest.TestCase):
         writer = {"本片创作基础": {"主播": {"编号": "Z001", "是否启用": "是"},
                                    "基础穿搭": {"编号": "C002", "归属主播编号": "Z001", "是否启用": "是"},
                                    "场地": {"编号": "P001"}}}
-        ids = [x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "是"})]
+        selection = {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"}
+        ids = [x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "是"}, selection)]
         self.assertIn("Z001-voice-audio", ids)
         writer["口播字幕与配时"] = {"口播全文": "Hello"}
-        ids = [x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "否"})]
+        ids = [x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "否"}, selection)]
         self.assertNotIn("Z001-voice-audio", ids)
 
 

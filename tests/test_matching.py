@@ -105,12 +105,12 @@ class MatchingTests(unittest.TestCase):
                 self.assertLess(len(data), 30 * 1024 * 1024)
                 self.assertEqual(hashlib.sha256(data).hexdigest(), row['sha256'])
         writer = writer_fixture(spoken=False)
-        self.assertEqual([x['assetId'] for x in selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"})],
+        self.assertEqual([x['assetId'] for x in selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"}, {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"})],
                          ['Z001-C002-look-image', 'P001-room-image'])
         base = writer['本片创作基础']
         base['基础穿搭']['编号'] = 'C003'
         base['场地']['编号'] = 'P002'
-        assets = selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"})
+        assets = selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"}, {"主播": "Z001", "穿搭": "C003", "场地": "P002", "出镜": "是"})
         self.assertEqual([x['assetId'] for x in assets], ['Z001-C003-look-image', 'P002-room-image'])
         template = (PROJECT / 'prompts/v2/04_视频生成用户提示词.md').read_text(encoding='utf-8')
         prompt, refs = render_user_prompt(template, assets, ['product-01'],
@@ -120,10 +120,10 @@ class MatchingTests(unittest.TestCase):
         self.assertIn('遮脸标记不带入成片', prompt)
         base['基础穿搭']['归属主播编号'] = 'Z002'
         with self.assertRaises(DshError):
-            selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"})
+            selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"}, {"主播": "", "穿搭": "C003", "场地": "P002", "出镜": "是"})
         base['基础穿搭']['是否启用'] = '否'
         base['主播']['是否启用'] = '否'
-        self.assertEqual([x['assetId'] for x in selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"})],
+        self.assertEqual([x['assetId'] for x in selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"}, {"主播": "", "穿搭": "", "场地": "P002", "出镜": "是"})],
                          ['P002-room-image'])
 
     def test_template_checks_do_not_treat_reference_text_as_placeholders(self):
@@ -314,7 +314,8 @@ class MatchingTests(unittest.TestCase):
         pipeline.save_json(run / '03/result.json', director)
         (run / '03/director.md').write_text(director['详细分镜剧本'])
         ref = {'id': 'matching-01', 'file': 'inputs/m.png', '说明': '只取指定对象', 'sha256': DIGEST}
-        state = {'run_id': run.name, 'session_id': run.name, 'video_settings': video_settings(production), 'locked_production': locked_production(production),
+        state = {'run_id': run.name, 'session_id': run.name, 'selection': {'主播': '', '穿搭': '', '场地': 'P001', '出镜': '自动'},
+                 'video_settings': video_settings(production), 'locked_production': locked_production(production),
                  'images': ['inputs/p.png'], 'effective_images': ['inputs/p.png'], 'matching_images': [ref], 'effective_matching_images': [dict(ref)],
                  'steps': {'02': {'status': 'completed', 'attempt': '02', 'result': '02/result.json', 'effective_production': '02/effective.json'},
                            '03': {'status': 'completed', 'attempt': '03', 'result': '03/result.json'}}}

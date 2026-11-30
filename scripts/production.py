@@ -6,7 +6,7 @@ from copy import deepcopy
 from dsh_web import DshError
 
 
-LOCKED_FIELDS = ("视频时长", "清晰度", "是否生成音频", "主播是否穿戴", "语音语言",
+LOCKED_FIELDS = ("视频时长", "清晰度", "是否生成音频", "主播是否出镜", "主播是否穿戴", "语音语言",
                  "主播是否口播", "画幅", "画风", "全片听感")
 RATIOS = {"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}
 RESOLUTIONS = {"480p", "720p"}
@@ -14,7 +14,7 @@ RESOLUTIONS = {"480p", "720p"}
 # Literal defaults and enums from the shared 02/03 production table. This
 # module deliberately does not read prompts or skills at runtime.
 DEFAULTS = {
-    "视频用途": "TikTok商品广告", "主播是否出镜": "是", "出镜范围": "自动",
+    "视频用途": "TikTok商品广告", "主播是否出镜": "自动", "出镜范围": "自动",
     "声画方式": "自动", "口播量": "高密度", "口播文本": "", "台词逐字锁定": "否",
     "声音模式": "正常", "整体光影氛围": "阳光明媚、明亮通透", "剪辑方式": "多镜自主",
     "互动强度": "剧烈", "是否加字幕": "否", "字幕形式": "简短卖点", "字幕语言": "自动",
@@ -23,13 +23,28 @@ DEFAULTS = {
 }
 ENUMS = {
     "视频用途": {"TikTok商品广告", "商品详情页宣传"},
-    "主播是否出镜": {"是", "否"}, "出镜范围": {"自动", "露脸", "半身", "全身", "仅手部", "局部身体"},
+    "主播是否出镜": {"是", "否", "自动"}, "出镜范围": {"自动", "露脸", "半身", "全身", "仅手部", "局部身体"},
     "声画方式": {"自动", "出镜同步", "同主播画外"}, "口播量": {"高密度", "适中", "少量"},
     "台词逐字锁定": {"是", "否"}, "声音模式": {"正常", "无语音", "全静音"},
     "剪辑方式": {"多镜自主", "一镜到底", "指定形式"}, "互动强度": {"剧烈", "适中", "轻柔", "无接触"},
     "字幕形式": {"简短卖点", "逐字口播", "指定形式"}, "行动引导": {"自动", "不加", "指定内容"},
     **{key: {"是", "否"} for key in ("是否加字幕", "是否加音乐", "是否加环境底声", "是否加动作音", "是否加独立笑声")},
 }
+
+
+def selection_of(original: dict) -> dict:
+    """Identity used by 02-04: input value, else the fixed default."""
+    production = original.get("制作参数", {}) if isinstance(original, dict) else {}
+
+    def pick(value, default):
+        return value.strip() if isinstance(value, str) and value.strip() else default
+
+    return {
+        "主播": pick(original.get("客户指定主播"), "Z001"),
+        "穿搭": pick(original.get("客户指定主播基础穿搭"), "C002"),
+        "场地": pick(original.get("场地名字"), "P002"),
+        "出镜": pick(production.get("主播是否出镜"), "自动"),
+    }
 
 
 def normalize_production(original: dict) -> dict:
@@ -57,7 +72,7 @@ def normalize_production(original: dict) -> dict:
 
 
 def video_settings(production: dict) -> dict:
-    """Map four of the nine locked business fields to Seedance settings."""
+    """Map four of the ten locked business fields to Seedance settings."""
     if not isinstance(production, dict):
         raise DshError("制作参数 must be an object")
     duration = production.get("视频时长")
@@ -77,6 +92,10 @@ def video_settings(production: dict) -> dict:
 
 def locked_production(production: dict) -> dict:
     video_settings(production)
+    production = dict(production)
+    production.setdefault("主播是否出镜", DEFAULTS["主播是否出镜"])
+    if production["主播是否出镜"] not in {"是", "否", "自动"}:
+        raise DshError("主播是否出镜 must be 是, 否 or 自动")
     if not isinstance(production.get("主播是否穿戴"), str) or production["主播是否穿戴"] not in {"是", "否", "自动"}:
         raise DshError("主播是否穿戴 must be 是, 否 or 自动")
     if not isinstance(production.get("主播是否口播"), str) or production["主播是否口播"] not in {"是", "否"}:
