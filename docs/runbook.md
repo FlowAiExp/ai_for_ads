@@ -102,7 +102,7 @@ python3 -B scripts/run_pipeline.py init --case cases/shoes/case.json
 
 审修模型同样来自 `stage_models.json` 的 `review` 条目，初始化时与 00～03 一起快照进 state；`--provider`、`--model`、`--reasoning-effort` 只覆盖 00～03，不改审修模型。缺少 `review` 条目的配置会让 init 直接失败，旧 run 没有该快照时也会明确报错。
 
-同一个 run 只创建一个主 DSH Web `session_id`。00、01、02、03 逐条在此会话中提交，不会自动触发下一步；02、03 生成后各开一个独立审修会话，不占用主会话。00 会整理创作要求、商品详情、补充文件与图片文字，检查九项锁定设置并定位人脸，再产生 `image-manifest.json`：每张原图只对应一张有效图，未修改图沿用原图，修改图指向 00 attempt 的 `processed/`；逐图保存 `original_sha256` 和有效版本 `sha256`，对应记录保留在 `state.effective_product_images`。00/01/04 使用前检查路径与内容版本，上传前再按 `expected_hash` 核验实际读取内容，不能靠同文件名认定版本不变。02 接收完整规范化制作参数，成功后将允许调整的非锁定字段合并成完整 `effective-production.json` 交给03，九项原始锁定不变。每步完成后查看 run 的导航、状态和当前 attempt 结果。
+同一个 run 只创建一个主 DSH Web `session_id`。00、01、02、03 逐条在此会话中提交，不会自动触发下一步；02、03 生成后各开一个独立审修会话，不占用主会话。00 会整理创作要求、商品详情、补充文件与图片文字，检查九项锁定设置并识别人脸（有可辨人脸时），再产生 `image-manifest.json`：每张原图只对应一张有效图，未修改图沿用原图，修改图指向 00 attempt 的 `processed/`；逐图保存 `original_sha256` 和有效版本 `sha256`，对应记录保留在 `state.effective_product_images`。00/01/04 使用前检查路径与内容版本，上传前再按 `expected_hash` 核验实际读取内容，不能靠同文件名认定版本不变。02 接收完整规范化制作参数，成功后将允许调整的非锁定字段合并成完整 `effective-production.json` 交给03，九项原始锁定不变。每步完成后查看 run 的导航、状态和当前 attempt 结果。
 
 ```sh
 python3 -B scripts/run_pipeline.py run <run_id> 00
@@ -129,7 +129,7 @@ python3 -B scripts/run_pipeline.py collect <run_id> 02
 
 00～03 明确结束的 failed/blocked 阶段可显式 `run <run_id> <stage> --retry`。submitted/submission-unknown 使用 collect；成功阶段不可覆盖，有后续阶段时不能重写上游。需要修改成功上游输入，应初始化新 run。04 准备未知、提交未知和未提交重选分别处理，见[准备重选与提交恢复](#准备重选与提交恢复)；不可把状态未知当成失败重新提交。
 
-JSON 检查失败会保留 raw.txt 和 events.json，不自动修成另一份“成功”输出。独立的 `scripts/contracts.py` 在运行时不读 PE/skill，只检查确定性结构、类型、枚举、编号引用、时间覆盖、口播词段及03固定章节和每镜 `画面／台词／拍摄` 三项、补图建议承接。正常 `completed` 表示执行与结构校验通过，不证明商品主张成立、口型同步或成片语义正确；这些仍须人工审核。
+00/01 的回复不因格式问题中断：不能解析时原样保存为 `result.txt`，下游按文本读取；02/03 交给一次审修，审修输出完整修订稿并直接采用；04 只填模板，不校验导演稿结构。只有阶段自己返回 `状态＝不正常` 时才阻断下游。`completed` 只表示回合完成，不证明商品主张成立、口型同步或成片语义正确。
 
 ## 5. 第四步如何调用
 
@@ -171,7 +171,7 @@ python3 -B scripts/run_pipeline.py collect <run_id> 04
 | 状态 | 含义与下一步 |
 | --- | --- |
 | `prepared` | 素材已准备，尚未提交。检查后显式 `run 04`；需要改选择时按下方 `--reselect` 规则处理。 |
-| `preparation-unknown` | 免费prepare结果未知。先collect查回，再按归档的 `expected-assets.json` 重新核验身份、配置、媒体顺序和hash/字节数；仅服务端明确不存在task记录时，collect可重放同attempt的免费prepare，不调用generation。 |
+| `preparation-unknown` | 免费prepare结果未知。先collect查回，再按归档的 `expected-assets.json` 重新核验身份、配置、媒体顺序和hash/字节数；仅服务端明确不存在task记录时，collect可重放同attempt的免费prepare（依赖 0.4.3 插件的 `task-missing` 错误码），不调用generation。 |
 | `queued` / `running` | 已排队/处理中，继续collect同task_id，不重发。 |
 | `submission-unknown` | 提交结果未知，禁止自动重发或重选。已知task_id继续collect；无id时按下方人工核对与reconcile处理。 |
 | `completed` | 视频已取回并校验，不能重选或覆盖。新输入/新方案用新run。 |

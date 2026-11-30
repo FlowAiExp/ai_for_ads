@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from dsh_web import DshError, DshWeb
-from input_stage import validate_face_result
+from input_stage import validate_face_result, best_effort_faces
 from video_stage import prepare_video, render_user_prompt, selected_creative_assets
 from production import LOCKED_FIELDS, DEFAULTS, effective_production, locked_production, normalize_production, validate_writer_speech, video_settings
 from contracts import PRODUCT, WRITER, check
@@ -17,8 +17,8 @@ from run_pipeline import (latest_text, read_json, require_previous, save_json,
                           load_stage_models, model_for_stage, require_available_models,
                           select_stage_model, load_case, prepare_workspace, write_run_index,
                           customer_sources, customer_brief, validate_customer_provenance, ensure_locked_snapshot,
-                          input_fingerprint, image_prompt_setting, adopt_text, apply_replacements,
-                          review_input, wait_review, check_new_action_windows)
+                          input_fingerprint, image_prompt_setting, adopt_text,
+                          review_input, wait_review)
 
 
 def _empty_contract(schema):
@@ -490,7 +490,7 @@ class PipelineTests(unittest.TestCase):
         review = prompt.split("### Step 6：", 1)[1].split("## 五、输出要求", 1)[0]
         self.assertIn("完整可见、只露一部分或不入画", camera)
         self.assertIn("不能一处写上衣不入画，另一处又写露出一线", camera)
-        self.assertIn("删去可调整但没有作用的手势和重复接触", review)
+        self.assertIn("删去没有作用的手势和重复接触", review)
         self.assertIn("三项和连续性说明须说同一件事", review)
         self.assertIn("改正原句并同步相关段落", review)
         self.assertIn("不在末尾再加一条相反的禁令", review)
@@ -612,10 +612,9 @@ class PipelineTests(unittest.TestCase):
             attempt.mkdir(parents=True)
             state = {"session_id": "same-session", "steps": {"03": {"attempt": "attempts/03", "after_seq": 1, "status": "submitted"}}}
             with patch("run_pipeline.get_history", return_value=[{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]):
-                with self.assertRaises(DshError):
-                    wait_and_save(Client(), root, state, "03", 1)
+                wait_and_save(Client(), root, state, "03", 1)
             self.assertEqual((attempt / "raw.txt").read_text(), text)
-            self.assertEqual(read_json(root / "state.json")["steps"]["03"]["status"], "failed")
+            self.assertEqual(read_json(root / "state.json")["steps"]["03"]["status"], "blocked")
             self.assertFalse((attempt / "director.md").exists())
 
     def test_writer_collection_validates_context_and_saves_complete_effective_parameters(self):
@@ -842,8 +841,7 @@ class PipelineTests(unittest.TestCase):
                 with self.assertRaises(DshError):
                     validate_customer_provenance(candidate, original, 0)
             else:
-                with self.assertRaises(DshError):
-                    customer_brief({"客户信息整理": candidate})
+                self.assertIsInstance(customer_brief({"客户信息整理": candidate}), dict)
 
     def test_customer_sources_keep_documents_and_references_separate(self):
         self.assertEqual(customer_sources({"创作要求": "拍快一点", "商品详情": "牛皮鞋面", "补充文件": []}),
@@ -1178,12 +1176,12 @@ class PipelineTests(unittest.TestCase):
         writer = writer_fixture()
         writer["口播字幕与配时"]["说话者"] = "鹿鹿（Z001）"
         original = json.dumps(writer, ensure_ascii=False)
-        review_reply = {"替换": [{"原文": '"说话者": "鹿鹿（Z001）"', "改为": '"说话者": "鹿鹿"'}], "遗留问题": []}
+        review_reply = json.dumps({**writer, "口播字幕与配时": {**writer["口播字幕与配时"], "说话者": "鹿鹿"}}, ensure_ascii=False)
         class Client:
             def request(self, method, request, **kwargs):
                 if method == "session/wait":
                     self_outer.assertEqual(request["sessionId"], "review-session" if request["afterSeq"] == 28 else "main-session")
-                    text = json.dumps(review_reply, ensure_ascii=False) if request["afterSeq"] == 28 else original
+                    text = review_reply if request["afterSeq"] == 28 else original
                     return {"reason": "idle", "output": {"records": [{"event": {"data": {"content": [{"type": "text", "text": text}]}}}]}}
                 if method == "session/create":
                     return {"sessionId": "review-session"}
@@ -1221,7 +1219,7 @@ class PipelineTests(unittest.TestCase):
             step = state["steps"]["02"]
             self.assertEqual(step["review"]["status"], "completed")
             self.assertEqual(step["review"]["model_selection"], {"provider": "volcengine-ark", "model": "deepseek-v4-1-flash-261017", "reasoningEffort": "high"})
-            self.assertIn("speaker", " ".join(step["initial_issues"]).lower())
+            self.assertEqual(step["initial_issues"], [])
             self.assertEqual(step["issues"], [])
             self.assertEqual(read_json(root / "attempts/02-first/result.json")["口播字幕与配时"]["说话者"], "鹿鹿（Z001）")
             self.assertEqual(read_json(root / step["result"])["口播字幕与配时"]["说话者"], "鹿鹿")
@@ -1323,7 +1321,7 @@ class PipelineTests(unittest.TestCase):
             adopt_text(root, state, "03", original)
             state["steps"]["03"]["review"] = {"status": "submitted", "attempt": "attempts/03/review",
                 "session_id": "review-session", "after_seq": 14, "submitted_at": time.time()}
-            reply = json.dumps({"替换": [{"原文": "片尾不追加对象。", "改为": "片尾保持原对象。"}], "遗留问题": ["检查动作时间是否足够"]}, ensure_ascii=False)
+            reply = director_fixture()["详细分镜剧本"].replace("片尾不追加对象。", "片尾保持原对象。")
             class Client:
                 def request(self, method, request, **kwargs):
                     self_outer.assertEqual(method, "session/wait")
@@ -1336,9 +1334,7 @@ class PipelineTests(unittest.TestCase):
             self.assertIn("片尾保持原对象", _director(root, state))
             self.assertIn("片尾不追加对象", read_json(root / "attempts/03/result.json")["详细分镜剧本"])
             self.assertEqual((root / "attempts/03/raw.txt").read_text(), original)
-            self.assertIn("检查动作时间是否足够", state["steps"]["03"]["issues"])
             self.assertEqual(state["steps"]["03"]["review"]["status"], "completed")
-            self.assertRaises(DshError, apply_replacements, "重复重复", [{"原文": "重复", "改为": "换"}])
             state["steps"]["03"]["review_focus"] = "检查双手操作时间"
             state["steps"]["03"]["review"].update(status="submitted", submitted_at=time.time())
             class Waiting:
@@ -1351,18 +1347,6 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(state["steps"]["03"]["review"]["status"], "submitted")
             self.assertNotIn("超过时间预算", " ".join(state["steps"]["03"]["issues"]))
             self.assertIn("片尾保持原对象", (root / "attempts/03/adopted.txt").read_text())
-
-    def test_review_checks_shot_bounds_without_requiring_tutorial_timing(self):
-        before = "- **动作｜9.00–11.00秒：**先准备两件道具，再完成操作。"
-        check_new_action_windows(before, "- **动作｜10.90–11.40秒：**抓住道具，绕过支撑，穿进环内并收紧。")
-        check_new_action_windows(before, "- **动作｜9.00–11.00秒：**抓住道具，绕过支撑，穿进环内并收紧。")
-        old = "### 镜头01｜0.00–2.00秒｜操作\n- **动作｜0.00–2.00秒：**展示。"
-        changed = "### 镜头01｜0.00–2.00秒｜操作\n- **动作｜1.50–2.50秒：**展示。"
-        with self.assertRaisesRegex(DshError, "镜内动作超出镜头时间"):
-            check_new_action_windows(old, changed)
-        self.assertEqual(apply_replacements("旧文本", [{"原文": "旧", "改为": "新"}, {"原文": "旧", "改为": "新"}]), "新文本")
-        with self.assertRaisesRegex(DshError, "互相重叠"):
-            apply_replacements("旧文本", [{"原文": "旧", "改为": "新"}, {"原文": "旧文本", "改为": "新文本"}])
 
     def test_unknown_contract_marker_is_rejected(self):
         with self.assertRaisesRegex(DshError, "unsupported contract marker"):
@@ -1414,6 +1398,65 @@ class PipelineTests(unittest.TestCase):
         ids = [x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "否"})]
         self.assertNotIn("Z001-voice-audio", ids)
 
+
+    def test_malformed_stage01_reply_is_kept_as_text(self):
+        bad = '{"商品": {"名称": "鞋"} 少了括号'
+        class Client:
+            def request(self, method, request, **kwargs):
+                return {"reason": "idle", "output": {"records": [{"event": {"data": {"content": [{"type": "text", "text": bad}]}}}]}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "attempts/01").mkdir(parents=True)
+            state = {"session_id": "s", "steps": {"01": {"attempt": "attempts/01", "after_seq": 1, "status": "submitted"}}}
+            completed = [{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]
+            with patch("run_pipeline.get_history", return_value=completed), patch("builtins.print"):
+                wait_and_save(Client(), root, state, "01", 1)
+            self.assertEqual(state["steps"]["01"]["status"], "completed")
+            self.assertEqual((root / "attempts/01/result.txt").read_text(), bad)
+            self.assertEqual((root / "attempts/01/raw.txt").read_text(), bad)
+
+    def test_best_effort_faces_reads_broken_reply(self):
+        text = ('{"images": [{"index": 1, "faces": [[10, 20, 100, 200], [300, 100, 200, 50]]}], '
+                '"matching_images": [{"id": "matching-01", "faces": [[0, 0, 500, 500]]}]} 后面是说明')
+        faces = best_effort_faces(text, 2, ["matching-01"])
+        self.assertEqual(faces["images"][0]["faces"], [[10, 20, 100, 200]])
+        self.assertEqual(faces["images"][1]["faces"], [])
+        self.assertEqual(faces["matching_images"][0]["faces"], [[0, 0, 500, 500]])
+        self.assertEqual(best_effort_faces("没有任何结构", 1, [])["images"][0]["faces"], [])
+
+    def test_malformed_stage00_reply_is_kept_as_text(self):
+        bad = '{"images": [{"index": 1, "faces": []}], 缺结尾'
+        class Client:
+            def request(self, method, request, **kwargs):
+                return {"reason": "idle", "output": {"records": [{"event": {"data": {"content": [{"type": "text", "text": bad}]}}}]}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "attempts/00").mkdir(parents=True)
+            state = {"session_id": "s", "steps": {"00": {"attempt": "attempts/00", "after_seq": 1, "status": "submitted"}},
+                     "images": [], "matching_images": []}
+            completed = [{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]
+            with patch("run_pipeline.get_history", return_value=completed), patch("builtins.print"):
+                wait_and_save(Client(), root, state, "00", 1)
+            self.assertEqual(state["steps"]["00"]["status"], "completed")
+            self.assertEqual((root / "attempts/00/result.txt").read_text(), bad)
+
+    def test_review_once_blocks_abnormal_writer(self):
+        abnormal = {"状态": "不正常", "阻断原因": ["核心商品事实缺失"]}
+        class Client:
+            def request(self, method, request, **kwargs):
+                return {"reason": "idle", "output": {"records": [{"event": {"data": {"content": [
+                    {"type": "text", "text": json.dumps(abnormal, ensure_ascii=False)}]}}}]}}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "attempts/02").mkdir(parents=True)
+            state = {"session_id": "s", "stage_models": {"review": {"provider": "p", "model": "m", "reasoning_effort": "high"}},
+                     "workflow_mode": "review-once",
+                     "steps": {"02": {"attempt": "attempts/02", "after_seq": 1, "status": "submitted"}}}
+            completed = [{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]
+            with patch("run_pipeline.get_history", return_value=completed), patch("builtins.print"):
+                wait_and_save(Client(), root, state, "02", 1)
+            self.assertEqual(state["steps"]["02"]["status"], "blocked")
+            self.assertNotIn("review", state["steps"]["02"])
 
 if __name__ == "__main__":
     unittest.main()

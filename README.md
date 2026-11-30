@@ -20,15 +20,15 @@
 
 | 阶段 | 命令的实际动作 | 输入如何组装 | 模型与产物 |
 | --- | --- | --- | --- |
-| 00 客户资料整理 | `run <run_id> 00` | 创作要求、商品详情、搭配要求、已解析的补充文件、九项锁定设置及分别标明用途的原始商品图和搭配图 | DeepSeek V4.1 Flash / high 整理来源、创作意图和图片文字，核对规格并定位人脸；正常时由 DSH Pillow 处理图片 |
-| 01 商品理解 | `run <run_id> 01` 在既有 DSH session 提交一轮 | 客户原始文本与搭配说明、00整理结果及全部有效视觉图片；不传制作参数 | Doubao Seed 2.1 Pro / high；结果写入 `result.json` |
+| 00 客户资料整理 | `run <run_id> 00` | 创作要求、商品详情、搭配要求、已解析的补充文件、九项锁定设置及分别标明用途的原始商品图和搭配图 | DeepSeek V4.1 Flash / high 整理来源、创作意图和图片文字，核对规格并定位人脸；有可用人脸框时由 DSH Pillow 处理图片 |
+| 01 商品理解 | `run <run_id> 01` 在既有 DSH session 提交一轮 | 客户原始文本与搭配说明、00整理结果及全部有效视觉图片；不传制作参数 | Doubao Seed 2.1 Pro / high；结果写入 `result.json`，无法解析时写 `result.txt` |
 | 02 编剧 | `run <run_id> 02` 仍用同一 DSH session | 规范化制作参数（原始输入另存）、主播/服装/场地选择、00整理结果、01商品理解及搭配图编号与说明 | DeepSeek V4.1 Flash / high；产出含展示搭配的编剧稿和非锁定参数调整，客户端保存完整 `effective-production.json` |
 | 03 导演 | `run <run_id> 03` 仍用同一 DSH session | 有效制作参数 + 01商品理解 + 02编剧稿 + 搭配图编号与说明 + 主播、场地、导演 skill 名称 | DeepSeek V4.1 Flash / high；产出导演稿和 `director.md`；补图生图提示词默认关闭，可在输入中显式开启 |
 | 04 视频 | `prepare` 准备，`run 04` 提交，`collect 04` 查询并取回 | 完整导演稿 + 填好素材编号的 04 user prompt + 按02选择解析的 DSH skill 媒体 + 显式选择的有效商品图 + 02采用的有效搭配图 + 可选补图 | 从九项锁定设置中取片长、画幅、清晰度和音频开关作生成参数；DSH 服务端调用 Seedance Fast，视频 `task_id` 独立于 DSH `session_id` |
 
 00～03 与 02/03 审修的模型值保存在 [stage_models.json](config/stage_models.json)，04 的模型在 [video_stage.json](config/video_stage.json)。原始 `input.json` 快照不变；`normalize_production` 按 PE 的合法非锁定默认补齐配置后交给 02，允许调整这些非锁定字段（包括原输入省略的字段），合并后的完整 `effective-production.json` 交给 03。`视频时长`、`清晰度`、`是否生成音频`、`主播是否穿戴`、`语音语言`、`主播是否口播`、`画幅`、`画风`、`全片听感` 仍由原始输入锁定。业务音频和补图开关使用字符串“是／否”，底层 `generate_audio` 才是布尔值。
 
-`scripts/contracts.py` 只做确定性的结构、类型、枚举、编号引用和配时等交接校验，不在运行时读取 PE/skill；`completed` 不证明商品主张、口型或成片语义正确。新 run 初始化时记录原图 SHA256，00 manifest 保存原图与有效版本的映射，00/01/04 使用前校验路径和内容；历史 run 不补写初始化证据，新规则用新 run。完整规则见[架构说明](docs/architecture.md)。
+`scripts/contracts.py` 保留完整的结构校验函数，但当前运行流程不用它中断 00–03：00/01 只要回合完成就继续，格式问题只记日志；02/03 交给一次审修兜底；04 只填模板。`completed` 只表示拿到了回复，不证明商品主张、口型或成片语义正确。新 run 初始化时记录原图 SHA256，00 manifest 保存原图与有效版本的映射，00/01/04 使用前校验路径和内容；历史 run 不补写初始化证据，新规则用新 run。完整规则见[架构说明](docs/architecture.md)。
 
 2026-11-30 已更新现有 `63646` 实例：插件源码与运行端均为 `0.4.3`，四个完整 skill 包已同步（含 C003、P002 和导演可选补图模块），重启后的 doctor 与配置核验通过；后续检查与更新见[运行指南](docs/runbook.md)。场景只走独立场景 skill 资产，通用补图不能替代场地参考；主播与基础穿搭选择的原逻辑不变。
 
@@ -38,7 +38,7 @@
 ai_for_ads/
 ├── README.md                 # 唯一总入口
 ├── docs/                     # 稳定的架构说明和运行指南
-├── prompts/v2/               # 当前 00～04 的 PE 与 user prompt
+├── prompts/v2/               # 当前 00～04 的 PE、02/03 审修 PE 与 04 user prompt
 ├── .agents/skills/           # 主播、场地、编剧、导演的源文件与参考素材
 ├── config/                   # 非敏感固定配置：00～03 模型表、04 视频模型
 ├── scripts/                  # Python 调度、Web 协议、skill 安装代码
@@ -81,9 +81,9 @@ python3 -B scripts/run_pipeline.py init --case cases/shoes/case.json
 
 ```sh
 python3 -B scripts/run_pipeline.py run <run_id> 00
-# 检查 00 的 image-manifest.json 与处理图，再执行 01。
+# 检查 00 的 image-manifest.json 与处理图（有遮脸时），再执行 01。
 python3 -B scripts/run_pipeline.py run <run_id> 01
-# 查看 runs/<run_id>/README.md 与阶段 result.json，再决定下一步。
+# 查看 runs/<run_id>/README.md 与阶段 result.json 或 result.txt，再决定下一步。
 python3 -B scripts/run_pipeline.py run <run_id> 02
 python3 -B scripts/run_pipeline.py run <run_id> 03
 # 先准备第四步：序号按本次商品图选择。此例只选第2～4张；不调用生成模型。
@@ -116,7 +116,8 @@ runs/<run_id>/
 │       ├── request.json       # 提交身份、图片回执或素材引用
 │       ├── events.json        # DSH 事件（文本阶段）
 │       ├── raw.txt            # 原始最终回复（文本阶段）
-│       ├── result.json        # 结构检查后的结果或视频状态
+│       ├── result.json        # 可解析的结果或视频状态
+│       ├── result.txt         # 无法解析时的原始回复（文本阶段）
 │       ├── image-manifest.json # 00 的原图/有效图逐张映射
 │       ├── processed/         # 00 经 DSH Pillow 处理后取回的图片
 │       ├── director.md        # 03 成功后提取的完整剧本

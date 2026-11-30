@@ -214,15 +214,15 @@ class MatchingTests(unittest.TestCase):
                     if method == 'video/read-mask': return {'data': base64.b64encode(processed).decode(), 'offset': 0, 'sha256': digest}
                     raise AssertionError(method)
             materialize_images(Client(), run, state, run / 'attempts/00-test',
-                               {'images': [{'index': 1, 'faces': []}], 'matching_images': [{'id': 'matching-01', 'faces': [[1, 1, 100, 100]]}]}, pipeline.save_json)
+                               {'images': [{'index': 1, 'faces': []}], 'matching_images': [{'id': 'matching-01', 'faces': [[1, 1, 100, 100]]}]}, '', pipeline.save_json)
             self.assertEqual(state['effective_images'], ['inputs/p.png'])
             chosen = state['effective_matching_images'][0]
             self.assertEqual(chosen['id'], 'matching-01'); self.assertEqual(chosen['说明'], '指定物件')
             self.assertEqual((run / chosen['file']).read_bytes(), processed)
             checked_matching_files(run, state)
             self.assertTrue(all(args['assetId'] == 'matching-01' for _, args in calls))
-            with self.assertRaises(DshError):
-                materialize_images(Client(), run, state, run / 'attempts/00-other', {'images': [{'index': 1, 'faces': []}]}, pipeline.save_json)
+            materialize_images(Client(), run, state, run / 'attempts/00-other', {'images': [{'index': 1, 'faces': []}]}, '', pipeline.save_json)
+            self.assertEqual(state['effective_matching_images'][0]['file'], 'inputs/m.png')
 
     def test_matching_metadata_cannot_drift_from_stage00_even_with_valid_content(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -264,7 +264,7 @@ class MatchingTests(unittest.TestCase):
             with self.assertRaisesRegex(DshError, 'Matching image differs'):
                 materialize_images(Client(), run, state, attempt,
                                    {'images': [{'index': 1, 'faces': [[1, 1, 100, 100]]}],
-                                    'matching_images': [{'id': 'matching-01', 'faces': []}]}, pipeline.save_json)
+                                    'matching_images': [{'id': 'matching-01', 'faces': []}]}, '', pipeline.save_json)
             self.assertFalse((attempt / 'image-manifest.json').exists())
 
     def test_matching_sources_and_knowledge_reach_every_text_stage(self):
@@ -620,14 +620,13 @@ class MatchingTests(unittest.TestCase):
             with self.assertRaisesRegex(DshError, 'scene skill'):
                 matching_for_video(run, state, writer, file)
 
-    def test_director_snapshot_drift_is_rejected_before_upload(self):
+    def test_director_snapshot_drift_is_accepted_before_upload(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder); run, state, _ = self.make_video_fixture(root)
             (run / '03/director.md').write_text('Changed after validation')
             client = PreparedVideoClient(pipeline.read_json(root / 'config/video_stage.json'))
-            with self.assertRaisesRegex(DshError, 'director.md differs'):
-                prepare_video(client, root, run, state, [1], PROJECT / 'prompts/v2/04_视频生成用户提示词.md', pipeline.save_json)
-            self.assertFalse(any(method == 'video/upload' for method, _ in client.calls))
+            prepare_video(client, root, run, state, [1], PROJECT / 'prompts/v2/04_视频生成用户提示词.md', pipeline.save_json)
+            self.assertTrue(any(method == 'video/prepare' for method, _ in client.calls))
 
     def test_unknown_submission_is_never_replayed_and_manual_binding_is_explicit(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):

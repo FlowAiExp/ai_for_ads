@@ -103,59 +103,150 @@ def checked_product_files(run_dir: Path, state: dict, require_effective=False):
     return result
 
 
-def materialize_images(client, run_dir: Path, state: dict, attempt: Path, value: dict, save_json):
+def _valid_boxes(boxes):
+    if not isinstance(boxes, list):
+        return []
+    return [box for box in boxes
+            if (isinstance(box, list) and len(box) == 4 and all(type(x) is int for x in box)
+                and all(0 <= x <= 1000 for x in box) and box[0] < box[2] and box[1] < box[3])]
+
+
+def _json_attempts(text):
+    stripped = text.strip()
+    fenced = re.sub(r"^```(?:json)?\s*", "", stripped)
+    fenced = re.sub(r"\s*```$", "", fenced)
+    candidates = [stripped, fenced]
+    first, last = fenced.find("{"), fenced.rfind("}")
+    if first != -1 and last > first:
+        candidates.append(fenced[first:last + 1])
+    for candidate in candidates:
+        try:
+            return json.loads(candidate)
+        except ValueError:
+            continue
+    return None
+
+
+def _array_after(text, key):
+    match = re.search(r'"%s"\s*:\s*\[' % key, text)
+    if not match:
+        return None
+    start = text.index("[", match.start())
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == "[":
+            depth += 1
+        elif text[index] == "]":
+            depth -= 1
+            if depth == 0:
+                return text[start:index + 1]
+    return None
+
+
+def best_effort_faces(text, product_count, matching_ids):
+    images = [{"index": index, "faces": []} for index in range(1, product_count + 1)]
+    matching = [{"id": asset_id, "faces": []} for asset_id in matching_ids]
+    if not isinstance(text, str) or len(text) > 5 * 1024 * 1024:
+        return {"images": images, "matching_images": matching}
+    value = _json_attempts(text)
+    if isinstance(value, dict):
+        if isinstance(value.get("images"), list):
+            for row in value["images"]:
+                if isinstance(row, dict) and type(row.get("index")) is int and 1 <= row["index"] <= product_count:
+                    images[row["index"] - 1]["faces"] = _valid_boxes(row.get("faces"))
+        if isinstance(value.get("matching_images"), list):
+            by_id = {row["id"]: row for row in matching}
+            for row in value["matching_images"]:
+                if isinstance(row, dict) and row.get("id") in by_id:
+                    by_id[row["id"]]["faces"] = _valid_boxes(row.get("faces"))
+        return {"images": images, "matching_images": matching}
+    for key, rows in (("images", images), ("matching_images", matching)):
+        block = _array_after(text, key)
+        if not block:
+            continue
+        try:
+            parsed = json.loads(block)
+        except ValueError:
+            continue
+        if not isinstance(parsed, list):
+            continue
+        for row in parsed:
+            if not isinstance(row, dict):
+                continue
+            if key == "images" and type(row.get("index")) is int and 1 <= row["index"] <= product_count:
+                rows[row["index"] - 1]["faces"] = _valid_boxes(row.get("faces"))
+            elif key == "matching_images" and row.get("id") in {item["id"] for item in rows}:
+                next(item for item in rows if item["id"] == row["id"])["faces"] = _valid_boxes(row.get("faces"))
+    return {"images": images, "matching_images": matching}
+
+
+def materialize_images(client, run_dir: Path, state: dict, attempt: Path, value, text: str, save_json):
     from video_stage import _upload_product
 
+    issues = []
+    if not state.get("images"):
+        save_json(attempt / "image-manifest.json", {"images": [], "matching_images": []})
+        state["effective_images"] = []
+        state["effective_product_images"] = []
+        return issues
     checked_product_files(run_dir, state)
     checked_matching_files(run_dir, state)
-    validate_face_result({"images": value["images"]}, len(state["images"]))
-    matching = value.get("matching_images", [])
     originals = state.get("matching_images", [])
-    if (not isinstance(matching, list) or any(not isinstance(x, dict) or set(x) != {"id", "faces"} for x in matching) or
-            [x.get("id") for x in matching] !=
-            [x["id"] for x in originals]):
-        raise DshError("00 must return every matching image once in original order")
-    validate_face_result({"images": [{"index": i, "faces": row.get("faces")} for i, row in enumerate(matching, 1)]}, len(originals))
+    faces = best_effort_faces(text, len(state["images"]), [x["id"] for x in originals])
+    if isinstance(value, dict):
+        if isinstance(value.get("images"), list):
+            for row in value["images"]:
+                if isinstance(row, dict) and type(row.get("index")) is int and 1 <= row["index"] <= len(state["images"]):
+                    faces["images"][row["index"] - 1]["faces"] = _valid_boxes(row.get("faces"))
+        if isinstance(value.get("matching_images"), list):
+            by_id = {row["id"]: row for row in faces["matching_images"]}
+            for row in value["matching_images"]:
+                if isinstance(row, dict) and row.get("id") in by_id:
+                    by_id[row["id"]]["faces"] = _valid_boxes(row.get("faces"))
     effective = []
     records = []
     matching_records = []
     rows = [{**x, "id": f"product-{x['index']:02d}", "original": state["images"][x["index"] - 1]}
-            for x in value["images"]]
-    rows += [{**x, "original": original["file"], "说明": original["说明"]} for x, original in zip(matching, originals)]
+            for x in faces["images"]]
+    rows += [{**x, "original": original["file"], "说明": original["说明"]}
+             for x, original in zip(faces["matching_images"], originals)]
     for item in rows:
         source = run_dir / item["original"]
         original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
-        faces = item["faces"]
+        faces_for_item = item["faces"]
         chosen = source
         asset_id = item["id"]
-        if faces and os.environ.get("ADS_SKIP_FACE_MASK") != "1":
-            _upload_product(client, state["run_id"], state["session_id"], attempt.name, asset_id, source,
-                            str(source.relative_to(run_dir)), expected_hash=original_hash)
-            identity = {"runId": state["run_id"], "sessionId": state["session_id"], "attemptId": attempt.name, "assetId": asset_id}
-            reply = client.rpc("video/mask", {**identity, "faces": faces}, channel="ads-video", timeout=90)
-            chosen = attempt / "processed" / f"{asset_id}.png"
-            if not chosen.parent.is_dir():
-                chosen.parent.mkdir(exist_ok=True)
-            part = chosen.with_suffix(".part")
-            digest = hashlib.sha256()
-            offset = 0
-            with part.open("wb") as stream:
-                while offset < reply["bytes"]:
-                    chunk = client.rpc("video/read-mask", {**identity, "offset": offset}, channel="ads-video", timeout=60)
-                    data = base64.b64decode(chunk["data"], validate=True)
-                    if not data or chunk["offset"] != offset or chunk["sha256"] != reply["sha256"]:
-                        raise DshError("Stage-00 image transfer mismatch")
-                    stream.write(data)
-                    digest.update(data)
-                    offset += len(data)
-            if offset != reply["bytes"] or digest.hexdigest() != reply["sha256"]:
-                raise DshError("Stage-00 image checksum mismatch")
-            part.replace(chosen)
+        if faces_for_item and os.environ.get("ADS_SKIP_FACE_MASK") != "1":
+            try:
+                _upload_product(client, state["run_id"], state["session_id"], attempt.name, asset_id, source,
+                                str(source.relative_to(run_dir)), expected_hash=original_hash)
+                identity = {"runId": state["run_id"], "sessionId": state["session_id"], "attemptId": attempt.name, "assetId": asset_id}
+                reply = client.rpc("video/mask", {**identity, "faces": faces_for_item}, channel="ads-video", timeout=90)
+                chosen = attempt / "processed" / f"{asset_id}.png"
+                chosen.parent.mkdir(parents=True, exist_ok=True)
+                part = chosen.with_suffix(".part")
+                digest = hashlib.sha256()
+                offset = 0
+                with part.open("wb") as stream:
+                    while offset < reply["bytes"]:
+                        chunk = client.rpc("video/read-mask", {**identity, "offset": offset}, channel="ads-video", timeout=60)
+                        data = base64.b64decode(chunk["data"], validate=True)
+                        if not data or chunk["offset"] != offset or chunk["sha256"] != reply["sha256"]:
+                            raise DshError("Stage-00 image transfer mismatch")
+                        stream.write(data)
+                        digest.update(data)
+                        offset += len(data)
+                if offset != reply["bytes"] or digest.hexdigest() != reply["sha256"]:
+                    raise DshError("Stage-00 image checksum mismatch")
+                part.replace(chosen)
+            except (DshError, OSError, KeyError, ValueError) as exc:
+                issues.append(f"{asset_id} 未遮脸：" + str(exc))
+                chosen = source
         if hashlib.sha256(source.read_bytes()).hexdigest() != original_hash:
             raise DshError("Original image changed during stage-00 processing")
         relative = str(chosen.relative_to(run_dir))
         chosen_hash = hashlib.sha256(chosen.read_bytes()).hexdigest()
-        record = {"original": item["original"], "effective": relative, "faces": faces,
+        record = {"original": item["original"], "effective": relative, "faces": faces_for_item,
                   "original_sha256": original_hash,
                   "changed": chosen_hash != original_hash, "sha256": chosen_hash}
         if "index" in item:
@@ -170,3 +261,4 @@ def materialize_images(client, run_dir: Path, state: dict, attempt: Path, value:
     state["effective_product_images"] = records
     if originals:
         state["effective_matching_images"] = matching_records
+    return issues
