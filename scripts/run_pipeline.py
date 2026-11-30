@@ -113,7 +113,7 @@ def input_fingerprint(original):
 def customer_brief(result):
     brief = result.get("客户信息整理")
     if (not isinstance(brief, dict) or not set(CUSTOMER_SECTIONS) <= set(brief) or
-            set(brief) - set(CUSTOMER_SECTIONS) - {"搭配要求", "搭配图片文字"}):
+            set(brief) - set(CUSTOMER_SECTIONS) - {"搭配要求", "搭配图片文字", "商品操作流程"}):
         raise DshError("Stage 00 must return complete 客户信息整理")
     for section in brief:
         if not isinstance(brief[section], list):
@@ -129,6 +129,20 @@ def customer_brief(result):
             if (not isinstance(item, dict) or set(item) != {"内容", "来源"} or
                     any(not isinstance(item[key], str) or not item[key].strip() for key in ("内容", "来源"))):
                 raise DshError("Invalid stage-00 entry in " + section)
+    for number, item in enumerate(brief.get("商品操作流程", []), 1):
+        fields = {"步骤序号", "操作对象", "动作与路径", "操作位置", "完成状态", "来源", "资料缺口"}
+        legacy_fields = (fields - {"操作位置"}) | {"固定位置"}
+        if not isinstance(item, dict) or set(item) not in (fields, legacy_fields):
+            raise DshError("Invalid stage-00 商品操作流程 entry")
+        location = "操作位置" if "操作位置" in item else "固定位置"
+        if (type(item["步骤序号"]) is not int or item["步骤序号"] != number or
+                any(not isinstance(item[key], str) for key in ("操作对象", "动作与路径", location, "完成状态", "来源")) or
+                any(not item[key].strip() for key in ("操作对象", "动作与路径", "来源")) or
+                not isinstance(item["资料缺口"], list) or
+                any(not isinstance(gap, str) or not gap.strip() for gap in item["资料缺口"]) or
+                (not item["完成状态"].strip() or
+                 (location == "固定位置" and not item[location].strip())) and not item["资料缺口"]):
+            raise DshError("Invalid stage-00 商品操作流程 entry")
     for item in brief["创作参考"]:
         if (not isinstance(item, dict) or set(item) != {"来源", "原文", "借鉴范围", "固定内容"} or
                 any(not isinstance(item[key], str) for key in ("来源", "原文", "借鉴范围")) or
@@ -158,7 +172,7 @@ def validate_customer_provenance(brief, original, image_count, matching_ids=()):
     for item in brief["图片文字"]:
         if item["index"] > image_count:
             raise DshError("Stage 00 cited a nonexistent product image")
-    for section in ("商品资料", "创作要求", "客户表达重点", "疑点与冲突", "创作参考", "搭配要求"):
+    for section in ("商品资料", "商品操作流程", "创作要求", "客户表达重点", "疑点与冲突", "创作参考", "搭配要求"):
         # Empty optional text fields can be cited to describe missing information,
         # but cannot support product facts, customer requests or references.
         section_sources = allowed | {"创作要求", "商品详情", "搭配要求"} if section == "疑点与冲突" else allowed
@@ -190,7 +204,7 @@ def prepare_workspace(run_dir, url, server_cwd=None):
     workspace = run_dir / "workspace"
     workspace.mkdir(mode=0o700)
     (workspace / ".tmp").mkdir(mode=0o700)
-    note = "本目录是当前任务专用工作区。所有草稿、临时脚本、检查输出写入本目录或 .tmp/。不要向项目根目录、case输入目录或skill源码写入运行结果。参考资料可按需只读。\n"
+    note = "本目录是当前任务专用工作区。必要的临时文件只写入本目录或 .tmp/；不要反复把完整稿写入、读回并用脚本自检。不要向项目根目录、case输入目录或skill源码写入运行结果。参考资料可按需只读。\n"
     (workspace / "AGENTS.md").write_text(note, encoding="utf-8")
     if server_cwd:
         if not server_cwd.startswith("/"):
@@ -217,11 +231,15 @@ def write_run_index(run_dir, state):
         attempt_link = f"[查看]({attempt}/)" if attempt else "—"
         result_link = f"[结果]({result})" if result else "—"
         lines.append(f"| 04 历史 | {item.get('status', '')} | {attempt_link} | {result_link} |")
-    for stage, filename in [("03", "director.md")]:
+    for stage in ("02", "03"):
         item = state.get("steps", {}).get(stage, {})
-        relative = Path(item.get("attempt", ".")) / filename
-        if (run_dir / relative).is_file():
-            lines += ["", f"[可读导演稿]({relative.as_posix()})"]
+        if item.get("review"):
+            relative = Path(item["attempt"]) / "adopted.txt"
+            lines += ["", f"[{stage} 采用稿]({relative.as_posix()}) · 遗留问题：{len(item.get('issues', []))} 项"]
+    item = state.get("steps", {}).get("03", {})
+    relative = Path(item.get("attempt", ".")) / "director.md"
+    if (run_dir / relative).is_file():
+        lines += ["", f"[可读导演稿]({relative.as_posix()})"]
     input_step = state.get("steps", {}).get("00", {})
     if input_step.get("status") == "completed":
         relative = Path(input_step["attempt"]) / "image-manifest.json"
@@ -237,14 +255,17 @@ def write_run_index(run_dir, state):
 
 def load_stage_models(path, provider=None, model=None, reasoning_effort=None):
     schedule = read_json(path)
-    if not isinstance(schedule, dict) or set(schedule) != set(PE_NAMES):
-        raise DshError("Stage-model configuration must contain exactly 00, 01, 02 and 03")
+    expected = set(PE_NAMES) | {"review"}
+    if not isinstance(schedule, dict) or set(schedule) != expected:
+        raise DshError("Stage-model configuration must contain exactly 00, 01, 02, 03 and review")
     for stage, selection in schedule.items():
         if not isinstance(selection, dict) or set(selection) != {"provider", "model", "reasoning_effort"}:
             raise DshError("Invalid model configuration for stage " + stage)
         for key, value in selection.items():
             if not isinstance(value, str) or not value.strip():
                 raise DshError("Model selection values must be nonempty strings")
+        if stage == "review":
+            continue
         for key, override in [("provider", provider), ("model", model), ("reasoning_effort", reasoning_effort)]:
             if override is not None:
                 if not override.strip():
@@ -344,6 +365,8 @@ def stage_input(stage, original, results, matching_refs=None):
              "场地 skill": original.get("场地 skill", "ecommerce-locations"),
              "导演 skill": original.get("导演 skill", "overseas-ecommerce-director"),
              "补充素材生图提示词": "是" if image_prompt_setting(original) else "否"}
+    if results.get("编剧稿问题"):
+        value["编剧稿问题"] = results["编剧稿问题"]
     value.update(refs)
     return value
 
@@ -380,12 +403,227 @@ def get_history(client, session_id, after_seq):
     return [event for event in events if event["seq"] > after_seq]
 
 
+def review_enabled(state, stage):
+    return state.get("workflow_mode") == "review-once" and stage in {"02", "03"}
+
+
+def adopted_document(stage, text):
+    try:
+        value = strict_json(text)
+    except DshError:
+        return text
+    if stage == "03" and isinstance(value, dict) and isinstance(value.get("详细分镜剧本"), str):
+        return value["详细分镜剧本"]
+    return json.dumps(value, ensure_ascii=False, indent=2)
+
+
+def inspect_text(run_dir, state, stage, text):
+    issues = []
+    try:
+        value = strict_json(text)
+    except DshError as exc:
+        return None, [str(exc)]
+    if not isinstance(value, dict):
+        return None, ["阶段回复不是 JSON 对象；原文仍会交给下游模型"]
+    original = read_json(run_dir / "input.json")
+    product = read_json(run_dir / state["steps"]["01"]["result"])
+    writer_step = state["steps"].get("02", {})
+    writer = read_json(run_dir / writer_step["result"]) if stage == "03" and writer_step.get("result") else None
+    production = (read_json(run_dir / writer_step["effective_production"])
+                  if stage == "03" and writer_step.get("effective_production") else original["制作参数"])
+    try:
+        status = validate_output(stage, value, image_prompt_setting(original) if stage == "03" else False,
+                                 production, product, writer)
+        if status != "completed":
+            issues.append("模型返回受限或不正常状态，保留原文与阻断原因")
+        if stage == "02" and status == "completed":
+            ids = used_matching_ids(value)
+            if set(ids) - {x["id"] for x in state.get("matching_images", [])}:
+                issues.append("02 引用了不存在的搭配图")
+            brief = customer_brief(read_json(run_dir / state["steps"]["00"]["result"]))
+            if brief.get("搭配要求") and not value.get("本片展示搭配"):
+                issues.append("02 未承接客户搭配要求")
+            effective = effective_production(original["制作参数"], value["制作参数调整"])
+            if video_settings(effective) != state.get("video_settings", video_settings(original["制作参数"])):
+                issues.append("02 修改了锁定的视频设置")
+            else:
+                validate_writer_speech(effective, value)
+    except (DshError, KeyError, TypeError, ValueError) as exc:
+        issues.append("机器检查：" + str(exc))
+    return value, issues
+
+
+def adopt_text(run_dir, state, stage, text, extra_issues=()):
+    step = state["steps"][stage]
+    attempt = run_dir / step["attempt"]
+    (attempt / "adopted.txt").write_text(text, encoding="utf-8")
+    value, issues = inspect_text(run_dir, state, stage, text)
+    step["issues"] = list(dict.fromkeys([*issues, *extra_issues]))
+    if value is not None:
+        path = attempt / "adopted-result.json"
+        save_json(path, value)
+        step["result"] = str(path.relative_to(run_dir))
+    else:
+        step.pop("result", None)
+    if stage == "02":
+        original = read_json(run_dir / "input.json")["制作参数"]
+        effective = normalize_production(original)
+        try:
+            if value is not None and isinstance(value.get("制作参数调整"), dict):
+                candidate = effective_production(original, value["制作参数调整"])
+                if video_settings(candidate) != state.get("video_settings", video_settings(original)):
+                    raise DshError("制作参数调整改变锁定视频设置")
+                effective = candidate
+            elif value is not None:
+                step["issues"].append("制作参数调整不可用，沿用客户原始制作参数")
+        except (DshError, KeyError, TypeError, ValueError) as exc:
+            step["issues"].append("制作参数调整未采用：" + str(exc))
+        path = attempt / "effective-production.json"
+        save_json(path, effective)
+        step["effective_production"] = str(path.relative_to(run_dir))
+    if stage == "03":
+        document = adopted_document(stage, text)
+        if document.strip():
+            (attempt / "director.md").write_text(document, encoding="utf-8")
+        else:
+            step["issues"].append("导演稿没有可用文本")
+    save_json(run_dir / "state.json", state)
+
+
+def review_input(run_dir, state, stage):
+    original = read_json(run_dir / "input.json")
+    step = state["steps"][stage]
+    brief = customer_brief(read_json(run_dir / state["steps"]["00"]["result"]))
+    product = read_json(run_dir / state["steps"]["01"]["result"])
+    document = adopted_document(stage, (run_dir / step["attempt"] / "adopted.txt").read_text(encoding="utf-8"))
+    payload = {"阶段": stage, "稿件文本": document,
+               "客户要求": {key: original.get(key, "") for key in ("创作要求", "商品详情", "搭配要求")},
+               "操作依据": brief.get("商品操作流程", []), "商品理解": product.get("商品", {}),
+               "机器检查提示": step.get("issues", [])}
+    if step.get("review_focus"):
+        payload["已知疑点"] = step["review_focus"]
+    parallel = [line.strip() for line in document.splitlines() if
+                not line.lstrip().startswith(("- **拍摄", "- **台词")) and
+                re.search(r"(?:双手|两手|两只手).{0,160}(?:同时|分别|各自)|(?:同时|分别|各自).{0,160}(?:双手|两手|两只手)", line)]
+    if parallel:
+        payload["并行操作核对片段"] = parallel[:6]
+    if stage == "03":
+        upstream = state["steps"]["02"]
+        writer = (read_json(run_dir / upstream["result"]) if upstream.get("result") else
+                  (run_dir / upstream["attempt"] / "adopted.txt").read_text(encoding="utf-8"))
+        payload["上游编剧稿"] = ({key: writer[key] for key in ("剧情设计", "口播字幕与配时") if key in writer}
+                           if isinstance(writer, dict) else writer)
+        payload["上游遗留问题"] = upstream.get("issues", [])
+    return payload
+
+
+def submit_review(client, run_dir, state, stage):
+    step = state["steps"][stage]
+    if "review" not in state.get("stage_models", {}):
+        raise DshError("该 run 初始化时没有审修模型快照，请新建 run")
+    attempt = run_dir / step["attempt"] / "review"
+    attempt.mkdir(mode=0o700, exist_ok=True)
+    if "review" not in step and (attempt / "request.json").is_file():
+        raise DshError("审修目录已有提交记录但状态缺失；先在 DSH 会话核对，不要重复提交")
+    prompt_path = ROOT / "prompts/v2/02_03_一次审修.md"
+    if not prompt_path.is_file():
+        raise DshError("缺少审修提示词：" + str(prompt_path))
+    prompt = prompt_path.read_text(encoding="utf-8")
+    if "review_session_id" not in step:
+        requested = state["run_id"] + "-review-" + stage
+        created = client.request("session/create", {"cwd": state["server_cwd"], "sessionId": requested})
+        step["review_session_id"] = created["sessionId"]
+        save_json(run_dir / "state.json", state)
+    session_id = step["review_session_id"]
+    selected = step.get("review_model_selection") or model_for_stage(state, "review")
+    if not selected.get("reasoning_effort"):
+        raise DshError("审修模型缺少推理等级")
+    catalog = client.rpc("session/modelCatalog", {})
+    models = [model for group in catalog["groups"] if group["id"] == selected["provider"]
+              for model in group["models"] if model["id"] == selected["model"]]
+    if len(models) != 1:
+        raise DshError("审修模型在当前 DSH 中不可用")
+    efforts = {item["id"] for item in models[0].get("reasoning", {}).get("efforts", [])}
+    effort = selected["reasoning_effort"]
+    if effort not in efforts:
+        raise DshError("审修模型不支持所选推理等级：" + effort)
+    expected = {"provider": selected["provider"], "model": selected["model"], "reasoningEffort": effort}
+    chosen = client.rpc("model", {"sessionId": session_id, **expected}, channel="ads-video")
+    if chosen.get("selected") != expected:
+        raise DshError("审修模型选择未得到确认")
+    server = client.request("session/state", {"sessionId": session_id})
+    if server["running"] or server.get("pendingInput") or server.get("queue"):
+        raise DshError("审修会话仍忙；先 collect，不得重新提交")
+    installed = client.rpc("stage", {"sessionId": session_id, "stage": stage, "prompt": prompt}, channel="ads-video")
+    digest = hashlib.sha256(prompt.encode()).hexdigest()
+    if installed.get("promptSha256") != digest:
+        raise DshError("审修提示词注册校验失败")
+    payload = review_input(run_dir, state, stage)
+    save_json(attempt / "input.json", payload)
+    (attempt / "system.md").write_text(prompt, encoding="utf-8")
+    request = {"sessionId": session_id, "requestId": str(uuid.uuid4()), "mode": "queue",
+               "content": [{"type": "text", "text": json.dumps(payload, ensure_ascii=False)}],
+               "clientTimeZone": "Asia/Shanghai"}
+    save_json(attempt / "request.json", request)
+    step["review"] = {"status": "submission-unknown", "attempt": str(attempt.relative_to(run_dir)),
+                      "session_id": session_id, "submitted_at": time.time(), "model_selection": expected,
+                      "request_id": request["requestId"], "after_seq": server["cursor"], "prompt_sha256": digest}
+    save_json(run_dir / "state.json", state)
+    receipt = client.request("session/prompt", request)
+    if receipt.get("accepted") is not True:
+        raise DshError("DSH 未确认审修提交；使用 collect 查询，不得重复提交")
+    step["review"]["status"] = "submitted"
+    save_json(run_dir / "state.json", state)
+
+
+def apply_replacements(document, replacements):
+    if not isinstance(replacements, list):
+        raise DshError("审修替换必须是数组")
+    spans = []
+    seen = set()
+    for item in replacements:
+        if (not isinstance(item, dict) or set(item) != {"原文", "改为"} or
+                not all(isinstance(item[key], str) for key in ("原文", "改为")) or
+                not item["原文"] or item["原文"] == item["改为"] or document.count(item["原文"]) != 1):
+            raise DshError("审修原文不能唯一定位或替换内容无效")
+        pair = (item["原文"], item["改为"])
+        if pair in seen:
+            continue
+        seen.add(pair)
+        start = document.index(item["原文"])
+        spans.append((start, start + len(item["原文"]), item["改为"]))
+    spans.sort()
+    if any(left[1] > right[0] for left, right in zip(spans, spans[1:])):
+        raise DshError("审修替换范围互相重叠")
+    for start, end, replacement in reversed(spans):
+        document = document[:start] + replacement + document[end:]
+    return document
+
+
+def check_new_action_windows(before, after):
+    """Keep edited scene substeps inside their stated shot, without judging hand technique."""
+    heading = re.compile(r"^### 镜头\d+\s*[｜|]\s*(\d+(?:\.\d+)?)\s*[–—−-]\s*(\d+(?:\.\d+)?)秒")
+    substep = re.compile(r"^\s*[-*+]\s+\*\*[^\n*｜|]+[｜|](\d+(?:\.\d+)?)\s*[–—−-]\s*(\d+(?:\.\d+)?)秒")
+    bounds = None
+    for line in after.splitlines():
+        title = heading.match(line)
+        if title:
+            bounds = (float(title[1]), float(title[2]))
+        elif line.startswith("### "):
+            bounds = None
+        item = substep.match(line)
+        if bounds and item and (float(item[1]) < bounds[0] - 0.01 or float(item[2]) > bounds[1] + 0.01):
+            raise DshError(f"改稿的镜内动作超出镜头时间：{item[1]}–{item[2]}秒；须同步镜头标题")
+
+
 def require_previous(state, stage):
     for previous in PE_NAMES:
         if previous >= stage:
             break
-        if state["steps"].get(previous, {}).get("status") != "completed":
-            raise DshError(f"Stage {previous} must complete successfully before {stage}")
+        step = state["steps"].get(previous, {})
+        if step.get("status") != "completed" or ((review_enabled(state, previous) or step.get("review")) and
+                step.get("review", {}).get("status") != "completed"):
+            raise DshError(f"Stage {previous} must complete its generation and review before {stage}")
 
 
 def wait_and_save(client, run_dir, state, stage, seconds, readonly_legacy=False):
@@ -415,6 +653,20 @@ def wait_and_save(client, run_dir, state, stage, seconds, readonly_legacy=False)
         endings = [event for event in history if event["type"] == "turn/end"]
         finish = endings[-1]["data"].get("reason", {}).get("kind") if endings else None
         step["finish_reason"] = finish
+        if review_enabled(state, stage) and finish == "completed" and text.strip():
+            try:
+                initial = strict_json(text)
+                if isinstance(initial, dict):
+                    save_json(attempt / "result.json", initial)
+            except DshError:
+                pass
+            step["status"] = "completed"
+            adopt_text(run_dir, state, stage, text)
+            step["initial_issues"] = list(step["issues"])
+            save_json(run_dir / "state.json", state)
+            submit_review(client, run_dir, state, stage)
+            wait_review(client, run_dir, state, stage, max(0, deadline - time.monotonic()))
+            return
         try:
             if finish != "completed":
                 raise DshError(f"DSH did not complete this turn: {finish}; original output was preserved")
@@ -485,6 +737,79 @@ def wait_and_save(client, run_dir, state, stage, seconds, readonly_legacy=False)
         return
 
 
+def wait_review(client, run_dir, state, stage, seconds):
+    step = state["steps"][stage]
+    review = step["review"]
+    attempt = run_dir / review["attempt"]
+    deadline = time.monotonic() + seconds
+    session_id = review["session_id"]
+    while time.monotonic() < deadline:
+        remaining = min(deadline - time.monotonic(), 15)
+        reply = client.request("session/wait", {"sessionId": session_id, "afterSeq": review["after_seq"],
+                               "timeoutMs": max(1, int(remaining * 1000)), "maxMessages": 50}, timeout=25)
+        save_json(attempt / "wait.json", reply)
+        if reply["reason"] == "timeout":
+            continue
+        if reply["reason"] == "input-required":
+            print("审修正在等待 DSH 人工输入；处理后使用 collect 继续查询。")
+            return
+        if reply["reason"] != "idle":
+            raise DshError("Unknown DSH review wait outcome")
+        history = get_history(client, session_id, review["after_seq"])
+        save_json(attempt / "events.json", history)
+        try:
+            text = latest_text(reply["output"]["records"])
+        except DshError:
+            text = ""
+        (attempt / "raw.txt").write_text(text, encoding="utf-8")
+        endings = [event for event in history if event["type"] == "turn/end"]
+        review["finish_reason"] = endings[-1]["data"].get("reason", {}).get("kind") if endings else None
+        original = (run_dir / step["attempt"] / "adopted.txt").read_text(encoding="utf-8")
+        issues = []
+        try:
+            if review["finish_reason"] != "completed":
+                raise DshError("审修回合未正常完成：" + str(review["finish_reason"]))
+            value = strict_json(text)
+            if not isinstance(value, dict) or not isinstance(value.get("替换"), list):
+                raise DshError("审修回复没有可用的替换数组")
+            issues = value.get("遗留问题", [])
+            if not isinstance(issues, list) or any(not isinstance(x, str) or not x.strip() for x in issues):
+                issues = ["审修遗留问题列表格式不正确，已按可用替换处理"]
+            if step.get("review_focus"):
+                issues = [*issues, "已知疑点需按采用稿复核：" + step["review_focus"]]
+            document = adopted_document(stage, original)
+            changed = apply_replacements(document, value["替换"])
+            if changed != document:
+                if stage == "03":
+                    check_new_action_windows(document, changed)
+                if stage == "03":
+                    try:
+                        parsed = strict_json(original)
+                    except DshError:
+                        parsed = None
+                    if isinstance(parsed, dict) and isinstance(parsed.get("详细分镜剧本"), str):
+                        parsed["详细分镜剧本"] = changed
+                        revised = json.dumps(parsed, ensure_ascii=False, indent=2)
+                    else:
+                        revised = changed
+                else:
+                    revised = changed
+                # A non-JSON or non-contract result is still useful text; report it, do not retry.
+                adopt_text(run_dir, state, stage, revised, issues)
+            else:
+                adopt_text(run_dir, state, stage, original, issues)
+            save_json(attempt / "result.json", value)
+        except (DshError, KeyError, TypeError, ValueError) as exc:
+            review["error"] = str(exc)
+            focus = ["已知疑点需按采用稿复核：" + step["review_focus"]] if step.get("review_focus") else []
+            adopt_text(run_dir, state, stage, original, [*issues, *focus, "一次审修未应用：" + str(exc)])
+        review["status"] = "completed"
+        save_json(run_dir / "state.json", state)
+        print(f"阶段 {stage} 已完成一次审修；采用稿：{run_dir / step['attempt'] / 'adopted.txt'}；遗留问题：{len(step['issues'])} 项")
+        return
+    print("审修仍在运行；使用 collect 继续查询，不要重新提交。")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default=DEFAULT_URL)
@@ -502,14 +827,18 @@ def main(argv=None):
     init.add_argument("--provider", help="Override the provider for all three stages")
     init.add_argument("--model", help="Override the model for all three stages")
     init.add_argument("--reasoning-effort", help="Override the reasoning effort for all three stages")
-    for command in ["run", "collect", "show"]:
+    for command in ["run", "collect", "review", "show"]:
         sub = commands.add_parser(command)
         sub.add_argument("run_id")
         if command != "show":
-            sub.add_argument("stage", choices=[*PE_NAMES, "04"])
+            sub.add_argument("stage", choices=["02", "03"] if command == "review" else [*PE_NAMES, "04"])
             sub.add_argument("--wait", type=float, default=600)
         if command == "run":
             sub.add_argument("--retry", action="store_true", help="Explicitly retry a terminal failed/blocked step")
+        if command == "review":
+            sub.add_argument("--review-model", help="Only this independent review session uses this model")
+            sub.add_argument("--review-effort", help="Reasoning level supported by the review model")
+            sub.add_argument("--focus", help="A known issue to verify, not a replacement for independent review")
     prepare = commands.add_parser("prepare")
     prepare.add_argument("run_id")
     prepare.add_argument("stage", choices=["04"])
@@ -593,7 +922,7 @@ def main(argv=None):
         state = {"run_id": run_id, "session_id": created["sessionId"], "url": client.base,
                  "server_cwd": server_cwd, "stage_models": schedule,
                  "video_settings": settings, "locked_production": fixed, "input_sha256": input_fingerprint(original),
-                 "images": snapshot_images, "product_images": product_snapshots, "steps": {}}
+                 "workflow_mode": "review-once", "images": snapshot_images, "product_images": product_snapshots, "steps": {}}
         if matching_snapshots:
             state["matching_images"] = matching_snapshots
         save_json(run_dir / "state.json", state)
@@ -634,6 +963,33 @@ def main(argv=None):
             raise DshError("--wait must be between 0 and 86400 seconds")
         stage = args.stage
         require_previous(state, stage)
+        if args.command == "review":
+            step = state["steps"].get(stage, {})
+            pending = step.get("review") or {}
+            if pending.get("status") in {"submitted", "submission-unknown"}:
+                wait_review(client, run_dir, state, stage, args.wait)
+                return
+            if step.get("status") != "completed" or step.get("review"):
+                raise DshError("只可对已完成且尚未审修的文本阶段审修一次")
+            if any(key > stage for key in state["steps"]):
+                raise DshError("已有下游阶段，不可单独改写上游采用稿")
+            if args.review_model or args.review_effort:
+                selected = model_for_stage(state, stage)
+                step["review_model_selection"] = {"provider": selected["provider"],
+                    "model": args.review_model or selected["model"],
+                    "reasoning_effort": args.review_effort}
+            if args.focus:
+                step["review_focus"] = args.focus
+            attempt = run_dir / step["attempt"]
+            source = attempt / "raw.txt"
+            if not source.is_file():
+                raise DshError("本阶段缺少原始回复，无法进行一次审修")
+            adopt_text(run_dir, state, stage, source.read_text(encoding="utf-8"))
+            step["initial_issues"] = list(step["issues"])
+            save_json(run_dir / "state.json", state)
+            submit_review(client, run_dir, state, stage)
+            wait_review(client, run_dir, state, stage, args.wait)
+            return
         if stage == "04":
             if args.command == "collect":
                 collect_video(client, run_dir, state, save_json)
@@ -642,6 +998,16 @@ def main(argv=None):
             return
         previous = state["steps"].get(stage)
         if args.command == "collect":
+            if previous and previous.get("status") == "completed" and (review_enabled(state, stage) or previous.get("review")):
+                review = previous.get("review", {})
+                if review.get("status") in {"submitted", "submission-unknown"}:
+                    wait_review(client, run_dir, state, stage, args.wait)
+                elif not review:
+                    submit_review(client, run_dir, state, stage)
+                    wait_review(client, run_dir, state, stage, args.wait)
+                else:
+                    raise DshError("There is no pending review to collect")
+                return
             if not previous or previous["status"] not in {"submitted", "submission-unknown"}:
                 raise DshError("There is no pending submission to collect")
             wait_and_save(client, run_dir, state, stage, args.wait, readonly_legacy=True)
@@ -661,14 +1027,21 @@ def main(argv=None):
         selection = select_stage_model(client, state, stage)
         print(f"阶段 {stage} 使用 {selection['provider']} / {selection['model']}，推理等级 {selection['reasoning_effort']}", flush=True)
         original = read_json(run_dir / "input.json")
-        results = {key: read_json(run_dir / item["result"]) for key, item in state["steps"].items() if item["status"] == "completed"}
+        results = {key: read_json(run_dir / item["result"]) for key, item in state["steps"].items()
+                   if item["status"] == "completed" and item.get("result")}
         if stage == "03":
-            effective_path = state["steps"]["02"].get("effective_production")
+            writer_step = state["steps"]["02"]
+            if "02" not in results and review_enabled(state, "02"):
+                results["02"] = (run_dir / writer_step["attempt"] / "adopted.txt").read_text(encoding="utf-8")
+            if review_enabled(state, "02"):
+                results["编剧稿问题"] = writer_step.get("issues", [])
+            effective_path = writer_step.get("effective_production")
             if not effective_path:
                 raise DshError("Stage 02 has no effective production snapshot")
             results["有效制作参数"] = read_json(run_dir / effective_path)
-            if normalize_production(results["有效制作参数"]) != effective_production(original["制作参数"], results["02"]["制作参数调整"]):
-                raise DshError("Effective production snapshot differs from the adopted writer adjustments")
+            if not review_enabled(state, "02"):
+                if normalize_production(results["有效制作参数"]) != effective_production(original["制作参数"], results["02"]["制作参数调整"]):
+                    raise DshError("Effective production snapshot differs from the adopted writer adjustments")
             if state.get("locked_production") is not None and locked_production(results["有效制作参数"]) != state["locked_production"]:
                 raise DshError("Effective production differs from the initialized locked settings")
         payload = stage_input(stage, original, results, matching_input(state))

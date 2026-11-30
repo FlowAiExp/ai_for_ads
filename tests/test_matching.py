@@ -72,7 +72,7 @@ class PreparedVideoClient:
             return copy.deepcopy(reply)
         if method == 'video/status':
             if attempt not in self.tasks:
-                raise DshError('ENOENT: missing task.json')
+                raise DshError('ENOENT: missing task.json', code='ads-video/task-missing')
             return copy.deepcopy(self.tasks[attempt])
         if method == 'video/abandon':
             task = self.tasks[attempt]
@@ -105,12 +105,12 @@ class MatchingTests(unittest.TestCase):
                 self.assertLess(len(data), 30 * 1024 * 1024)
                 self.assertEqual(hashlib.sha256(data).hexdigest(), row['sha256'])
         writer = writer_fixture(spoken=False)
-        self.assertEqual([x['assetId'] for x in selected_creative_assets(writer, hosts, locations)],
+        self.assertEqual([x['assetId'] for x in selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"})],
                          ['Z001-C002-look-image', 'P001-room-image'])
         base = writer['本片创作基础']
         base['基础穿搭']['编号'] = 'C003'
         base['场地']['编号'] = 'P002'
-        assets = selected_creative_assets(writer, hosts, locations)
+        assets = selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"})
         self.assertEqual([x['assetId'] for x in assets], ['Z001-C003-look-image', 'P002-room-image'])
         template = (PROJECT / 'prompts/v2/04_视频生成用户提示词.md').read_text(encoding='utf-8')
         prompt, refs = render_user_prompt(template, assets, ['product-01'],
@@ -120,10 +120,10 @@ class MatchingTests(unittest.TestCase):
         self.assertIn('遮脸标记不带入成片', prompt)
         base['基础穿搭']['归属主播编号'] = 'Z002'
         with self.assertRaises(DshError):
-            selected_creative_assets(writer, hosts, locations)
+            selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"})
         base['基础穿搭']['是否启用'] = '否'
         base['主播']['是否启用'] = '否'
-        self.assertEqual([x['assetId'] for x in selected_creative_assets(writer, hosts, locations)],
+        self.assertEqual([x['assetId'] for x in selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"})],
                          ['P002-room-image'])
 
     def test_template_checks_do_not_treat_reference_text_as_placeholders(self):
@@ -408,10 +408,14 @@ class MatchingTests(unittest.TestCase):
                     writer['本片展示搭配'] = rows
                     matching, adopted = matching_for_video(run, state, writer)
                     self.assertEqual((matching, adopted), ([], []))
-                    prompt, references = render_user_prompt(template, creative, ['product-01'], matching)
+                    prompt, references = render_user_prompt(template, creative, ['product-01'], matching,
+                                                           arrangements=rows)
                     self.assertEqual([row['assetId'] for row in references], ['P001-room-image', 'product-01'])
                     self.assertNotIn('参考对象：', prompt)
-                    self.assertIn('无图片的已定搭配按导演稿的完整文字执行', prompt)
+                    if rows:
+                        self.assertIn('本片搭配（搭配物）没有参考图，按导演稿的文字执行。', prompt)
+                    else:
+                        self.assertNotIn('没有参考图', prompt)
 
     def test_prepare_uploads_matching_and_supplement_preserving_purpose_without_an_actor(self):
         with tempfile.TemporaryDirectory() as folder:

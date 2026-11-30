@@ -36,6 +36,8 @@ def _director(run_dir: Path, state: dict) -> str:
     step = state.get("steps", {}).get("03", {})
     if step.get("status") != "completed":
         raise DshError("Stage 03 must complete before preparing video")
+    if (state.get("workflow_mode") == "review-once" or step.get("review")) and step.get("review", {}).get("status") != "completed":
+        raise DshError("Stage 03 review must finish before preparing video")
     attempt = run_dir / step["attempt"]
     markdown = attempt / "director.md"
     if markdown.is_file():
@@ -44,6 +46,10 @@ def _director(run_dir: Path, state: dict) -> str:
             raise DshError("Completed stage 03 has an empty director snapshot")
         if step.get("result") and text != read_json(run_dir / step["result"]).get("详细分镜剧本"):
             raise DshError("director.md differs from the adopted stage-03 result")
+        if state.get("workflow_mode") == "review-once" and not step.get("result"):
+            adopted = attempt / "adopted.txt"
+            if not adopted.is_file() or text != adopted.read_text(encoding="utf-8"):
+                raise DshError("director.md differs from the adopted stage-03 text")
         return text
     result = read_json(run_dir / step["result"])
     text = result.get("详细分镜剧本")
@@ -96,7 +102,7 @@ def _upload_product(client, run_id, session_id, attempt_id, asset_id, path, sour
             "bytes": len(data), "media_type": media_type, "source": source_rel}
 
 
-def selected_creative_assets(writer: dict, host_manifest: dict, location_manifest: dict):
+def selected_creative_assets(writer: dict, host_manifest: dict, location_manifest: dict, effective: dict):
     base = writer.get("本片创作基础", {})
     host, outfit, location = (base.get(key, {}) for key in ("主播", "基础穿搭", "场地"))
     if not all(isinstance(item, dict) for item in (host, outfit, location)):
@@ -109,7 +115,7 @@ def selected_creative_assets(writer: dict, host_manifest: dict, location_manifes
         if host.get("是否启用") != "是" or not host_id or outfit.get("归属主播编号") != host_id or not outfit_id:
             raise DshError("Writer outfit does not belong to selected host")
         assets.insert(0, {"skill": "ecommerce-hosts", "assetId": f"{host_id}-{outfit_id}-look-image", "role": "reference_image", "label": "host"})
-    voice_used = bool(writer.get("口播字幕与配时", {}).get("口播全文", "").strip())
+    voice_used = effective["主播是否口播"] == "是"
     if voice_used:
         if host.get("是否启用") != "是" or not host_id:
             raise DshError("Spoken video needs an enabled voice identity")
@@ -124,7 +130,22 @@ def selected_creative_assets(writer: dict, host_manifest: dict, location_manifes
     return assets
 
 
-def render_user_prompt(template: str, creative_assets: list, product_ids: list, matching_assets=(), host_kind=None):
+def arrangement_rules(arrangements, matching_assets=()):
+    """Write the styling rule from what the writer actually adopted."""
+    text_only = [str(row.get("对象", "")).strip() for row in arrangements or []
+                 if isinstance(row, dict) and not row.get("参考素材")]
+    rules = []
+    if text_only:
+        names = "、".join(name for name in text_only if name)
+        rules.append(f"本片搭配（{names}）没有参考图，按导演稿的文字执行。" if names
+                     else "本片搭配没有参考图，按导演稿的文字执行。")
+    if matching_assets:
+        rules.append("搭配图只保留和剧本一致的部分，不照着图加动作，也不把它当开场画面用。")
+    return "\n\n".join(rules)
+
+
+def render_user_prompt(template: str, creative_assets: list, product_ids: list, matching_assets=(), host_kind=None,
+                       arrangements=None):
     """Refer to the exact image/audio order sent in Seedance content."""
     references = []
     image_number = audio_number = 0
@@ -149,7 +170,7 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
         host_note = "参考图中的线稿笔触只用于识别，不带入成片。"
     elif hosts and host_kind == "masked_photo":
         host_note = "遮脸标记不带入成片，被遮挡的五官不作为已核验的外观依据。"
-    lines = ([f"- {hosts[0]}：主播身份与未替换的基础造型参考；商品与搭配按导演稿替换，不复制白底、分格排版或静止姿态。" +
+    lines = ([f"- {hosts[0]}：主播身份与基础造型参考。未被替换的单品按参考图保留；若目标商品替换了基础造型中的单品，从首帧起只呈现导演稿确定的造型，旧单品全片不再出现。不要演换装、穿脱或渐变，也不要复制参考图的白底、分格排版或静止姿态。" +
               (host_note if "{线稿参考说明}" not in template else "")] if hosts else []) + [
              f"- {'、'.join(rooms)}：拍摄场地参考；只使用已选场景，灯具状态、设备显隐和人物入画按导演稿执行，不复制边框或界面。",
              f"- {'、'.join(products)}：选中商品参考，只参考图中的商品，不带入模特、鞋包或背景。"]
@@ -161,10 +182,10 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
                          ("只参考指定对象，不扩大售卖范围或引入附带人物、背景。" if "{搭配图边界}" not in template else ""))
     if template.count("{参考素材清单}") != 1:
         raise DshError("04 user prompt template has missing or duplicate placeholders")
-    remaining_template = re.sub(r"\{(?:参考素材清单|主播参考说明|主播图片编号|线稿参考说明|搭配图边界)\}", "", template)
+    remaining_template = re.sub(r"\{(?:参考素材清单|主播参考说明|主播图片编号|线稿参考说明|搭配图边界|搭配执行规则)\}", "", template)
     if re.search(r"\{[^{}]+\}", remaining_template):
         raise DshError("04 user prompt template has an unknown placeholder")
-    optional = ("{主播参考说明}", "{主播图片编号}", "{线稿参考说明}", "{搭配图边界}")
+    optional = ("{主播参考说明}", "{主播图片编号}", "{线稿参考说明}", "{搭配图边界}", "{搭配执行规则}")
     if any(template.count(field) > 1 for field in optional):
         raise DshError("04 template has duplicate conditional placeholders")
     if "{主播参考说明}" in template and "{主播图片编号}" in template:
@@ -179,6 +200,7 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
         prompt = prompt.replace("{主播图片编号}", str(next(item["number"] for item in references if item["label"] == "host")))
     prompt = prompt.replace("{线稿参考说明}", host_note)
     prompt = prompt.replace("{搭配图边界}", "- 搭配图：只参考清单指定的对象和特征，不扩大售卖范围。\n" if matching_assets else "")
+    prompt = prompt.replace("{搭配执行规则}", arrangement_rules(arrangements, matching_assets))
     prompt = prompt.replace("{参考素材清单}", "\n".join(lines))
     return prompt, references
 
@@ -358,16 +380,36 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         raise DshError("A selected product index is outside this run's input images")
     if len(state.get("effective_images", [])) != len(state["images"]):
         raise DshError("Stage 00 has no complete effective image list")
-    writer = read_json(run_dir / state["steps"]["02"]["result"])
+    writer_step = state["steps"]["02"]
+    writer = read_json(run_dir / writer_step["result"]) if writer_step.get("result") else {}
+    if not isinstance(writer, dict):
+        writer = {}
     product_step = state.get("steps", {}).get("01", {})
     product = read_json(run_dir / product_step["result"]) if product_step.get("result") else None
-    if validate_stage_output("02", writer, production=original, product=product) != "completed":
-        raise DshError("Abnormal writer output cannot enter video preparation")
-    if normalize_production(effective) != effective_production(original, writer["制作参数调整"]):
-        raise DshError("Effective production snapshot differs from the adopted writer adjustments")
-    validate_writer_speech(effective, writer)
+    if state.get("workflow_mode") != "review-once":
+        if validate_stage_output("02", writer, production=original, product=product) != "completed":
+            raise DshError("Abnormal writer output cannot enter video preparation")
+        if normalize_production(effective) != effective_production(original, writer["制作参数调整"]):
+            raise DshError("Effective production snapshot differs from the adopted writer adjustments")
+        validate_writer_speech(effective, writer)
+    else:
+        # Fall back only to identities explicitly selected by the customer; never invent media.
+        base = writer.setdefault("本片创作基础", {})
+        if not isinstance(base, dict):
+            base = writer["本片创作基础"] = {}
+        host_id = source.get("客户指定主播")
+        outfit_id = source.get("客户指定主播基础穿搭")
+        scene_id = source.get("场地名字")
+        if "主播" not in base and host_id:
+            base["主播"] = {"是否启用": "是", "编号": host_id}
+        if "基础穿搭" not in base and outfit_id:
+            base["基础穿搭"] = {"是否启用": "是", "编号": outfit_id, "归属主播编号": host_id}
+        if "场地" not in base and scene_id:
+            base["场地"] = {"编号": scene_id}
+        if "本片展示搭配" not in writer:
+            writer["本片展示搭配"] = []
     director_step = state["steps"]["03"]
-    if director_step.get("result"):
+    if state.get("workflow_mode") != "review-once" and director_step.get("result"):
         director_result = read_json(run_dir / director_step["result"])
         if validate_stage_output("03", director_result, source.get("补充素材生图提示词", "否") == "是",
                                  production=effective, product=product, writer=writer) != "completed":
@@ -377,7 +419,7 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         "ecommerce-hosts": read_json(root / ".agents" / "skills" / "ecommerce-hosts" / "assets.json"),
         "ecommerce-locations": read_json(root / ".agents" / "skills" / "ecommerce-locations" / "assets.json")
     }
-    selected_assets = selected_creative_assets(writer, *local_manifests.values())
+    selected_assets = selected_creative_assets(writer, *local_manifests.values(), effective)
     image_count = sum(x["role"] == "reference_image" for x in selected_assets) + len(selected) + len(matching)
     if image_count > 9:
         raise DshError("Selected references exceed 9 images; reduce product views or supplemental images without dropping adopted matching references")
@@ -390,7 +432,8 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
     host_asset = next((item for item in selected_assets if item["label"] == "host"), None)
     host_kind = (local_manifests["ecommerce-hosts"]["assets"][host_asset["assetId"]].get("kind")
                  if host_asset else None)
-    prompt, references = render_user_prompt(template, selected_assets, product_ids, matching, host_kind=host_kind)
+    prompt, references = render_user_prompt(template, selected_assets, product_ids, matching, host_kind=host_kind,
+                                            arrangements=writer.get("本片展示搭配", []))
     director = _director(run_dir, state)
     product_versions = checked_product_files(run_dir, state, require_effective=True)
     if previous and previous.get("status") in {"prepared", "preparation-unknown"}:
@@ -482,7 +525,7 @@ def collect_video(client, run_dir: Path, state: dict, save_state):
     try:
         reply = client.rpc("video/status", args, channel="ads-video", timeout=60)
     except DshError as exc:
-        if not recovering_preparation or "ENOENT" not in str(exc) or "task.json" not in str(exc):
+        if not recovering_preparation or getattr(exc, "code", None) != "ads-video/task-missing":
             raise
         reply = client.rpc("video/prepare", read_json(attempt / "prepare-request.json"), channel="ads-video", timeout=120)
     if recovering_preparation:

@@ -4,7 +4,7 @@
 
 本机服务为 `http://127.0.0.1:63646/`，由 `ai.deepseek.harness.web-fixed` LaunchAgent 管理，数据目录为 `~/.dsh-headless`。其他部署先确认实际 `DSH_HOME`；插件、skills、凭证和 `.env` 应属于同一实例，客户端不另起服务。
 
-2026-11-29 已在此实例完成插件 `0.4.2` 与四个完整 skill 包更新，安装文件与项目源文件一致；重启后文本/视频 health 均为 `0.4.2`，能力与凭证配置、00～03模型目录、视频provider/model/bucket及服务资源路径已核对，服务环境的 Pillow `10.3.0` 可用。仅做部署和只读核验，未调用付费生成。以下保留后续安装与更新步骤；每次更新仍须重新核验。首次使用先安装完整 skills 和插件：
+2026-11-30 已在此实例完成插件 `0.4.3` 与四个完整 skill 包更新，安装文件与项目源文件一致；重启后文本/视频 health 均为 `0.4.3`，能力与凭证配置、00～03模型目录、视频provider/model/bucket及服务资源路径已核对，服务环境的 Pillow `10.3.0` 可用。仅做部署和只读核验，未调用付费生成。以下保留后续安装与更新步骤；每次更新仍须重新核验。首次使用先安装完整 skills 和插件：
 
 ```sh
 export DSH_HOME="$HOME/.dsh-headless"
@@ -33,7 +33,7 @@ python3 -B scripts/run_pipeline.py login
 python3 -B scripts/run_pipeline.py doctor
 ```
 
-确认文本、视频插件均为 `0.4.2`，`matchingReferences`、`preparationReselection`、`manualReconciliation`、`credentialConfigured`、`tosConfigured`、`tosSignerConfigured` 为 true，且模型目录含配置中的 00～03 模型。doctor 回报才证明运行实例已加载新版，源码版本不证明部署完成。00 图片处理还需服务端 `python3` 和 Pillow。
+确认文本、视频插件均为 `0.4.3`，`matchingReferences`、`preparationReselection`、`manualReconciliation`、`credentialConfigured`、`tosConfigured`、`tosSignerConfigured` 为 true，且模型目录含配置中的 00～03 模型。doctor 回报才证明运行实例已加载新版，源码版本不证明部署完成。00 图片处理还需服务端 `python3` 和 Pillow。
 
 模型路由与凭证使用该 Web 实例的配置。TOS 签名密钥引用为 `TOS_ACCESS_KEY_ID`、`TOS_SECRET_ACCESS_KEY`，由 `$DSH_HOME/.env`（权限0600）注入，重启后生效；`tosBucket` 须与 `config/video_stage.json` 一致。签名和传输机制见[架构说明](architecture.md#第四步与素材管理)。
 
@@ -74,7 +74,9 @@ PE 在阶段提交时读取，无需安装；已成功阶段不会随源码更�
 
 `主播是否穿戴` 只针对售卖的目标商品，不针对搭配物。非穿戴商品应选“否”或“自动”，仍可按出镜设置安排人物展示、接触或讲解；不要直接复用服装 case 的“是”。
 
-00 的 `客户信息整理` 按来源保存图片文字、商品资料、创作要求、客户表达重点、创作参考和疑点。01 接收客户原文、整理结果与全部有效视觉图；02 接收整理结果与 01 的商品理解，不重新接收客户原文。参考脚本的完整原文由 00 的 `创作参考` 保留给 02；03 从 02 编剧稿承接已采用范围。
+00 的 `客户信息整理` 按来源保存图片文字、商品资料、创作要求、客户表达重点、创作参考和疑点。新 00 还须输出 `商品操作流程`：有操作时逐项记录对象、动作路径、`操作位置`、完成状态、资料缺口和来源；无操作时为 `[]`。`操作位置` 对安装表示固定点，一般操作可表示作用部位；不涉及位置时可留空，资料确有位置要求却未说明时须记录缺口。这些都是商品资料，不自动要求拍完整教程；“简单演示”的篇幅由 02 根据创作要求决定。历史 00 缺少该字段，或使用旧字段 `固定位置`，仍可读取，不回写归档。
+
+01 接收客户原文、00 整理结果及有效图片；02 接收整理结果和 01 商品理解，不重新接收客户原文。参考脚本原文由 00 的 `创作参考` 保留给 02；03 从 02 编剧稿承接已采用内容。
 
 `制作参数.是否生成音频` 必填字符串“是／否”；顶层 `补充素材生图提示词` 同样使用“是／否”，省略时为“否”，均不接受布尔值。音频只在底层视频 API 映射为布尔值 `generate_audio`。非锁定制作字段可省略，程序按与 PE 对齐的合法默认值规范化后完整传给02；02可调整这些非锁定字段，包括原输入省略的字段，原始输入快照不会被补写。
 
@@ -96,8 +98,11 @@ python3 -B scripts/run_pipeline.py init --case cases/shoes/case.json
 | 01 | volcengine-ark | doubao-seed-2-1-pro-260915 | high |
 | 02 | volcengine-ark | deepseek-v4-1-flash-261017 | high |
 | 03 | volcengine-ark | deepseek-v4-1-flash-261017 | high |
+| review（02/03 审修） | volcengine-ark | deepseek-v4-1-flash-261017 | high |
 
-同一个 run 只创建一个 DSH Web `session_id`。00、01、02、03 逐条在此会话中提交，不会自动触发下一步。00 会整理创作要求、商品详情、补充文件与图片文字，检查九项锁定设置并定位人脸，再产生 `image-manifest.json`：每张原图只对应一张有效图，未修改图沿用原图，修改图指向 00 attempt 的 `processed/`；逐图保存 `original_sha256` 和有效版本 `sha256`，对应记录保留在 `state.effective_product_images`。00/01/04 使用前检查路径与内容版本，上传前再按 `expected_hash` 核验实际读取内容，不能靠同文件名认定版本不变。02 接收完整规范化制作参数，成功后将允许调整的非锁定字段合并成完整 `effective-production.json` 交给03，九项原始锁定不变。每步完成后查看 run 的导航、状态和当前 attempt 结果。
+审修模型同样来自 `stage_models.json` 的 `review` 条目，初始化时与 00～03 一起快照进 state；`--provider`、`--model`、`--reasoning-effort` 只覆盖 00～03，不改审修模型。缺少 `review` 条目的配置会让 init 直接失败，旧 run 没有该快照时也会明确报错。
+
+同一个 run 只创建一个主 DSH Web `session_id`。00、01、02、03 逐条在此会话中提交，不会自动触发下一步；02、03 生成后各开一个独立审修会话，不占用主会话。00 会整理创作要求、商品详情、补充文件与图片文字，检查九项锁定设置并定位人脸，再产生 `image-manifest.json`：每张原图只对应一张有效图，未修改图沿用原图，修改图指向 00 attempt 的 `processed/`；逐图保存 `original_sha256` 和有效版本 `sha256`，对应记录保留在 `state.effective_product_images`。00/01/04 使用前检查路径与内容版本，上传前再按 `expected_hash` 核验实际读取内容，不能靠同文件名认定版本不变。02 接收完整规范化制作参数，成功后将允许调整的非锁定字段合并成完整 `effective-production.json` 交给03，九项原始锁定不变。每步完成后查看 run 的导航、状态和当前 attempt 结果。
 
 ```sh
 python3 -B scripts/run_pipeline.py run <run_id> 00
@@ -116,7 +121,11 @@ python3 -B scripts/run_pipeline.py run <run_id> 03
 python3 -B scripts/run_pipeline.py collect <run_id> 02
 ```
 
-00～03的run默认等待600秒，超时不代表远端任务失败。文本阶段collect只查询已有提交，不创建会话、不重发prompt。遇到DSH人工输入/审批时，在原Web会话处理，再collect。旧布尔值开关的已提交任务可继续collect；校验时仅使用临时兼容副本，不改原始输入或九项锁定快照，也不据此放宽新任务的“是／否”类型要求。
+00～03的run默认等待600秒，超时不代表远端任务失败。文本阶段collect只查询已有提交，不创建会话、不重发prompt。遇到DSH人工输入/审批时，在原Web会话处理，再collect。
+
+02、03 生成成功后会在独立会话里提交一次审修，同样用 `--wait` 轮询（默认 600 秒）。审修超时只停止等待，不会请求取消，也不会采用初稿：`review` 保持 `submitted`，用 `review <run_id> 02|03` 或 `collect <run_id> <stage>` 继续查询。审修没有变成 `completed` 之前，下游阶段和 04 的准备都会被拒绝。显式审修一次：`python3 -B scripts/run_pipeline.py review <run_id> 02`。
+
+旧布尔值开关的已提交任务可继续collect；校验时仅使用临时兼容副本，不改原始输入或九项锁定快照，也不据此放宽新任务的“是／否”类型要求。
 
 00～03 明确结束的 failed/blocked 阶段可显式 `run <run_id> <stage> --retry`。submitted/submission-unknown 使用 collect；成功阶段不可覆盖，有后续阶段时不能重写上游。需要修改成功上游输入，应初始化新 run。04 准备未知、提交未知和未提交重选分别处理，见[准备重选与提交恢复](#准备重选与提交恢复)；不可把状态未知当成失败重新提交。
 

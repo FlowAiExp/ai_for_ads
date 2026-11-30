@@ -14,7 +14,9 @@ DEFAULT_URL = "http://127.0.0.1:63646/"
 
 
 class DshError(RuntimeError):
-    pass
+    def __init__(self, message, code=None):
+        super().__init__(message)
+        self.code = code
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -95,7 +97,8 @@ class DshWeb:
         result = reply.get("result", {})
         if result.get("ok") is not True:
             error = result.get("error", {})
-            raise DshError(f"{error.get('code', 'unknown')}: {error.get('message', 'DSH request failed')}")
+            code = error.get("code", "unknown")
+            raise DshError(f"{code}: {error.get('message', 'DSH request failed')}", code=code)
         return result.get("value")
 
     def request(self, method: str, request: dict, **kwargs):

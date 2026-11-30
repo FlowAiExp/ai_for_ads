@@ -26,10 +26,10 @@ export function apply(ctx, config = {}) {
   ctx.connection.rpc.handle('/ads-video', async (method, payload, _signal, peer) => {
     const fail = (code, message) => ({ ok: false, error: { code, message, details: {} } });
     if (peer.principal?.kind !== 'owner') return fail('remote-access/denied', 'An authenticated owner is required');
-    if (method === 'health') return { ok: true, value: { version: '0.4.2', sessionScoped: true, videoTasks: true, faceProcessing: true, matchingReferences: true, preparationReselection: true, manualReconciliation: true } };
+    if (method === 'health') return { ok: true, value: { version: '0.4.3', sessionScoped: true, videoTasks: true, faceProcessing: true, matchingReferences: true, preparationReselection: true, manualReconciliation: true } };
     if (method.startsWith('video/')) {
       try { return { ok: true, value: await video.handle(method, payload?.args) }; }
-      catch (error) { return fail('ads-video/video-failed', String(error.message || 'Video task failed')); }
+      catch (error) { return fail(error.code || 'ads-video/video-failed', String(error.message || 'Video task failed')); }
     }
     if (!['stage', 'model'].includes(method)) return fail('ads-video/not-found', 'Unknown ads-video method');
     try {

@@ -95,7 +95,7 @@ export class VideoTasks {
     const credential = await this.resolveCredentials();
     let tosSignerConfigured = false;
     try { await this.tosSignerCredentials(); tosSignerConfigured = true; } catch { /* reported as false */ }
-    return { version: '0.4.2', matchingReferences: true, preparationReselection: true, manualReconciliation: true, credentialSource: 'dsh-provider', provider: this.config.provider || 'volcengine-ark', credentialConfigured: true,
+    return { version: '0.4.3', matchingReferences: true, preparationReselection: true, manualReconciliation: true, credentialSource: 'dsh-provider', provider: this.config.provider || 'volcengine-ark', credentialConfigured: true,
       credentialRef: credential.ref, model: this.config.videoModel || 'doubao-seedance-2-0-fast-260128', runsRoot: this.root,
       skillRoot: this.skillsRoot, assetCacheRoot: this.cacheRoot, tosConfigured: Boolean(this.config.tosBucket),
       tosBucket: this.config.tosBucket || null,
@@ -443,7 +443,13 @@ export class VideoTasks {
   }
   async status(args) {
     return this.exclusive(args, async dir => {
-      const file = path.join(dir, 'task.json'); const state = await readJSON(file);
+      const file = path.join(dir, 'task.json');
+      if (!(await exists(file))) {
+        const error = new Error('Video task is not prepared; task.json is missing');
+        error.code = 'ads-video/task-missing';
+        throw error;
+      }
+      const state = await readJSON(file);
       if (!state.taskId || TERMINAL.has(state.status)) return this.view(state);
       const response = await this.providerRequest('GET', `/${encodeURIComponent(state.taskId)}`);
       requireValue(response.id === state.taskId && ['queued', 'running', ...TERMINAL].includes(response.status), 'Provider task identity or status mismatch');

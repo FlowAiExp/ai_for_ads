@@ -29,6 +29,7 @@ BRIEF = {
     "图片文字": [{"index": POSITIVE, "文本": str, "读取置信度": enum("高", "中", "低")}],
     "搭配图片文字": [{"素材编号": str, "文本": str, "读取置信度": enum("高", "中", "低")}],
     **{key: [{"内容": str, "来源": str}] for key in ("商品资料", "创作要求", "客户表达重点", "疑点与冲突", "搭配要求")},
+    "商品操作流程": [{"步骤序号": POSITIVE, **texts("操作对象 动作与路径 操作位置 完成状态 来源"), "资料缺口": [str]}],
     "创作参考": [{**texts("来源 原文 借鉴范围"), "固定内容": [str]}],
 }
 PRODUCT = {
@@ -81,7 +82,8 @@ WRITER = {
         "短停窗口": [{**INTERVAL, "作用": str}],
         "字幕条目": [{**texts("字幕编号 文本 语言"), **INTERVAL, "关联句段编号": [str]}],
         "其他声音": [{**texts("声音编号 内容与意图 说话者"), **INTERVAL, "类型": enum("", "音乐", "环境底声", "动作音", "独立笑声")}],
-        "配时评估": texts("估时依据 动作与辨认窗口 时间压力"),
+        "配时评估": {**texts("估时依据 时间压力"),
+                 "动作与辨认窗口": [{"重点": str, "开始秒": NUMBER, "结束秒": NUMBER}]},
     },
     "详细分镜": {
         "共用展示与接续设计": {**texts("空间与观看锚点 全片初态 统一氛围 声音连续意图"),
@@ -152,11 +154,55 @@ def check(value, schema, path="output"):
                 raise DshError(path + "." + key + " has the wrong type or empty text")
             if key in ENUMS and item not in ENUMS[key]:
                 raise DshError(path + "." + key + " has an invalid enum")
+    elif schema[0] in SPECIAL:
+        SPECIAL[schema[0]](value, path)
+    else:
+        raise DshError(path + " uses an unsupported contract marker: " + str(schema[0]))
 
 
 def nonempty(value, path):
     if not isinstance(value, str) or not value.strip():
         raise DshError(path + " must contain actual content")
+
+
+def _face_marker(value, path):
+    # Extra key validation (index/id ordering) stays in validate_00; this only
+    # guarantees the general checker never accepts an unchecked face row.
+    if not isinstance(value, dict) or not isinstance(value.get("faces"), list):
+        raise DshError(path + " must be an image face mapping")
+    for box in value["faces"]:
+        if (not isinstance(box, list) or len(box) != 4 or
+                any(type(x) is not int or not 0 <= x <= 1000 for x in box) or
+                box[0] >= box[2] or box[1] >= box[3]):
+            raise DshError("Invalid normalized face box")
+
+
+def _suggestion_marker(value, path):
+    # Extra image-prompt keys are allowed here; suggestions() owns the exact
+    # field set, because it knows whether image prompts are enabled.
+    if not isinstance(value, dict) or not set(SUGGESTION) <= set(value):
+        raise DshError(path + " must contain the eight suggestion fields")
+    for key, schema in SUGGESTION.items():
+        check(value[key], schema, path + "." + key)
+
+
+def _resource_marker(value, path):
+    if not isinstance(value, dict) or set(value) != RESOURCE_KEYS:
+        raise DshError(path + " must contain exactly the eight resource keys")
+    for key in RESOURCE_KEYS:
+        if key == "保持内容":
+            held = value[key]
+            if not (isinstance(held, str) or
+                    (isinstance(held, list) and all(isinstance(x, str) for x in held))):
+                raise DshError(path + "." + key + " must be text or a text list")
+            continue
+        if not isinstance(value[key], str):
+            raise DshError(path + "." + key + " must be text")
+    for key in ("资产标识", "来源", "资源位置", "媒体类型"):
+        nonempty(value[key], path + "." + key)
+
+
+SPECIAL = {"face": _face_marker, "resource": _resource_marker, "suggestion": _suggestion_marker}
 
 
 def reasons(value, normal, path):
@@ -274,8 +320,7 @@ def suggestions(rows, events=None, expanded=False):
             if not isinstance(row["可用参考资产"], list):
                 raise DshError("可用参考资产 must be a list")
             for asset in row["可用参考资产"]:
-                if not isinstance(asset, dict) or set(asset) != RESOURCE_KEYS:
-                    raise DshError("可用参考资产 must contain exactly the eight resource keys")
+                _resource_marker(asset, "可用参考资产")
     return {row["补充编号"]: row for row in rows}
 
 
@@ -305,8 +350,18 @@ def validate_00(value):
     brief = value["客户信息整理"]
     for key, rows in brief.items():
         for row in rows:
-            for field in ({"文本"} if key in {"图片文字", "搭配图片文字"} else {"来源", "原文"} if key == "创作参考" else {"内容", "来源"}):
+            fields = ({"文本"} if key in {"图片文字", "搭配图片文字"} else
+                      {"来源", "原文"} if key == "创作参考" else
+                      {"操作对象", "动作与路径", "来源"} if key == "商品操作流程" else {"内容", "来源"})
+            for field in fields:
                 nonempty(row[field], key + "." + field)
+    for number, row in enumerate(brief["商品操作流程"], 1):
+        if row["步骤序号"] != number:
+            raise DshError("商品操作流程.步骤序号须从1连续编号")
+        for gap in row["资料缺口"]:
+            nonempty(gap, "商品操作流程.资料缺口")
+        if not row["完成状态"].strip() and not row["资料缺口"]:
+            raise DshError("商品操作流程缺少完成状态时须说明资料缺口")
     return "completed" if normal else "blocked"
 
 
@@ -375,6 +430,21 @@ def validate_02(value, production=None, product=None):
     points = numbered(value["卖点与表达方式"]["采用卖点"], "卖点编号", "V")
     events = numbered(value["剧情设计"]["连续事件"], "事件编号", "E")
     speech = value["口播字幕与配时"]
+    windows = speech["配时评估"]["动作与辨认窗口"]
+    previous_end = 0
+    for row in windows:
+        if type(row["开始秒"]) not in (int, float) or type(row["结束秒"]) not in (int, float):
+            raise DshError("动作与辨认窗口 must use numeric seconds")
+        if not 0 <= row["开始秒"] < row["结束秒"]:
+            raise DshError("动作与辨认窗口 must start before it ends")
+        if limit is not None and row["结束秒"] > limit:
+            raise DshError("动作与辨认窗口 must stay inside the film length")
+        if row["开始秒"] < previous_end:
+            raise DshError("动作与辨认窗口 must not overlap")
+        previous_end = row["结束秒"]
+        nonempty(row["重点"], "动作与辨认窗口.重点")
+    if not windows and any(item["客户需求"] == "是" for item in value["卖点与表达方式"]["客户重点承接"]):
+        raise DshError("客户重点承接 requires at least one 动作与辨认窗口")
     segments = numbered(speech["口播句段"], "句段编号", "D")
     subtitles = numbered(speech["字幕条目"], "字幕编号", "T")
     sounds = numbered(speech["其他声音"], "声音编号", "A")

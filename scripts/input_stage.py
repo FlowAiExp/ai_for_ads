@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 
@@ -127,7 +128,7 @@ def materialize_images(client, run_dir: Path, state: dict, attempt: Path, value:
         faces = item["faces"]
         chosen = source
         asset_id = item["id"]
-        if faces:
+        if faces and os.environ.get("ADS_SKIP_FACE_MASK") != "1":
             _upload_product(client, state["run_id"], state["session_id"], attempt.name, asset_id, source,
                             str(source.relative_to(run_dir)), expected_hash=original_hash)
             identity = {"runId": state["run_id"], "sessionId": state["session_id"], "attemptId": attempt.name, "assetId": asset_id}
@@ -153,9 +154,10 @@ def materialize_images(client, run_dir: Path, state: dict, attempt: Path, value:
         if hashlib.sha256(source.read_bytes()).hexdigest() != original_hash:
             raise DshError("Original image changed during stage-00 processing")
         relative = str(chosen.relative_to(run_dir))
+        chosen_hash = hashlib.sha256(chosen.read_bytes()).hexdigest()
         record = {"original": item["original"], "effective": relative, "faces": faces,
                   "original_sha256": original_hash,
-                  "changed": bool(faces), "sha256": hashlib.sha256(chosen.read_bytes()).hexdigest()}
+                  "changed": chosen_hash != original_hash, "sha256": chosen_hash}
         if "index" in item:
             effective.append(relative)
             records.append({"index": item["index"], **record})
