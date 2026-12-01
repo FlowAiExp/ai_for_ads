@@ -18,7 +18,7 @@ from run_pipeline import (latest_text, read_json, require_previous, save_json,
                           select_stage_model, load_case, prepare_workspace, write_run_index,
                           customer_sources, customer_brief, validate_customer_provenance, ensure_locked_snapshot,
                           input_fingerprint, image_prompt_setting, adopt_text,
-                          review_input, wait_review)
+                          review_input, wait_review, review_enabled, prompt_dir_for, resolve_prompt_set)
 
 
 def _empty_contract(schema):
@@ -423,7 +423,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(validate_output("02", silent_writer, production=silent), "completed")
 
     def test_writer_prompt_connects_behavior_speech_and_cuts(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/v2/02_海外电商带货编剧元提示词.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/02_海外电商带货编剧元提示词.md").read_text(encoding="utf-8")
         behavior = prompt.split("### Step 3：", 1)[1].split("### Step 4：", 1)[0]
         speech = prompt.split("### Step 4：", 1)[1].split("### Step 5：", 1)[0]
         cuts = prompt.split("### Step 5：", 1)[1].split("### Step 6：", 1)[0]
@@ -443,7 +443,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("实际停口才收口，不因切镜停口", cuts)
 
     def test_director_prompt_connects_shots_without_rewriting_core_events(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/v2/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
         actions = prompt.split("### Step 2：", 1)[1].split("### Step 3：", 1)[0]
         camera = prompt.split("### Step 3：", 1)[1].split("### Step 4：", 1)[0]
         review = prompt.split("### Step 6：", 1)[1].split("## 五、输出要求", 1)[0]
@@ -460,7 +460,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("修正时同步前后镜与词段", review)
 
     def test_director_prompt_preserves_mid_sentence_speech_across_cuts(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/v2/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
         speech = prompt.split("### Step 4：", 1)[1].split("### Step 5：", 1)[0]
         review = prompt.split("### Step 6：", 1)[1].split("## 五、输出要求", 1)[0]
         output = prompt.split("### 3. 每镜三项的细度", 1)[1].split("### 4. 资产建议字段", 1)[0]
@@ -477,7 +477,7 @@ class PipelineTests(unittest.TestCase):
             self.assertNotIn(obsolete, prompt)
 
     def test_director_prompt_selects_needed_actions_before_detail(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/v2/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
         actions = prompt.split("### Step 2：", 1)[1].split("### Step 3：", 1)[0]
         self.assertLess(actions.index("本镜要让观众看懂什么"), actions.index("确定动作后"))
         self.assertIn("保留编剧已定的核心动作、必要操作和互动强度", actions)
@@ -487,7 +487,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("先调整允许的取景范围", actions)
 
     def test_director_prompt_reconciles_frame_descriptions_before_delivery(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/v2/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
         camera = prompt.split("### Step 3：", 1)[1].split("### Step 4：", 1)[0]
         review = prompt.split("### Step 6：", 1)[1].split("## 五、输出要求", 1)[0]
         self.assertIn("完整可见、只露一部分或不入画", camera)
@@ -525,6 +525,71 @@ class PipelineTests(unittest.TestCase):
         with self.assertRaises(DshError):
             validate_output("03", expanded, True, writer=writer)
 
+    def test_prompt_sets_resolve_independently_with_the_same_chain(self):
+        """Two selectable prompt sets; lean starts as a copy of vip until its PE diverges."""
+        import run_pipeline as pipeline
+        chains = {}
+        for name in ("vip_20261201", "lean_20261201"):
+            with self.subTest(prompt_set=name):
+                directory = pipeline.resolve_prompt_set(name)
+                chains[name] = pipeline.load_chain(directory, name)
+                for filename in pipeline.PE_NAMES.values():
+                    self.assertTrue((directory / filename).is_file(), filename)
+                self.assertTrue((directory / "02_03_一次审修.md").is_file())
+        self.assertEqual(chains["vip_20261201"], chains["lean_20261201"])
+        self.assertEqual(chains["lean_20261201"]["stages"], ["00", "01", "02", "03"])
+        self.assertEqual(chains["lean_20261201"]["review"], ["02"])
+
+    def test_a_chain_can_drop_a_stage_and_its_upstream_is_omitted(self):
+        """The mechanism is ready for a lean chain; today both sets still declare the full one."""
+        import run_pipeline as pipeline
+        project = Path(__file__).resolve().parents[1]
+        lean_state = {"stage_chain": {"stages": ["00", "02", "03"], "review": []}, "steps": {}}
+        with self.assertRaises(DshError) as caught:
+            pipeline.require_previous(lean_state, "01")
+        self.assertIn("not part of prompt set", str(caught.exception))
+        self.assertEqual(pipeline.stage_chain(lean_state), ["00", "02", "03"])
+        done = {"stage_chain": {"stages": ["00", "02", "03"], "review": []},
+                "steps": {stage: {"status": "completed"} for stage in ("00", "02", "03")}}
+        pipeline.require_previous(done, "04")
+        original = read_json(project / "cases/cushion-1/input.json")
+        brief = {"商品操作流程": []}
+        writer_input = pipeline.stage_input("02", original, {"00": brief})
+        self.assertNotIn("商品理解", writer_input)
+        self.assertEqual(writer_input["客户信息整理"], brief)
+        director_input = pipeline.stage_input("03", original, {"00": brief, "02": {"剧情设计": []}})
+        self.assertNotIn("商品理解", director_input)
+
+    def test_legacy_state_without_a_recorded_chain_keeps_the_full_order(self):
+        import run_pipeline as pipeline
+        state = {"steps": {"00": {"status": "completed"}, "01": {"status": "completed"},
+                           "02": {"status": "completed", "review": {"status": "completed"}},
+                           "03": {"status": "completed"}}}
+        self.assertEqual(pipeline.stage_chain(state), ["00", "01", "02", "03"])
+        pipeline.require_previous(state, "04")
+
+    def test_init_rejects_media_the_running_server_cannot_resolve(self):
+        """Stage 04 resolves media from the installed skills, not the repository copy."""
+        import run_pipeline as pipeline
+        selection = {"主播": "Z001", "穿搭": "C002", "场地": "P002", "出镜": "是"}
+        effective = {"主播是否出镜": "是", "主播是否口播": "否"}
+        missing = {"skillAssets": {"ecommerce-hosts": ["Z001-C002-look-image"],
+                                  "ecommerce-locations": ["P001-room-image"]}}
+        with self.assertRaises(DshError) as caught:
+            pipeline.require_installed_assets(missing, selection, effective)
+        self.assertIn("P002-room-image", str(caught.exception))
+        complete = {"skillAssets": {"ecommerce-hosts": ["Z001-C002-look-image"],
+                                    "ecommerce-locations": ["P001-room-image", "P002-room-image"]}}
+        pipeline.require_installed_assets(complete, selection, effective)
+        # Older plugin reports no asset list; stage 04 keeps its own check.
+        pipeline.require_installed_assets({"version": "0.4.3"}, selection, effective)
+        # Voice is only required when the host actually speaks.
+        spoken = {"skillAssets": {"ecommerce-hosts": ["Z001-C002-look-image"],
+                                  "ecommerce-locations": ["P002-room-image"]}}
+        pipeline.require_installed_assets(spoken, selection, {"主播是否出镜": "是", "主播是否口播": "否"})
+        with self.assertRaises(DshError):
+            pipeline.require_installed_assets(spoken, selection, {"主播是否出镜": "是", "主播是否口播": "是"})
+
     def test_case_initialization_sends_only_run_workspace_and_does_not_infer(self):
         import run_pipeline as pipeline
         import contextlib
@@ -543,6 +608,10 @@ class PipelineTests(unittest.TestCase):
                     return {"groups": [{"id": "volcengine-ark", "models": [{"id": x["model"]} for x in schedule.values()]}]}
                 if method == "health":
                     return {"version": "test"}
+                if method == "video/health":
+                    return {"version": "test", "matchingReferences": True,
+                            "skillAssets": {"ecommerce-hosts": ["Z001-C002-look-image", "Z001-voice-audio"],
+                                            "ecommerce-locations": ["P001-room-image", "P002-room-image"]}}
                 if method == "model":
                     return {"selected": {k: v for k, v in args.items() if k != "sessionId"}}
                 raise AssertionError(method)
@@ -705,14 +774,14 @@ class PipelineTests(unittest.TestCase):
                                    "基础穿搭": {"编号": "C001", "归属主播编号": "Z001", "是否启用": "是"},
                                    "场地": {"编号": "P001"}},
                   "口播字幕与配时": {"口播全文": "Hello"}}
-        self.assertEqual([x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "是"}, {"主播": "Z001", "穿搭": "C001", "场地": "P001", "出镜": "是"})],
+        self.assertEqual([x["assetId"] for x in selected_creative_assets(host, location, {"主播是否口播": "是"}, {"主播": "Z001", "穿搭": "C001", "场地": "P001", "出镜": "是"})],
                          ["Z001-C001-look-image", "P001-room-image", "Z001-voice-audio"])
         writer["本片创作基础"]["基础穿搭"]["编号"] = "C002"
-        self.assertEqual([x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "是"}, {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"})],
+        self.assertEqual([x["assetId"] for x in selected_creative_assets(host, location, {"主播是否口播": "是"}, {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"})],
                          ["Z001-C002-look-image", "P001-room-image", "Z001-voice-audio"])
         writer["本片创作基础"]["基础穿搭"]["归属主播编号"] = "Z002"
         with self.assertRaises(DshError):
-            selected_creative_assets(writer, host, location, {"主播是否口播": "是"}, {"主播": "", "穿搭": "C002", "场地": "P001", "出镜": "是"})
+            selected_creative_assets(host, location, {"主播是否口播": "是"}, {"主播": "", "穿搭": "C002", "场地": "P001", "出镜": "是"})
 
     def test_audio_business_switch_is_strict_and_maps_to_api_bool(self):
         production = {"视频时长": 15, "画幅": "9:16", "清晰度": "720p", "是否生成音频": "是",
@@ -892,13 +961,13 @@ class PipelineTests(unittest.TestCase):
         prompt, references = render_user_prompt(template, assets, ["product-02", "product-03"])
         self.assertIn("以图片1中的主播", prompt)
         self.assertIn("图片2、图片3：拍摄场地", prompt)
-        self.assertIn("图片4、图片5：选中商品", prompt)
+        self.assertIn("图片4、图片5：商品参考", prompt)
         self.assertIn("音频1：对应主播", prompt)
         self.assertEqual([x["assetId"] for x in references], [x["assetId"] for x in assets] + ["product-02", "product-03"])
         self.assertNotIn(".png", prompt)
 
     def test_04_reference_notes_follow_selected_media(self):
-        template = (Path(__file__).resolve().parents[1] / 'prompts/v2/04_视频生成用户提示词.md').read_text()
+        template = (Path(__file__).resolve().parents[1] / 'prompts/vip_20261201/04_视频生成用户提示词.md').read_text()
         assets = [{"assetId": "Z001-C002-look-image", "label": "host", "role": "reference_image"},
                   {"assetId": "P001-room-image", "label": "room", "role": "reference_image"}]
         plain, _ = render_user_prompt(template, assets, ["product-01"], host_kind="masked_photo")
@@ -1265,7 +1334,7 @@ class PipelineTests(unittest.TestCase):
             root = Path(directory)
             run = root / "runs/ads-0123456789abcdef"
             (run / "attempts/02-first").mkdir(parents=True)
-            prompt = root / "prompts/v2/03_海外电商带货导演元提示词.md"
+            prompt = root / "prompts/vip_20261201/03_海外电商带货导演元提示词.md"
             prompt.parent.mkdir(parents=True)
             prompt.write_text("通用导演测试提示词")
             original = {"制作参数": production_fixture()}
@@ -1398,10 +1467,10 @@ class PipelineTests(unittest.TestCase):
                                    "基础穿搭": {"编号": "C002", "归属主播编号": "Z001", "是否启用": "是"},
                                    "场地": {"编号": "P001"}}}
         selection = {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"}
-        ids = [x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "是"}, selection)]
+        ids = [x["assetId"] for x in selected_creative_assets(host, location, {"主播是否口播": "是"}, selection)]
         self.assertIn("Z001-voice-audio", ids)
         writer["口播字幕与配时"] = {"口播全文": "Hello"}
-        ids = [x["assetId"] for x in selected_creative_assets(writer, host, location, {"主播是否口播": "否"}, selection)]
+        ids = [x["assetId"] for x in selected_creative_assets(host, location, {"主播是否口播": "否"}, selection)]
         self.assertNotIn("Z001-voice-audio", ids)
 
 
@@ -1463,6 +1532,19 @@ class PipelineTests(unittest.TestCase):
                 wait_and_save(Client(), root, state, "02", 1)
             self.assertEqual(state["steps"]["02"]["status"], "blocked")
             self.assertNotIn("review", state["steps"]["02"])
+
+    def test_review_stages_default_and_override(self):
+        self.assertTrue(review_enabled({"workflow_mode": "review-once"}, "03"))
+        self.assertTrue(review_enabled({"workflow_mode": "review-once", "review_stages": ["02"]}, "02"))
+        self.assertFalse(review_enabled({"workflow_mode": "review-once", "review_stages": ["02"]}, "03"))
+        self.assertFalse(review_enabled({"workflow_mode": "legacy"}, "02"))
+
+    def test_prompt_sets_resolve_and_reject_escape(self):
+        self.assertEqual(prompt_dir_for({}).name, "vip_20261201")
+        self.assertEqual(prompt_dir_for({"prompt_set": "lean_20261201"}).name, "lean_20261201")
+        with self.assertRaises(DshError):
+            resolve_prompt_set("../vip_20261201")
+
 
 if __name__ == "__main__":
     unittest.main()

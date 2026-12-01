@@ -95,11 +95,25 @@ export class VideoTasks {
     const credential = await this.resolveCredentials();
     let tosSignerConfigured = false;
     try { await this.tosSignerCredentials(); tosSignerConfigured = true; } catch { /* reported as false */ }
-    return { version: '0.4.3', matchingReferences: true, preparationReselection: true, manualReconciliation: true, credentialSource: 'dsh-provider', provider: this.config.provider || 'volcengine-ark', credentialConfigured: true,
+    return { version: '0.4.4', matchingReferences: true, preparationReselection: true, manualReconciliation: true, credentialSource: 'dsh-provider', provider: this.config.provider || 'volcengine-ark', credentialConfigured: true,
       credentialRef: credential.ref, model: this.config.videoModel || 'doubao-seedance-2-0-fast-260128', runsRoot: this.root,
       skillRoot: this.skillsRoot, assetCacheRoot: this.cacheRoot, tosConfigured: Boolean(this.config.tosBucket),
       tosBucket: this.config.tosBucket || null,
-      tosSignerConfigured, bodyLimitBytes: BODY_LIMIT };
+      tosSignerConfigured, bodyLimitBytes: BODY_LIMIT,
+      // Installed asset identifiers only, so a client can reject an unavailable
+      // selection before spending four model stages; no paths, bytes or media.
+      skillAssets: await this.installedAssetIds() };
+  }
+  async installedAssetIds() {
+    const result = {};
+    for (const skill of ['ecommerce-hosts', 'ecommerce-locations']) {
+      try {
+        const base = await fs.realpath(path.join(this.skillsRoot, skill));
+        const manifest = await readJSON(path.join(base, 'assets.json'));
+        result[skill] = Object.keys(manifest.assets || {}).sort();
+      } catch { result[skill] = []; }
+    }
+    return result;
   }
   location(args) {
     requireValue(/^ads-[a-f0-9]{16}$/.test(args?.runId || ''), 'Invalid runId');
@@ -201,18 +215,44 @@ export class VideoTasks {
     // Installed server skill root is intentional: do not let client paths choose a repository override.
     const base = await fs.realpath(path.join(this.skillsRoot, skill));
     const manifest = await readJSON(path.join(base, 'assets.json'));
-    const asset = manifest.assets?.[assetId]; requireValue(asset?.file, `Missing installed skill asset: ${assetId}`);
-    const source = await fs.realpath(path.resolve(base, asset.file));
-    requireValue(source.startsWith(base + path.sep), 'Skill asset escapes installed skill root');
-    const bytes = await fs.readFile(source); const extension = path.extname(source).toLowerCase();
-    requireValue(!asset.sha256 || asset.sha256 === sha(bytes), `Installed skill asset checksum mismatch: ${assetId}`);
+    const asset = manifest.assets?.[assetId]; requireValue(asset, `Missing installed skill asset: ${assetId}`);
+    const extension = path.extname(asset.file || '').toLowerCase();
     const mediaType = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.wav': 'audio/wav', '.mp3': 'audio/mpeg' }[extension];
     requireValue(mediaType && (role === 'reference_image' ? mediaType.startsWith('image/') : mediaType.startsWith('audio/')), 'Unsupported skill media');
-    requireValue(bytes.length < (role === 'reference_audio' ? 15 : 30) * 1024 * 1024, 'Skill asset exceeds media size limit');
-    const file = `inputs/${label}${extension}`; await fs.mkdir(path.join(dir, 'inputs'), { recursive: true, mode: 0o700 });
-    await fs.writeFile(path.join(dir, file), bytes, { mode: 0o600 });
-    return { assetId, file, sha256: sha(bytes), bytes: bytes.length, mediaType, role, source: 'dsh-installed-skill', skill, sourcePath: source,
-      ...(asset.kind ? { kind: asset.kind } : {}), declaredHashMatches: true };
+    const limit = (role === 'reference_audio' ? 15 : 30) * 1024 * 1024;
+    const source = await this.installedSkillFile(base, asset.file, assetId);
+    if (source) {
+      const bytes = await fs.readFile(source);
+      requireValue(!asset.sha256 || asset.sha256 === sha(bytes), `Installed skill asset checksum mismatch: ${assetId}`);
+      requireValue(bytes.length < limit, 'Skill asset exceeds media size limit');
+      const file = `inputs/${label}${extension}`; await fs.mkdir(path.join(dir, 'inputs'), { recursive: true, mode: 0o700 });
+      await fs.writeFile(path.join(dir, file), bytes, { mode: 0o600 });
+      return { assetId, file, sha256: sha(bytes), bytes: bytes.length, mediaType, role, source: 'dsh-installed-skill', skill, sourcePath: source,
+        ...(asset.kind ? { kind: asset.kind } : {}), declaredHashMatches: true };
+    }
+    // Media bytes are not committed; a clone without the local copy resolves the
+    // content-addressed object recorded in the manifest instead.
+    requireValue(typeof asset.tos_key === 'string' && asset.tos_key, `Skill asset has no local copy and no tos_key: ${assetId}`);
+    requireValue(/^[0-9a-f]{64}$/.test(String(asset.sha256 || '')), `Skill asset has no sha256 to bind its TOS object: ${assetId}`);
+    requireValue(Number.isInteger(asset.bytes) && asset.bytes > 0 && asset.bytes < limit, 'Skill asset exceeds media size limit');
+    const bucket = this.tosBucket();
+    const stored = (await this.tosHead(bucket, asset.tos_key)).contentLength;
+    requireValue(stored === asset.bytes, `TOS object size differs from manifest: ${assetId} (${stored} != ${asset.bytes})`);
+    return { assetId, file: null, tos_key: asset.tos_key, sha256: asset.sha256, bytes: asset.bytes, mediaType, role, source: 'tos-object', skill,
+      sourcePath: `tos://${bucket}/${asset.tos_key}`, ...(asset.kind ? { kind: asset.kind } : {}), declaredHashMatches: true };
+  }
+  // Local copy is optional: a manifest that ships without media still resolves.
+  async installedSkillFile(base, relative, assetId) {
+    if (!relative) return null;
+    const candidate = path.resolve(base, relative);
+    requireValue(candidate.startsWith(base + path.sep), 'Skill asset escapes installed skill root');
+    try { const real = await fs.realpath(candidate); return real.startsWith(base + path.sep) ? real : null; }
+    catch (error) { if (error?.code === 'ENOENT') return null; throw new Error(`Cannot read installed skill asset ${assetId}: ${error.message}`); }
+  }
+  tosBucket() {
+    requireValue(this.config.tosBucket, 'tosBucket is not configured; inline-base64 transport was removed');
+    requireValue(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(this.config.tosBucket), 'Invalid server TOS bucket');
+    return this.config.tosBucket;
   }
   settings(input) {
     requireValue(input && ['16:9', '4:3', '1:1', '3:4', '9:16', '21:9'].includes(input.ratio), 'Invalid video ratio');
@@ -315,39 +355,51 @@ export class VideoTasks {
     await this.tosSignedRequest('PUT', { bucket, key, body: bytes, contentType: mediaType });
   }
   async mediaURL(asset, dir) {
-    const bytes = await fs.readFile(path.join(dir, asset.file));
-    requireValue(sha(bytes) === asset.sha256, 'Prepared media snapshot changed');
-    requireValue(this.config.tosBucket, 'tosBucket is not configured; inline-base64 transport was removed');
-    requireValue(/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(this.config.tosBucket), 'Invalid server TOS bucket');
-    const bucket = this.config.tosBucket;
-    const key = `ai-for-ads/assets/${asset.sha256}/${path.basename(asset.file)}`;
-    await fs.mkdir(this.cacheRoot, { recursive: true, mode: 0o700 });
-    const indexFile = path.join(this.cacheRoot, 'index.json');
-    const index = await exists(indexFile) ? await readJSON(indexFile) : { schema_version: 1, objects: {} };
-    let cached = index.objects?.[asset.sha256]?.tos_uri;
-    let uri = cached;
-    if (uri) {
-      // Reuse the object only when it still exists with the expected length.
-      const m = uri.match(/^tos:\/\/([^/]+)\/(.+)$/);
-      try { uri = m && m[1] === bucket && m[2].startsWith(`ai-for-ads/assets/${asset.sha256}/`) &&
-        (await this.tosHead(m[1], m[2])).contentLength === bytes.length ? uri : undefined; }
-      catch { uri = undefined; }
+    const bucket = this.tosBucket();
+    const expected = Number(asset.bytes);
+    requireValue(Number.isInteger(expected) && expected > 0, 'Media asset has no byte size to verify');
+    let uri;
+    if (asset.file) {
+      const bytes = await fs.readFile(path.join(dir, asset.file));
+      requireValue(sha(bytes) === asset.sha256, 'Prepared media snapshot changed');
+      requireValue(bytes.length === expected, 'Prepared media snapshot size changed');
+      const key = `ai-for-ads/assets/${asset.sha256}/${path.basename(asset.file)}`;
+      await fs.mkdir(this.cacheRoot, { recursive: true, mode: 0o700 });
+      const indexFile = path.join(this.cacheRoot, 'index.json');
+      const index = await exists(indexFile) ? await readJSON(indexFile) : { schema_version: 1, objects: {} };
+      let cached = index.objects?.[asset.sha256]?.tos_uri;
+      uri = cached;
+      if (uri) {
+        // Reuse the object only when it still exists with the expected length.
+        const m = uri.match(/^tos:\/\/([^/]+)\/(.+)$/);
+        try { uri = m && m[1] === bucket && m[2].startsWith(`ai-for-ads/assets/${asset.sha256}/`) &&
+          (await this.tosHead(m[1], m[2])).contentLength === bytes.length ? uri : undefined; }
+        catch { uri = undefined; }
+      }
+      if (!uri) {
+        uri = `tos://${bucket}/${key}`;
+        await this.tosPut(bucket, key, bytes, asset.mediaType);
+        requireValue((await this.tosHead(bucket, key)).contentLength === bytes.length, 'TOS upload size mismatch');
+        // Each object also has an immutable sidecar; index is a best-effort merged navigation cache.
+        await save(path.join(this.cacheRoot, `${asset.sha256}.json`), { sha256: asset.sha256, bytes: bytes.length, tos_uri: uri });
+        const latest = await exists(indexFile) ? await readJSON(indexFile) : { schema_version: 1, objects: {} };
+        latest.objects ||= {}; latest.objects[asset.sha256] = { sha256: asset.sha256, bytes: bytes.length, tos_uri: uri }; await save(indexFile, latest);
+      }
+    } else {
+      // No local bytes were snapshotted: bind the object the manifest points at.
+      requireValue(typeof asset.tos_key === 'string' && asset.tos_key, 'Asset has neither a local file nor a tos_key');
+      uri = `tos://${bucket}/${asset.tos_key}`;
+      requireValue((await this.tosHead(bucket, asset.tos_key)).contentLength === expected, 'TOS object length mismatch');
     }
-    if (!uri) {
-      uri = `tos://${bucket}/${key}`;
-      await this.tosPut(bucket, key, bytes, asset.mediaType);
-      requireValue((await this.tosHead(bucket, key)).contentLength === bytes.length, 'TOS upload size mismatch');
-      // Each object also has an immutable sidecar; index is a best-effort merged navigation cache.
-      await save(path.join(this.cacheRoot, `${asset.sha256}.json`), { sha256: asset.sha256, bytes: bytes.length, tos_uri: uri });
-      const latest = await exists(indexFile) ? await readJSON(indexFile) : { schema_version: 1, objects: {} };
-      latest.objects ||= {}; latest.objects[asset.sha256] = { sha256: asset.sha256, bytes: bytes.length, tos_uri: uri }; await save(indexFile, latest);
-    }
+    const key = uri.match(/^tos:\/\/[^/]+\/(.+)$/)[1];
     const { ak, sk } = await this.tosSignerCredentials();
     const url = tosPresignGetUrl({
-      ak, sk, bucket, key: uri.match(/^tos:\/\/[^/]+\/(.+)$/)[1],
+      ak, sk, bucket, key,
       region: this.config.tosRegion || 'cn-beijing',
       endpoint: this.config.tosEndpoint || 'https://tos-cn-beijing.volces.com',
-      expires: 3600,
+      // Long enough to survive provider queueing; the URL is signed per submission,
+      // never stored, so a longer window costs nothing.
+      expires: 86400,
     });
     // Anonymous readability probe with a tiny Range request instead of a full
     // download: the object is content-addressed and its length was just
@@ -362,7 +414,7 @@ export class VideoTasks {
     const contentRange = response.headers.get('content-range') || '';
     const total = Number(contentRange.split('/')[1]) || Number(response.headers.get('content-length'));
     await response.body?.cancel().catch?.(() => {});
-    requireValue(total === bytes.length, 'Signed TOS URL length mismatch');
+    requireValue(total === expected, 'Signed TOS URL length mismatch');
     return { url, transport: 'tos-signed-url', tos_uri: uri };
   }
   async providerRequest(method, suffix, body) {

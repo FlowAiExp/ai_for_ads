@@ -13,15 +13,16 @@ flowchart TD
     S1 --> S2["02 编剧"]
     S2 --> R2["02 一次审修"]
     R2 --> S3["03 导演"]
-    S3 --> R3["03 一次审修"]
-    R3 --> MD["director.md"]
+    S3 --> MD["director.md"]
+    S3 -.-> R3["03 一次审修（默认关闭，可手动）"]
+    R3 -.-> MD
     MD --> P4["run_pipeline.py prepare / run / collect 04"]
     P4 --> V4["DSH ads-video/video-* RPC"]
     V4 --> S4["DSH provider credentials + Seedance"]
     S4 --> MP4["同一 run 下保存视频、素材清单和任务结果"]
 ```
 
-00～03 每阶段各用一个独立 DSH session_id，互不继承上下文；02、03 生成后各开一个独立审修会话；04 有自己的视频 task_id，复用 00 会话作为任务身份。业务 run_id 将这些会话关联，不能混为同一种会话。
+00～03 每阶段各用一个独立 DSH session_id，互不继承上下文；02 生成后自动开一个独立审修会话，03 默认不自动审修、可用 `review` 手动触发；04 有自己的视频 task_id，复用 00 会话作为任务身份。业务 run_id 将这些会话关联，不能混为同一种会话。
 
 ## 哪个文件负责什么
 
@@ -33,15 +34,18 @@ flowchart TD
 | `scripts/input_stage.py` | 核验原图和有效版本的路径/内容，00处理图从 DSH 分块取回，建立原图→有效图映射 | 00 attempt 的 `processed/`、`image-manifest.json`；state 的有效版本记录 |
 | `scripts/video_stage.py` | 04素材版本核验与分块上传、服务端免费准备/安全重选、付费提交、状态查询、人工绑定已有任务、视频取回与校验 | 04 attempt 目录；不持有 DSH provider key |
 | `scripts/dsh_web.py` | 认证 cookie、RPC 信封、图片上传、响应核对 | cookie；远端 DSH 请求 |
-| `scripts/install_skills.py` | 复制完整 skill 包、校验 SHA256，更新前备份 | DSH_HOME/skills 和 skill-backups；与 run 调度分开 |
+| `scripts/install_skills.py` | 复制 skill 包的文字与清单、校验 SHA256，更新前备份；媒体缺失时跳过而非报错；默认同步所有探测到的 DSH home，`$DSH_HOME` 只追加不替代 | 各 DSH home 的 skills 和 skill-backups；与 run 调度分开 |
+| `scripts/sync_assets.py` | 按 `assets.json` 的 sha256/bytes 校验本地副本，补传缺失的 TOS 对象、回写 `tos_key`，或按 `--fetch` 取回本地副本 | `.local/assets/index.json` 与各 skill 的 `assets.json`；不写 run |
 | `dsh-plugin/index.mjs` | owner 鉴权、00～03阶段 PE 注册、只改变指定会话的模型、注册媒体 RPC | DSH 会话内状态，不改全局默认模型 |
 | `dsh-plugin/video-tasks.mjs` | 在 DSH 服务端读取 skills 媒体、从 provider 配置解析凭证、TOS/Seedance任务生命周期；原子废弃未提交准备、GET核验并绑定人工确认的已有任务 | attempt/server/ 与 DSH 配置的素材缓存 |
 | `config/stage_models.json` | 00～03 与 02/03 审修的模型与推理等级 | 初始化时快照到 state |
 | `config/video_stage.json` | 04 服务商和模型 | prepare 时核对；视频规格来自本次原始制作参数 |
-| `prompts/v2/*.md` | 00～03 PE 与 04 user prompt | 只读；00～03复制到 system.md，04复制并与导演稿组合 |
+| `prompts/<set>/*.md` | 该预设的 00～03 PE、审修 PE 与 04 user prompt | 只读；00～03复制到 system.md，04复制并与导演稿组合 |
+| `prompts/<set>/chain.json` | 该预设跑哪些阶段、哪些阶段审修 | 只读；init 时快照为 `state.stage_chain`，旧的 run 无此字段按 00→01→02→03 兼容 |
+| `state.json` 的 `prompt_set` | 选择 `prompts/<name>/` | init 时写入；run/review/prepare 按该目录读 PE；缺省为 `vip_20261201` |
 | `.agents/skills/*/SKILL.md` | 可发现的技能入口 | 只读知识源 |
-| `.agents/skills/*/references/` | 人物、服装、场地、创作方法及媒体原件 | 只读知识源 |
-| `.agents/skills/*/assets.json` | 稳定资产标识、文件位置、校验值 | 素材更新时维护；不存运行状态和临时 URL |
+| `.agents/skills/*/references/` | 人物、服装、场地、创作方法的档案；媒体原件不入 Git，字节以 TOS 对象为准 | 只读知识源 |
+| `.agents/skills/*/assets.json` | 稳定资产标识、原始路径、SHA256/字节数，以及指向 TOS 对象的 `tos_key` | 素材更新时维护；不存运行状态、桶名和临时 URL |
 | `cases/<name>/case.json` | 本 case 使用哪个 input.json 和哪些图片 | 只读输入清单 |
 | `tests/*` | 程序回归测试 | 系统临时测试目录；不产生业务模型调用 |
 
@@ -55,7 +59,7 @@ flowchart TD
 | 01 商品理解 | `doubao-seed-2-1-pro-260915` / high；商品理解 PE | 客户原始文本与搭配说明、00整理结果和全部有效视觉图片；不传制作参数 | 商品理解 JSON |
 | 02 编剧 | `deepseek-v4-1-flash-261017` / high；编剧 PE | 规范化制作参数（原始输入另存）、输入身份（主播/穿搭/场地编号）、00整理结果、01商品理解及搭配图编号与说明 | 编剧稿 JSON（含实际采用的展示搭配）；允许的非锁定字段调整；客户端生成完整有效制作参数 |
 | 03 导演 | `deepseek-v4-1-flash-261017` / high；导演 PE | 本 run 的有效制作参数 + 商品理解 + 编剧稿 + 搭配图编号与说明 + 主播、场地、导演 skill 名称 | 导演稿 JSON 和 `director.md`；原补图建议保留，生图提示词需显式开启 |
-| 02/03 审修 | 独立会话；审修 PE | 当前阶段完整稿件、客户要求、商品依据、机器检查提示、上游遗留问题 | `adopted.txt`；可解析时 `adopted-result.json`、`issues` |
+| 02 审修（03 默认关闭，可手动） | 独立会话；审修 PE | 当前阶段完整稿件、客户要求、商品依据、机器检查提示、编剧稿遗留问题 | `adopted.txt`；可解析时 `adopted-result.json`、`issues` |
 | 04 视频 | `doubao-seedance-2-0-fast-260128`；规格取本 run 的原始锁定参数 | 03完整导演稿 + 已填图片/音频编号的 04 user prompt + 按输入身份（主播/穿搭/场地编号）解析的 DSH skill 媒体 + 显式选择的有效商品图 + 02采用的有效搭配图 + 可选补图 | Seedance `task_id`、状态、取回的视频和校验值 |
 
 00 将已知操作按部件、路径、位置和结果留作可追溯资料，不决定拍摄篇幅；01 对照原文与图片核实，02 依客户意图分配体验和演示的时间，03 复核固定点与前后状态。03 的输入由 `stage_input()` 组装：完整编剧稿或 adopted 文本、合并后的有效参数、01 商品理解、技能名称；02 的输出契约和文本兜底保证可承接，PE 不描述导演的接收流程。各阶段保留独立的事实和观看约束，不能用结构校验代替成片的语义审核。字段空值及历史归档兼容规则见[运行指南](runbook.md#2-维护-case-输入)。

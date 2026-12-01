@@ -134,3 +134,95 @@ test('tosSignerCredentials reports missing DSH credential refs clearly', async (
   tasks.config = { tosAkEnv: 'TOS_ACCESS_KEY_ID', tosSkEnv: 'TOS_SECRET_ACCESS_KEY' };
   await assert.rejects(() => tasks.tosSignerCredentials(), /TOS signer credentials are not configured/);
 });
+
+async function withSkillRoot({ withMedia }) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'skill-root-'));
+  const skill = 'ecommerce-hosts';
+  const bytes = Buffer.from('\x89PNG\r\n\x1a\nskill-media-fixture-bytes');
+  const sha = sha256(bytes);
+  await fs.mkdir(path.join(root, skill, 'references'), { recursive: true });
+  await fs.writeFile(path.join(root, skill, 'assets.json'), JSON.stringify({
+    assets: { 'Z001-C002-look-image': { file: 'references/host.png', sha256: sha, bytes: bytes.length,
+      kind: 'masked_photo', tos_key: `ai-for-ads/assets/${sha}/host.png` } },
+  }));
+  if (withMedia) await fs.writeFile(path.join(root, skill, 'references/host.png'), bytes);
+  return { root, skill, bytes, sha };
+}
+
+test('skillAsset snapshots the local copy when the installed skill still carries media', async () => {
+  const { root, skill, sha, bytes } = await withSkillRoot({ withMedia: true });
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'attempt-'));
+  const tasks = makeTasks({ fetchImpl: async () => { throw new Error('should not reach TOS'); } });
+  tasks.skillsRoot = root;
+  const asset = await tasks.skillAsset(skill, 'Z001-C002-look-image', dir, 'host', 'reference_image');
+  assert.equal(asset.source, 'dsh-installed-skill');
+  assert.equal(asset.file, 'inputs/host.png');
+  assert.equal(asset.sha256, sha);
+  assert.deepEqual(await fs.readFile(path.join(dir, asset.file)), bytes);
+});
+
+test('skillAsset resolves a manifest-only skill through its tos_key instead of failing', async () => {
+  const { root, skill, sha, bytes } = await withSkillRoot({ withMedia: false });
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'attempt-'));
+  const calls = [];
+  const fetchImpl = async (url, opts = {}) => {
+    calls.push(opts.method || 'GET');
+    return { ok: true, status: 200, headers: { get: n => n === 'content-length' ? String(bytes.length) : null } };
+  };
+  const tasks = makeTasks({ fetchImpl });
+  tasks.skillsRoot = root;
+  const asset = await tasks.skillAsset(skill, 'Z001-C002-look-image', dir, 'host', 'reference_image');
+  assert.equal(asset.source, 'tos-object');
+  assert.equal(asset.file, null);
+  assert.equal(asset.tos_key, `ai-for-ads/assets/${sha}/host.png`);
+  assert.equal(asset.bytes, bytes.length);
+  assert.equal(asset.sourcePath, `tos://test-bucket/ai-for-ads/assets/${sha}/host.png`);
+  assert.deepEqual(calls, ['HEAD']);
+  await assert.rejects(() => fs.readFile(path.join(dir, 'inputs/host.png')), /ENOENT/);
+});
+
+test('skillAsset rejects a manifest-only skill whose object length disagrees', async () => {
+  const { root, skill } = await withSkillRoot({ withMedia: false });
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'attempt-'));
+  const fetchImpl = async () => ({ ok: true, status: 200, headers: { get: () => String(1) } });
+  const tasks = makeTasks({ fetchImpl });
+  tasks.skillsRoot = root;
+  await assert.rejects(
+    () => tasks.skillAsset(skill, 'Z001-C002-look-image', dir, 'host', 'reference_image'),
+    /TOS object size differs from manifest/,
+  );
+});
+
+test('mediaURL signs a manifest-only asset without uploading or reading a local snapshot', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'attempt-'));
+  const bytes = 4242;
+  const sha = sha256(Buffer.from('manifest-only'));
+  const calls = [];
+  const fetchImpl = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    calls.push(method + (opts.headers?.Range ? '+range' : ''));
+    if (method === 'HEAD') {
+      return { ok: true, status: 200, headers: { get: n => n === 'content-length' ? String(bytes) : null } };
+    }
+    return { ok: true, status: 206, headers: { get: n => n === 'content-range' ? `bytes 0-1023/${bytes}` : null },
+      body: { cancel: async () => {} } };
+  };
+  const tasks = makeTasks({ fetchImpl });
+  tasks.cacheRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'tos-cache-'));
+  const result = await tasks.mediaURL({ assetId: 'host', file: null, sha256: sha, bytes,
+    tos_key: `ai-for-ads/assets/${sha}/host.png`, mediaType: 'image/png', role: 'reference_image' }, dir);
+  assert.equal(result.transport, 'tos-signed-url');
+  assert.equal(result.tos_uri, `tos://test-bucket/ai-for-ads/assets/${sha}/host.png`);
+  assert.match(result.url, /X-Tos-Expires=86400/);
+  assert.deepEqual(calls, ['HEAD', 'GET+range']);
+});
+
+test('health reports installed asset identifiers so a client can fail before stage 00', async () => {
+  const { root } = await withSkillRoot({ withMedia: false });
+  const tasks = makeTasks({ fetchImpl: async () => { throw new Error('health must not call TOS'); } });
+  tasks.skillsRoot = root;
+  const report = await tasks.installedAssetIds();
+  assert.deepEqual(report['ecommerce-hosts'], ['Z001-C002-look-image']);
+  // A skill that is not installed reports an empty list instead of throwing.
+  assert.deepEqual(report['ecommerce-locations'], []);
+});

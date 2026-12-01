@@ -31,11 +31,17 @@ def _video_config(root: Path):
     return value
 
 
+def _review_enabled(state, stage):
+    if state.get("workflow_mode") != "review-once":
+        return False
+    return stage in state.get("review_stages", ["02", "03"])
+
+
 def _director(run_dir: Path, state: dict) -> str:
     step = state.get("steps", {}).get("03", {})
     if step.get("status") != "completed":
         raise DshError("Stage 03 must complete before preparing video")
-    if (state.get("workflow_mode") == "review-once" or step.get("review")) and step.get("review", {}).get("status") != "completed":
+    if (_review_enabled(state, "03") or step.get("review")) and step.get("review", {}).get("status") != "completed":
         raise DshError("Stage 03 review must finish before preparing video")
     attempt = run_dir / step["attempt"]
     markdown = attempt / "director.md"
@@ -95,26 +101,29 @@ def _upload_product(client, run_id, session_id, attempt_id, asset_id, path, sour
             "bytes": len(data), "media_type": media_type, "source": source_rel}
 
 
-def selected_creative_assets(writer: dict, host_manifest: dict, location_manifest: dict, effective: dict, selection: dict):
+def required_creative_asset_ids(effective: dict, selection: dict):
+    """Skill assets stage 04 will request, in submission order, before availability checks."""
     host_id = selection.get("主播", "")
     outfit_id = selection.get("穿搭", "")
     location_id = selection.get("场地", "")
     if not isinstance(location_id, str) or not re.fullmatch(r"P\d{3}", location_id):
         raise DshError("04 requires an installed scene-skill image with a valid P identifier; register a new scene first")
-    host_enabled = effective.get("主播是否出镜") != "否"
-    assets = [{"skill": "ecommerce-locations", "assetId": f"{location_id}-room-image", "role": "reference_image", "label": "room"}]
-    if host_enabled and outfit_id:
+    rows = [("ecommerce-locations", f"{location_id}-room-image", "room", "reference_image")]
+    if effective.get("主播是否出镜") != "否" and outfit_id:
         if not host_id:
             raise DshError("Selected outfit needs a host identifier")
-        assets.insert(0, {"skill": "ecommerce-hosts", "assetId": f"{host_id}-{outfit_id}-look-image",
-                          "role": "reference_image", "label": "host"})
-    voice_used = effective["主播是否口播"] == "是"
-    if voice_used:
+        rows.insert(0, ("ecommerce-hosts", f"{host_id}-{outfit_id}-look-image", "host", "reference_image"))
+    if effective["主播是否口播"] == "是":
         if not host_id:
             raise DshError("Spoken video needs a voice identity")
-        assets.append({"skill": "ecommerce-hosts", "assetId": f"{host_id}-voice-audio",
-                       "role": "reference_audio", "label": "voice"})
+        rows.append(("ecommerce-hosts", f"{host_id}-voice-audio", "voice", "reference_audio"))
+    return rows
+
+
+def selected_creative_assets(host_manifest: dict, location_manifest: dict, effective: dict, selection: dict):
     manifests = {"ecommerce-hosts": host_manifest, "ecommerce-locations": location_manifest}
+    assets = [{"skill": skill, "assetId": asset_id, "role": role, "label": label}
+              for skill, asset_id, label, role in required_creative_asset_ids(effective, selection)]
     for asset in assets:
         if asset["assetId"] not in manifests[asset["skill"]].get("assets", {}):
             raise DshError("Selected skill media is unavailable: " + asset["assetId"])
@@ -124,22 +133,7 @@ def selected_creative_assets(writer: dict, host_manifest: dict, location_manifes
     return assets
 
 
-def arrangement_rules(arrangements, matching_assets=()):
-    """Write the styling rule from what the writer actually adopted."""
-    text_only = [str(row.get("对象", "")).strip() for row in arrangements or []
-                 if isinstance(row, dict) and not row.get("参考素材")]
-    rules = []
-    if text_only:
-        names = "、".join(name for name in text_only if name)
-        rules.append(f"本片搭配（{names}）没有参考图，按导演稿的文字执行。" if names
-                     else "本片搭配没有参考图，按导演稿的文字执行。")
-    if matching_assets:
-        rules.append("搭配图只保留和剧本一致的部分，不照着图加动作，也不把它当开场画面用。")
-    return "\n\n".join(rules)
-
-
-def render_user_prompt(template: str, creative_assets: list, product_ids: list, matching_assets=(), host_kind=None,
-                       arrangements=None):
+def render_user_prompt(template: str, creative_assets: list, product_ids: list, matching_assets=(), host_kind=None):
     """Refer to the exact image/audio order sent in Seedance content."""
     references = []
     image_number = audio_number = 0
@@ -159,27 +153,29 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
                                       (("host", "图片"), ("room", "图片"), ("product", "图片"), ("voice", "音频")))
     if len(hosts) > 1 or not rooms or not products or len(voices) > 1:
         raise DshError("04 needs location and product references, with at most one host and one voice reference")
-    host_note = ""
-    if hosts and host_kind == "lineart":
-        host_note = "参考图中的线稿笔触只用于识别，不带入成片。"
-    elif hosts and host_kind == "masked_photo":
-        host_note = "遮脸标记不带入成片，被遮挡的五官不作为已核验的外观依据。"
-    lines = ([f"- {hosts[0]}：主播身份与基础造型参考。未被替换的单品按参考图保留；若目标商品替换了基础造型中的单品，从首帧起只呈现导演稿确定的造型，旧单品全片不再出现。不要演换装、穿脱或渐变，也不要复制参考图的白底、分格排版或静止姿态。" +
-              (host_note if "{线稿参考说明}" not in template else "")] if hosts else []) + [
-             f"- {'、'.join(rooms)}：拍摄场地参考；只使用已选场景，灯具状态、设备显隐和人物入画按导演稿执行，不复制边框或界面。",
-             f"- {'、'.join(products)}：选中商品参考，只参考图中的商品，不带入模特、鞋包或背景。"]
+    host_note = "参考图中的线稿笔触只用于识别，不带入成片。" if hosts and host_kind == "lineart" else ""
+    host_suffix = ""
+    if host_note and "{线稿参考说明}" not in template:
+        host_suffix = "；参考图中的线稿笔触只用于识别，不带入成片"
+    lines = ([f"- {hosts[0]}：主播身份与基础造型参考{host_suffix}。"] if hosts else []) + [
+             f"- {'、'.join(rooms)}：拍摄场地参考。",
+             f"- {'、'.join(products)}：商品参考，只参考图中的商品及结构；颜色以导演稿为准，不带入模特、椅子、道具、背景、文字或尺寸标注。"]
     if voices:
-        lines.append(f"- {voices[0]}：对应主播音色参考；只保持声音身份，不复制样音原话、语言、伴奏或背景。")
+        lines.append(f"- {voices[0]}：对应主播音色参考。")
     for item in references:
         if item["label"] == "matching":
-            lines.append(f"- 图片{item['number']}：{item['说明']}" +
-                         ("只参考指定对象，不扩大售卖范围或引入附带人物、背景。" if "{搭配图边界}" not in template else ""))
+            text = str(item.get("说明", "")).strip()
+            match = re.search(r"参考对象：(.+?)。", text)
+            if match:
+                label = re.sub(r"（[^）]*）", "", match.group(1)).strip()
+                text = f"参考对象：{label}" if label else "参考对象：指定搭配物"
+            lines.append(f"- 图片{item['number']}：{text or '参考对象：指定搭配物'}")
     if template.count("{参考素材清单}") != 1:
         raise DshError("04 user prompt template has missing or duplicate placeholders")
-    remaining_template = re.sub(r"\{(?:参考素材清单|主播参考说明|主播图片编号|线稿参考说明|搭配图边界|搭配执行规则)\}", "", template)
+    remaining_template = re.sub(r"\{(?:参考素材清单|主播参考说明|主播图片编号|线稿参考说明|搭配图边界)\}", "", template)
     if re.search(r"\{[^{}]+\}", remaining_template):
         raise DshError("04 user prompt template has an unknown placeholder")
-    optional = ("{主播参考说明}", "{主播图片编号}", "{线稿参考说明}", "{搭配图边界}", "{搭配执行规则}")
+    optional = ("{主播参考说明}", "{主播图片编号}", "{线稿参考说明}", "{搭配图边界}")
     if any(template.count(field) > 1 for field in optional):
         raise DshError("04 template has duplicate conditional placeholders")
     if "{主播参考说明}" in template and "{主播图片编号}" in template:
@@ -194,7 +190,6 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
         prompt = prompt.replace("{主播图片编号}", str(next(item["number"] for item in references if item["label"] == "host")))
     prompt = prompt.replace("{线稿参考说明}", host_note)
     prompt = prompt.replace("{搭配图边界}", "- 搭配图：只参考清单指定的对象和特征，不扩大售卖范围。\n" if matching_assets else "")
-    prompt = prompt.replace("{搭配执行规则}", arrangement_rules(arrangements, matching_assets))
     prompt = prompt.replace("{参考素材清单}", "\n".join(lines))
     return prompt, references
 
@@ -411,7 +406,7 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         "ecommerce-locations": read_json(root / ".agents" / "skills" / "ecommerce-locations" / "assets.json")
     }
     selection = state.get("selection") or selection_of(source)
-    selected_assets = selected_creative_assets(writer, *local_manifests.values(), effective, selection)
+    selected_assets = selected_creative_assets(*local_manifests.values(), effective, selection)
     image_count = sum(x["role"] == "reference_image" for x in selected_assets) + len(selected) + len(matching)
     if image_count > 9:
         raise DshError("Selected references exceed 9 images; reduce product views or supplemental images without dropping adopted matching references")
@@ -424,8 +419,7 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
     host_asset = next((item for item in selected_assets if item["label"] == "host"), None)
     host_kind = (local_manifests["ecommerce-hosts"]["assets"][host_asset["assetId"]].get("kind")
                  if host_asset else None)
-    prompt, references = render_user_prompt(template, selected_assets, product_ids, matching, host_kind=host_kind,
-                                            arrangements=writer.get("本片展示搭配", []))
+    prompt, references = render_user_prompt(template, selected_assets, product_ids, matching, host_kind=host_kind)
     director = _director(run_dir, state)
     product_versions = checked_product_files(run_dir, state, require_effective=True)
     if previous and previous.get("status") in {"prepared", "preparation-unknown"}:

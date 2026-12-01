@@ -3,3 +3,12 @@
 runs/
 __pycache__/
 .venv/
+cases/*
+!cases/.gitkeep
+!cases/cushion-1/
+.agents/skills/**/*.png
+.agents/skills/**/*.jpg
+.agents/skills/**/*.jpeg
+.agents/skills/**/*.webp
+.agents/skills/**/*.wav
+.agents/skills/**/*.mp3

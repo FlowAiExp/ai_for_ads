@@ -19,7 +19,7 @@ from input_stage import checked_product_files, materialize_images, validate_face
 from matching import matching_sources, checked_matching_files, validate_matching_knowledge, used_matching_ids
 from production import locked_production, video_settings
 from test_pipeline import director_fixture, product_fixture, writer_fixture
-from video_stage import collect_video, prepare_video, matching_for_video, reconcile_video, render_user_prompt, selected_creative_assets, submit_video
+from video_stage import _director, collect_video, prepare_video, matching_for_video, reconcile_video, render_user_prompt, selected_creative_assets, submit_video
 
 PROJECT = Path(__file__).resolve().parents[1]
 IMAGE = b'\x89PNG\r\n\x1a\nreference-bytes'
@@ -96,23 +96,29 @@ class MatchingTests(unittest.TestCase):
                 ('ecommerce-locations', locations, 'P002-room-image')):
             with self.subTest(asset_id=asset_id):
                 row = manifest['assets'][asset_id]
-                file = (skills / skill / row['file']).resolve(strict=True)
+                self.assertRegex(row['sha256'], r'^[0-9a-f]{64}$')
+                self.assertLess(row['bytes'], 30 * 1024 * 1024)
+                # Media bytes are not committed; a clone resolves them through the
+                # content-addressed TOS object recorded in the manifest.
+                self.assertEqual(row['tos_key'], f'ai-for-ads/assets/{row["sha256"]}/{row["tos_key"].rsplit("/", 1)[-1]}')
+                self.assertRegex(row['tos_key'].rsplit('/', 1)[-1], r'\.(png|wav)$')
+                file = (skills / skill / row['file']).resolve()
                 self.assertIn((skills / skill).resolve(), file.parents)
                 self.assertEqual(file.suffix, '.png')
-                data = file.read_bytes()
-                self.assertTrue(data.startswith(b'\x89PNG\r\n\x1a\n'))
-                self.assertEqual(len(data), row['bytes'])
-                self.assertLess(len(data), 30 * 1024 * 1024)
-                self.assertEqual(hashlib.sha256(data).hexdigest(), row['sha256'])
+                if file.is_file():
+                    data = file.read_bytes()
+                    self.assertTrue(data.startswith(b'\x89PNG\r\n\x1a\n'))
+                    self.assertEqual(len(data), row['bytes'])
+                    self.assertEqual(hashlib.sha256(data).hexdigest(), row['sha256'])
         writer = writer_fixture(spoken=False)
-        self.assertEqual([x['assetId'] for x in selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"}, {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"})],
+        self.assertEqual([x['assetId'] for x in selected_creative_assets(hosts, locations, {"主播是否口播": "否"}, {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"})],
                          ['Z001-C002-look-image', 'P001-room-image'])
         base = writer['本片创作基础']
         base['基础穿搭']['编号'] = 'C003'
         base['场地']['编号'] = 'P002'
-        assets = selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"}, {"主播": "Z001", "穿搭": "C003", "场地": "P002", "出镜": "是"})
+        assets = selected_creative_assets(hosts, locations, {"主播是否口播": "否"}, {"主播": "Z001", "穿搭": "C003", "场地": "P002", "出镜": "是"})
         self.assertEqual([x['assetId'] for x in assets], ['Z001-C003-look-image', 'P002-room-image'])
-        template = (PROJECT / 'prompts/v2/04_视频生成用户提示词.md').read_text(encoding='utf-8')
+        template = (PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md').read_text(encoding='utf-8')
         prompt, refs = render_user_prompt(template, assets, ['product-01'],
                                          host_kind=hosts['assets']['Z001-C003-look-image']['kind'])
         self.assertEqual([(x['assetId'], x['number']) for x in refs],
@@ -120,10 +126,10 @@ class MatchingTests(unittest.TestCase):
         self.assertIn('遮脸标记不带入成片', prompt)
         base['基础穿搭']['归属主播编号'] = 'Z002'
         with self.assertRaises(DshError):
-            selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"}, {"主播": "", "穿搭": "C003", "场地": "P002", "出镜": "是"})
+            selected_creative_assets(hosts, locations, {"主播是否口播": "否"}, {"主播": "", "穿搭": "C003", "场地": "P002", "出镜": "是"})
         base['基础穿搭']['是否启用'] = '否'
         base['主播']['是否启用'] = '否'
-        self.assertEqual([x['assetId'] for x in selected_creative_assets(writer, hosts, locations, {"主播是否口播": "否"}, {"主播": "", "穿搭": "", "场地": "P002", "出镜": "是"})],
+        self.assertEqual([x['assetId'] for x in selected_creative_assets(hosts, locations, {"主播是否口播": "否"}, {"主播": "", "穿搭": "", "场地": "P002", "出镜": "是"})],
                          ['P002-room-image'])
 
     def test_template_checks_do_not_treat_reference_text_as_placeholders(self):
@@ -367,11 +373,11 @@ class MatchingTests(unittest.TestCase):
             self.assertIn('保持要求：保留原木色。 参考对象：边桌。', note)
             self.assertIn('保持要求：桌面不放无关物品。', note)
             creative = [{'assetId': 'P001-room-image', 'label': 'room', 'role': 'reference_image'}]
-            template = (PROJECT / 'prompts/v2/04_视频生成用户提示词.md').read_text()
+            template = (PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md').read_text()
             prompt, references = render_user_prompt(template, creative, ['product-01'], matching)
             self.assertEqual([(row['assetId'], row['number']) for row in references],
                              [('P001-room-image', 1), ('product-01', 2), ('matching-02', 3), ('matching-01', 4)])
-            self.assertIn('图片4：' + note, prompt)
+            self.assertIn('图片4：参考对象：阿迪朗克椅', prompt)
             self.assertNotIn('matching-01', prompt)
 
     def test_empty_matching_requirements_do_not_invent_a_constraint(self):
@@ -402,21 +408,17 @@ class MatchingTests(unittest.TestCase):
     def test_unadopted_matching_images_and_text_only_arrangements_add_no_image_entry(self):
         with tempfile.TemporaryDirectory() as folder:
             run, state, writer = self.make_video_fixture(Path(folder))
-            template = (PROJECT / 'prompts/v2/04_视频生成用户提示词.md').read_text()
+            template = (PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md').read_text()
             creative = [{'assetId': 'P001-room-image', 'label': 'room', 'role': 'reference_image'}]
             for rows in ([], [arrangement([])]):
                 with self.subTest(rows=rows):
                     writer['本片展示搭配'] = rows
                     matching, adopted = matching_for_video(run, state, writer)
                     self.assertEqual((matching, adopted), ([], []))
-                    prompt, references = render_user_prompt(template, creative, ['product-01'], matching,
-                                                           arrangements=rows)
+                    prompt, references = render_user_prompt(template, creative, ['product-01'], matching)
                     self.assertEqual([row['assetId'] for row in references], ['P001-room-image', 'product-01'])
                     self.assertNotIn('参考对象：', prompt)
-                    if rows:
-                        self.assertIn('本片搭配（搭配物）没有参考图，按导演稿的文字执行。', prompt)
-                    else:
-                        self.assertNotIn('没有参考图', prompt)
+                    self.assertNotIn('没有参考图', prompt)
 
     def test_prepare_uploads_matching_and_supplement_preserving_purpose_without_an_actor(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -440,15 +442,14 @@ class MatchingTests(unittest.TestCase):
                         *uploaded.values()]}
                     raise AssertionError(method)
             with contextlib.redirect_stdout(io.StringIO()):
-                prepare_video(Client(), root, run, state, [1], PROJECT / 'prompts/v2/04_视频生成用户提示词.md', pipeline.save_json, supplemental)
+                prepare_video(Client(), root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json, supplemental)
             attempt = run / state['steps']['04']['attempt']
             request = pipeline.read_json(attempt / 'prepare-request.json')
             self.assertIs(request['settings']['generate_audio'], False)
             self.assertEqual(request['matching'][0]['assetId'], 'matching-01')
             self.assertIn('开场已经组合好', request['matching'][0]['说明'])
-            self.assertIn('参考对象：搭配物。本片用法：与目标商品组合展示；开场已经组合好。保持要求：保留参考外观。',
-                          request['userPrompt'])
-            self.assertIn(request['matching'][0]['说明'], request['userPrompt'])
+            self.assertIn('图片3：参考对象：搭配物', request['userPrompt'])
+            self.assertNotIn(request['matching'][0]['说明'], request['userPrompt'])
             self.assertNotIn('matching-01', request['userPrompt'])
             self.assertNotIn('浅色织物表面', request['userPrompt'])
             self.assertEqual(request['matching'][1]['assetId'], 'generated-01')
@@ -496,7 +497,7 @@ class MatchingTests(unittest.TestCase):
                     if method == 'video/health': return {'tosBucket': pipeline.read_json(root / 'config/video_stage.json')['tosBucket'], 'matchingReferences': True}
                     raise AssertionError(method)
             with self.assertRaises(DshError):
-                prepare_video(Client(), root, run, state, list(range(1, 8)), PROJECT / 'prompts/v2/04_视频生成用户提示词.md', pipeline.save_json)
+                prepare_video(Client(), root, run, state, list(range(1, 8)), PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
             self.assertEqual(methods, ['video/health'])
 
     def test_product_versions_reject_original_effective_and_manifest_changes(self):
@@ -522,14 +523,14 @@ class MatchingTests(unittest.TestCase):
             (run / 'inputs/p.png').write_bytes(IMAGE + b'changed')
             client = PreparedVideoClient(pipeline.read_json(root / 'config/video_stage.json'))
             with self.assertRaisesRegex(DshError, 'snapshot'):
-                prepare_video(client, root, run, state, [1], PROJECT / 'prompts/v2/04_视频生成用户提示词.md', pipeline.save_json)
+                prepare_video(client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
             self.assertFalse(any(method in {'video/upload', 'video/prepare', 'video/abandon'} for method, _ in client.calls))
 
     def test_reselect_only_abandons_prepared_and_preserves_history(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             root = Path(folder); run, state, _ = self.make_video_fixture(root)
             client = PreparedVideoClient(pipeline.read_json(root / 'config/video_stage.json'))
-            args = (client, root, run, state, [1], PROJECT / 'prompts/v2/04_视频生成用户提示词.md', pipeline.save_json)
+            args = (client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
             prepare_video(*args)
             old = state['steps']['04']['attempt']
             with self.assertRaisesRegex(DshError, 'reselect'):
@@ -549,7 +550,7 @@ class MatchingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             root = Path(folder); run, state, _ = self.make_video_fixture(root)
             client = PreparedVideoClient(pipeline.read_json(root / 'config/video_stage.json'))
-            args = (client, root, run, state, [1], PROJECT / 'prompts/v2/04_视频生成用户提示词.md', pipeline.save_json)
+            args = (client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
             prepare_video(*args)
             old = state['steps']['04']['attempt']
             client.race_submit = True
@@ -570,7 +571,7 @@ class MatchingTests(unittest.TestCase):
                 client.drop_prepare_once = drop_before
                 client.fail_prepare_once = not drop_before
                 with self.assertRaises(DshError):
-                    prepare_video(client, root, run, state, [1], PROJECT / 'prompts/v2/04_视频生成用户提示词.md', pipeline.save_json)
+                    prepare_video(client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
                 attempt = state['steps']['04']['attempt']
                 self.assertEqual(state['steps']['04']['status'], 'preparation-unknown')
                 self.assertTrue((run / attempt / 'expected-assets.json').is_file())
@@ -593,7 +594,7 @@ class MatchingTests(unittest.TestCase):
                     raise DshError('Upload failed')
                 return original(method, args, **kwargs)
             with patch.object(client, 'rpc', side_effect=fail_upload), self.assertRaises(DshError):
-                prepare_video(client, root, run, state, [1], PROJECT / 'prompts/v2/04_视频生成用户提示词.md', pipeline.save_json)
+                prepare_video(client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
             self.assertEqual(state['steps']['04']['status'], 'failed')
             self.assertTrue((run / state['steps']['04']['attempt'] / 'prompt.txt').is_file())
             self.assertIn(state['steps']['04']['attempt'], (run / 'README.md').read_text())
@@ -626,14 +627,14 @@ class MatchingTests(unittest.TestCase):
             root = Path(folder); run, state, _ = self.make_video_fixture(root)
             (run / '03/director.md').write_text('Changed after validation')
             client = PreparedVideoClient(pipeline.read_json(root / 'config/video_stage.json'))
-            prepare_video(client, root, run, state, [1], PROJECT / 'prompts/v2/04_视频生成用户提示词.md', pipeline.save_json)
+            prepare_video(client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
             self.assertTrue(any(method == 'video/prepare' for method, _ in client.calls))
 
     def test_unknown_submission_is_never_replayed_and_manual_binding_is_explicit(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             root = Path(folder); run, state, _ = self.make_video_fixture(root)
             client = PreparedVideoClient(pipeline.read_json(root / 'config/video_stage.json'))
-            prepare_video(client, root, run, state, [1], PROJECT / 'prompts/v2/04_视频生成用户提示词.md', pipeline.save_json)
+            prepare_video(client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
             task = client.tasks[Path(state['steps']['04']['attempt']).name]
             task['status'] = 'submission-unknown'
             state['steps']['04']['status'] = 'submission-unknown'
@@ -654,6 +655,17 @@ class MatchingTests(unittest.TestCase):
             self.assertEqual(state['steps']['04']['task_id'], 'cgt-existing')
             self.assertEqual(state['steps']['04']['status'], 'running')
             self.assertTrue((run / state['steps']['04']['attempt'] / 'reconcile-result.json').is_file())
+
+
+    def test_director_allows_unreviewed_03_when_review_is_off(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            attempt = root / 'attempts/03'
+            attempt.mkdir(parents=True)
+            (attempt / 'director.md').write_text('# director', encoding='utf-8')
+            state = {'workflow_mode': 'review-once', 'review_stages': ['02'],
+                     'steps': {'03': {'status': 'completed', 'attempt': 'attempts/03'}}}
+            self.assertEqual(_director(root, state), '# director')
 
 
 if __name__ == '__main__': unittest.main()

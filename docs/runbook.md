@@ -7,21 +7,36 @@
 2026-11-30 已在此实例完成插件 `0.4.3` 与四个完整 skill 包更新，安装文件与项目源文件一致；重启后文本/视频 health 均为 `0.4.3`，能力与凭证配置、00～03模型目录、视频provider/model/bucket及服务资源路径已核对，服务环境的 Pillow `10.3.0` 可用。仅做部署和只读核验，未调用付费生成。以下保留后续安装与更新步骤；每次更新仍须重新核验。首次使用先安装完整 skills 和插件：
 
 ```sh
-export DSH_HOME="$HOME/.dsh-headless"
 python3 -B scripts/install_skills.py --update
 dsh plugin --profile web add file:/Users/montxiao/ai_for_ads/dsh-plugin
 ```
 
-`--update` 会备份旧 skills，并同步完整包（包括导演补图等可选模块），不能只复制 `SKILL.md`。更新已有插件时，在确认同一服务的 `DSH_HOME` 后执行：
+本机同时存在两个 DSH 环境：`~/.dsh`（桌面应用）和 `~/.dsh-headless`（63646 的 launchd 服务，由 plist 的 `DSH_WEB_HOME` 指定）。skill 的媒体字节不入库，每个环境各自保存一份安装副本，所以**两边都必须同步**；只同步 `$DSH_HOME` 指向的那一个，正是两份漂移的原因。`install_skills.py` 默认探测所有已存在的 home，`$DSH_HOME` 只用于追加而不是替代：
 
 ```sh
-export DSH_HOME="$HOME/.dsh-headless"
+python3 -B scripts/install_skills.py --check    # 只读比对，报告哪个 home 需要更新
+python3 -B scripts/install_skills.py --update   # 备份并替换有差异的包
+python3 -B scripts/install_skills.py --update --dsh-home ~/.dsh --dsh-home ~/.dsh-headless   # 显式指定
+```
+
+`--update` 会备份旧 skills 到各 home 的 `skill-backups/`，并同步完整包（包括导演补图等可选模块），不能只复制 `SKILL.md`。更新已有插件时：
+
+```sh
 python3 -B scripts/install_skills.py --update
 dsh plugin --profile web remove dsh-ads-video
 dsh plugin --profile web add file:/Users/montxiao/ai_for_ads/dsh-plugin
 ```
 
 remove/add 避免 pnpm 的本地包缓存；不依赖硬链接同步。确认 `$DSH_HOME/profiles/web/package.json` 的 `dsh.profile.bundles` 包含 `dsh-ads-video`，安装依赖不会自动启用 bundle。
+
+skill 的媒体字节（主播定妆照、场地图、音色）不提交 Git，只提交 `SKILL.md`、`profile.md`、知识文件和 `assets.json`。新克隆的仓库没有这些图片也能跑 04：插件按清单里的 `tos_key` 直接引用 TOS 对象，每次提交现签 24 小时 URL。本地副本只用于查看，缺失时取回而不是重传：
+
+```sh
+python3 -B scripts/sync_assets.py --dry-run   # 只读核对：哪些对象缺失或需上传
+python3 -B scripts/sync_assets.py --fetch     # 从 TOS 取回缺失的本地副本并校验 SHA256
+```
+
+只有更换素材、桶或路径时才需要上传：`python3 -B scripts/sync_assets.py` 会校验本地文件与清单一致后补传缺失对象，并回写 `tos_key`。它不修改桶名，桶仍以 `config/video_stage.json` 为唯一来源。
 
 `dsh` 未在 PATH 时，本机 CLI 为 `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`，调用时将整个路径加引号。
 
@@ -33,7 +48,7 @@ python3 -B scripts/run_pipeline.py login
 python3 -B scripts/run_pipeline.py doctor
 ```
 
-确认文本、视频插件均为 `0.4.3`，`matchingReferences`、`preparationReselection`、`manualReconciliation`、`credentialConfigured`、`tosConfigured`、`tosSignerConfigured` 为 true，且模型目录含配置中的 00～03 模型。doctor 回报才证明运行实例已加载新版，源码版本不证明部署完成。00 图片处理还需服务端 `python3` 和 Pillow。
+确认文本、视频插件均为 `0.4.4`，`matchingReferences`、`preparationReselection`、`manualReconciliation`、`credentialConfigured`、`tosConfigured`、`tosSignerConfigured` 为 true，且模型目录含配置中的 00～03 模型。doctor 回报才证明运行实例已加载新版，源码版本不证明部署完成。00 图片处理还需服务端 `python3` 和 Pillow。
 
 模型路由与凭证使用该 Web 实例的配置。TOS 签名密钥引用为 `TOS_ACCESS_KEY_ID`、`TOS_SECRET_ACCESS_KEY`，由 `$DSH_HOME/.env`（权限0600）注入，重启后生效；`tosBucket` 须与 `config/video_stage.json` 一致。签名和传输机制见[架构说明](architecture.md#第四步与素材管理)。
 
@@ -43,7 +58,7 @@ PE 在阶段提交时读取，无需安装；已成功阶段不会随源码更�
 
 ## 2. 维护 case 输入
 
-鞋子示例位于 `cases/shoes/`：
+仓库内保留的示例是坐垫 case，位于 `cases/cushion-1/`。其余 case 不入库，按同样结构自备：
 
 ```json
 {
@@ -51,8 +66,7 @@ PE 在阶段提交时读取，无需安装；已成功阶段不会随源码更�
   "images": [
     "images/商品图1.png",
     "images/商品图2.png",
-    "images/商品图3.png",
-    "images/商品图4.png"
+    "images/商品图3.png"
   ],
   "matching_images": []
 }
@@ -86,11 +100,22 @@ PE 在阶段提交时读取，无需安装；已成功阶段不会随源码更�
 
 ## 3. 初始化并逐段执行
 
-```sh
-python3 -B scripts/run_pipeline.py init --case cases/shoes/case.json
+`--prompt-set` 选择预设目录，两套是各自独立的调用入口。当前 `vip_20261201` 与 `lean_20261201` 的 PE 内容和链路完全相同，`lean` 待后续单独调整。
+
+每个预设目录的 `chain.json` 声明跑哪些阶段、哪些阶段审修：
+
+```json
+{ "stages": ["00", "01", "02", "03"], "review": ["02"] }
 ```
 
-返回 run_id 与实际 session_id。初始化保存原始输入与图片副本、模型表、skills 发现列表，并创建专用工作区，不推理；新 run 在 `state.product_images` 记录每张原始商品图的编号、run 内路径与 SHA256。历史 run 不改写，缺初始化 hash 不能事后补证初始化原版，新规则用新 run。
+链路在 init 时快照进 `state.json.stage_chain`，之后改 `chain.json` 只影响新 run；`--review-stages` 可覆盖审修设置。要分叉时改 `chain.json` 的阶段列表并去掉不再需要的 PE 文件；执行不在链路上的阶段会直接报错，不会静默跳过。
+
+
+```sh
+python3 -B scripts/run_pipeline.py init --case cases/cushion-1/case.json
+```
+
+返回 run_id 与实际 session_id。初始化保存原始输入与图片副本、模型表、skills 发现列表，并创建专用工作区，不推理；新 run 默认只审修 02，需要恢复 03 审修时在 init 时传 `--review-stages 02,03`；新 run 在 `state.product_images` 记录每张原始商品图的编号、run 内路径与 SHA256。历史 run 不改写，缺初始化 hash 不能事后补证初始化原版，新规则用新 run。
 
 默认模型配置：
 
@@ -100,11 +125,11 @@ python3 -B scripts/run_pipeline.py init --case cases/shoes/case.json
 | 01 | volcengine-ark | doubao-seed-2-1-pro-260915 | high |
 | 02 | volcengine-ark | deepseek-v4-1-flash-261017 | high |
 | 03 | volcengine-ark | deepseek-v4-1-flash-261017 | high |
-| review（02/03 审修） | volcengine-ark | deepseek-v4-1-flash-261017 | high |
+| review（02 审修；03 手动时） | volcengine-ark | deepseek-v4-1-flash-261017 | high |
 
 审修模型同样来自 `stage_models.json` 的 `review` 条目，初始化时与 00～03 一起快照进 state；`--provider`、`--model`、`--reasoning-effort` 只覆盖 00～03，不改审修模型。缺少 `review` 条目的配置会让 init 直接失败，旧 run 没有该快照时也会明确报错。
 
-每个阶段各用一个独立 DSH Web 会话：00 在 init 时创建，01、02、03 在首次 run 时创建，互不继承上下文；02、03 生成后各开一个独立审修会话。各阶段不会自动触发下一步。00 会整理创作要求、商品详情、补充文件与图片文字，检查十项锁定设置并识别人脸（有可辨人脸时），再产生 `image-manifest.json`：每张原图只对应一张有效图，未修改图沿用原图，修改图指向 00 attempt 的 `processed/`；逐图保存 `original_sha256` 和有效版本 `sha256`，对应记录保留在 `state.effective_product_images`。00/01/04 使用前检查路径与内容版本，上传前再按 `expected_hash` 核验实际读取内容，不能靠同文件名认定版本不变。02 接收完整规范化制作参数，成功后将允许调整的非锁定字段合并成完整 `effective-production.json` 交给03，十项原始锁定不变。每步完成后查看 run 的导航、状态和当前 attempt 结果。
+每个阶段各用一个独立 DSH Web 会话：00 在 init 时创建，01、02、03 在首次 run 时创建，互不继承上下文；02 生成后自动开一个独立审修会话；03 默认不自动审修，需要时用 `review <run_id> 03` 手动触发。各阶段不会自动触发下一步。00 会整理创作要求、商品详情、补充文件与图片文字，检查十项锁定设置并识别人脸（有可辨人脸时），再产生 `image-manifest.json`：每张原图只对应一张有效图，未修改图沿用原图，修改图指向 00 attempt 的 `processed/`；逐图保存 `original_sha256` 和有效版本 `sha256`，对应记录保留在 `state.effective_product_images`。00/01/04 使用前检查路径与内容版本，上传前再按 `expected_hash` 核验实际读取内容，不能靠同文件名认定版本不变。02 接收完整规范化制作参数，成功后将允许调整的非锁定字段合并成完整 `effective-production.json` 交给03，十项原始锁定不变。每步完成后查看 run 的导航、状态和当前 attempt 结果。
 
 ```sh
 python3 -B scripts/run_pipeline.py run <run_id> 00
@@ -125,13 +150,13 @@ python3 -B scripts/run_pipeline.py collect <run_id> 02
 
 00～03的run默认等待600秒，超时不代表远端任务失败。文本阶段collect只查询已有提交，不创建会话、不重发prompt。遇到DSH人工输入/审批时，在原Web会话处理，再collect。
 
-02、03 生成成功后会在独立会话里提交一次审修，同样用 `--wait` 轮询（默认 600 秒）。审修超时只停止等待，不会请求取消，也不会采用初稿：`review` 保持 `submitted`，用 `review <run_id> 02|03` 或 `collect <run_id> <stage>` 继续查询。审修没有变成 `completed` 之前，下游阶段和 04 的准备都会被拒绝。显式审修一次：`python3 -B scripts/run_pipeline.py review <run_id> 02`。
+02 生成成功后会在独立会话里自动提交一次审修，同样用 `--wait` 轮询（默认 600 秒）；03 默认不自动审修，需要时显式运行 `python3 -B scripts/run_pipeline.py review <run_id> 03`。审修超时只停止等待，不会请求取消，也不会采用初稿：`review` 保持 `submitted`，用 `review <run_id> 02|03` 或 `collect <run_id> <stage>` 继续查询。对启用了审修的阶段，审修没有变成 `completed` 之前，下游阶段和 04 的准备都会被拒绝；03 未审修时可直接进入 04。
 
 旧布尔值开关的已提交任务可继续collect；校验时仅使用临时兼容副本，不改原始输入或十项锁定快照，也不据此放宽新任务的“是／否”类型要求。
 
 00～03 明确结束的 failed/blocked 阶段可显式 `run <run_id> <stage> --retry`。submitted/submission-unknown 使用 collect；成功阶段不可覆盖，有后续阶段时不能重写上游。需要修改成功上游输入，应初始化新 run。04 准备未知、提交未知和未提交重选分别处理，见[准备重选与提交恢复](#准备重选与提交恢复)；不可把状态未知当成失败重新提交。
 
-00/01 的回复不因格式问题中断：不能解析时原样保存为 `result.txt`，下游按文本读取；02/03 交给一次审修，审修输出完整修订稿并直接采用；04 只填模板，不校验导演稿结构。只有阶段自己返回 `状态＝不正常` 时才阻断下游。`completed` 只表示回合完成，不证明商品主张成立、口型同步或成片语义正确。
+00/01 的回复不因格式问题中断：不能解析时原样保存为 `result.txt`，下游按文本读取；02 交给一次审修，审修输出完整修订稿并直接采用；03 默认不审修；04 只填模板，不校验导演稿结构。只有阶段自己返回 `状态＝不正常` 时才阻断下游。`completed` 只表示回合完成，不证明商品主张成立、口型同步或成片语义正确。
 
 ## 5. 第四步如何调用
 
@@ -173,7 +198,7 @@ python3 -B scripts/run_pipeline.py collect <run_id> 04
 | 状态 | 含义与下一步 |
 | --- | --- |
 | `prepared` | 素材已准备，尚未提交。检查后显式 `run 04`；需要改选择时按下方 `--reselect` 规则处理。 |
-| `preparation-unknown` | 免费prepare结果未知。先collect查回，再按归档的 `expected-assets.json` 重新核验身份、配置、媒体顺序和hash/字节数；仅服务端明确不存在task记录时，collect可重放同attempt的免费prepare（依赖 0.4.3 插件的 `task-missing` 错误码），不调用generation。 |
+| `preparation-unknown` | 免费prepare结果未知。先collect查回，再按归档的 `expected-assets.json` 重新核验身份、配置、媒体顺序和hash/字节数；仅服务端明确不存在task记录时，collect可重放同attempt的免费prepare（依赖 0.4.3 起提供的 `task-missing` 错误码），不调用generation。 |
 | `queued` / `running` | 已排队/处理中，继续collect同task_id，不重发。 |
 | `submission-unknown` | 提交结果未知，禁止自动重发或重选。已知task_id继续collect；无id时按下方人工核对与reconcile处理。 |
 | `completed` | 视频已取回并校验，不能重选或覆盖。新输入/新方案用新run。 |
@@ -203,7 +228,7 @@ reconcile仅对已有任务GET核验并绑定，不创建任务、不调用gener
 
 ```sh
 python3 -B scripts/run_pipeline.py --url https://你的DSH地址/ init \
-  --case cases/shoes/case.json \
+  --case cases/cushion-1/case.json \
   --server-cwd /服务端任务目录/任务编号/workspace
 ```
 
