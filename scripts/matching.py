@@ -36,13 +36,13 @@ def matching_input(state):
 def validate_matching_knowledge(rows, ids):
     keys = {"素材编号", "对象", "可见描述", "用途", "局限"}
     if not isinstance(rows, list) or len(rows) != len(ids):
-        raise DshError("01 must describe every matching reference once")
+        raise DshError("step1 must describe every matching reference once")
     if any(not isinstance(x, dict) or set(x) != keys or
            any(not isinstance(v, str) for v in x.values()) or
            not x["可见描述"].strip() for x in rows):
         raise DshError("Invalid matching reference description")
     if [x["素材编号"] for x in rows] != ids:
-        raise DshError("01 matching reference IDs differ from the input order")
+        raise DshError("step1 matching reference IDs differ from the input order")
 
 
 def used_matching_ids(writer):
@@ -69,7 +69,7 @@ def used_matching_ids(writer):
 
 
 def checked_matching_files(run_dir, state):
-    """Verify run-owned content and the adopted stage-00 matching mapping."""
+    """Verify run-owned content and the adopted stage-step0 matching mapping."""
     root = run_dir.resolve(strict=True)
     rows = state.get("matching_images", [])
     effective = state.get("effective_matching_images", [])
@@ -81,18 +81,18 @@ def checked_matching_files(run_dir, state):
             raise DshError("Invalid matching image identities or descriptions")
     if effective and [x["id"] for x in effective] != [x["id"] for x in rows]:
         raise DshError("Effective matching image identities differ from the input")
-    step = state.get("steps", {}).get("00", {})
+    step = state.get("steps", {}).get("step0", {})
     if step.get("attempt"):
         relative = step["attempt"]
         if not isinstance(relative, str) or Path(relative).is_absolute():
-            raise DshError("Stage-00 manifest must be inside its run")
+            raise DshError("Stage-step0 manifest must be inside its run")
         manifest = (root / relative / "image-manifest.json").resolve()
         if root not in manifest.parents:
-            raise DshError("Stage-00 manifest escapes its run")
+            raise DshError("Stage-step0 manifest escapes its run")
         if manifest.is_file():
             canonical = json.loads(manifest.read_text(encoding="utf-8")).get("matching_images", [])
             if canonical != effective:
-                raise DshError("Effective matching metadata differs from the stage-00 manifest")
+                raise DshError("Effective matching metadata differs from the stage-step0 manifest")
     originals = {row["id"]: row for row in rows}
     for row in [*rows, *effective]:
         if (not isinstance(row.get("file"), str) or not row["file"] or Path(row["file"]).is_absolute() or

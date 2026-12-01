@@ -1,5 +1,28 @@
 {
   "provider": "volcengine-ark",
   "model": "doubao-seedance-2-0-fast-260128",
-  "tosBucket": "ark-auto-montxiao-1126-cn-beijing-default"
+  "tosBucket": "ark-auto-montxiao-1126-cn-beijing-default",
+  "libtv": {
+    "projectId": "3a264d5c618948d79f9d52e708ec79c3",
+    "model": "magi-2",
+    "models": {
+      "magi-2": {
+        "resolutions": [
+          "1080p"
+        ],
+        "fixedResolution": "1080p",
+        "ratios": [
+          "16:9",
+          "4:3",
+          "1:1",
+          "3:4",
+          "9:16",
+          "21:9"
+        ],
+        "minDuration": 4,
+        "maxDuration": 30
+      }
+    }
+  },
+  "video_profile": "seedance-fast-ark"
 }

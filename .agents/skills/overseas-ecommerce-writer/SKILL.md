@@ -21,9 +21,10 @@ description: 海外电商商品短视频编剧方法与创意知识库。适用�
 
 ### 读取与展开
 
-- 完整包先读 `SKILL.md`，再读对应完整方法，确认商品、任务与修改边界。人工学习时，先看方法开头的用语说明，再用[局部编剧稿细度示例](references/overseas-ecommerce/general-product-demonstration.md#局部编剧稿细度示例)理解动作、准确词段与接续怎样展开；不要只读索引就开始套模板。
-- 通过[知识索引](references/overseas-ecommerce/knowledge/index.md)按问题选读构思办法。首次完整写稿以一份适用完整示意稿校准细度：[餐桌配色选择](references/overseas-ecommerce/knowledge/stories/table-color-choice/profile.md)展示目的、颜色观察与英语表达，[水果盛入浅盘](references/overseas-ecommerce/knowledge/stories/fruit-serving/profile.md)展示无声操作、归位与结果。调用方已提供等价完整稿时可替代，不要求同时读两份；局部节选不替代完整校准。例子中的对象、时长、语音和镜数不自动生效。
-- 参考改编或局部修改时，核对[参考沿用与锁定](references/overseas-ecommerce/general-product-demonstration.md#五理解自由文本与参考改编)及[交接与修改边界](references/overseas-ecommerce/general-product-demonstration.md#八详细交接而非概要)；遇到属性错迁、内容超载或融合断裂，选读[问题稿与修订示例](references/overseas-ecommerce/revision-examples.md)。首次使用或更换体系读完整方法；同版本方法、示例及档案已读且仍在可用上下文中时定位复用，不每次重复通读。文件变更或内容已不可用时重新取得相关正文，不以记忆、路径或节选冒称已读完整包。
+- 调用方明确标为 Lean 任务，或明确要求简短分镜并给出完整事实输入与独立交付契约时，先读本入口；方法正文按本次构思问题定位读取，不强制读取完整方法或完整示意稿。按调用方契约写清人物支撑、接触固定、切点、准确台词与时间，景别和宏观光线简述；不为校准细度而补微表情、微观材质和摄影参数。清晰度以任务设置为准。
+- 其他完整任务先读 `SKILL.md`，再读对应完整方法，确认商品、任务与修改边界。人工学习时，先看方法开头的用语说明，再用[局部编剧稿细度示例](references/overseas-ecommerce/general-product-demonstration.md#局部编剧稿细度示例)理解动作、准确词段与接续怎样展开；不要只读索引就开始套模板。
+- 通过[知识索引](references/overseas-ecommerce/knowledge/index.md)按问题选读构思办法。除上述精简任务外，首次完整写稿以一份适用完整示意稿校准细度：[餐桌配色选择](references/overseas-ecommerce/knowledge/stories/table-color-choice/profile.md)展示目的、颜色观察与英语表达，[水果盛入浅盘](references/overseas-ecommerce/knowledge/stories/fruit-serving/profile.md)展示无声操作、归位与结果。调用方已提供等价完整稿时可替代，不要求同时读两份；局部节选不替代完整校准。例子中的对象、时长、语音和镜数不自动生效。
+- 参考改编或局部修改时，核对[参考沿用与锁定](references/overseas-ecommerce/general-product-demonstration.md#五理解自由文本与参考改编)及[交接与修改边界](references/overseas-ecommerce/general-product-demonstration.md#八详细交接而非概要)；遇到属性错迁、内容超载或融合断裂，选读[问题稿与修订示例](references/overseas-ecommerce/revision-examples.md)。除上述精简任务外，首次使用或更换体系读完整方法；同版本方法、示例及档案已读且仍在可用上下文中时定位复用，不每次重复通读。文件变更或内容已不可用时重新取得相关正文，不以记忆、路径或节选冒称已读完整包。
 - 只有方法正文或节选时，仅使用实际收到的内容，不声称入口、示例或全库已读；名称和包位置不等于已加载。没有文件读取工具时，由调用方提供入口及必要正文；只收到节选且缺少完成任务所需依据时，说明具体缺口，按任务约定取得资料或报告受限，不假称已读取未提供内容。
 - 使用方法和示例保留事件细度；示例对象、镜数、秒数和台词不是默认值。知识用于寻找可改编机制，来源记录仅在维护或追溯时读取，不把来源技能变成运行依赖。
 

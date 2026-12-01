@@ -12,3 +12,5 @@ cases/*
 .agents/skills/**/*.webp
 .agents/skills/**/*.wav
 .agents/skills/**/*.mp3
+
+dsh-plugin/node_modules/

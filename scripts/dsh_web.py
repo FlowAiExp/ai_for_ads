@@ -105,9 +105,9 @@ class DshWeb:
         return self.rpc(method, {"request": request}, **kwargs)
 
     def upload_image(self, session_id: str, path: Path):
-        """Session-scoped prompt attachment for text stages 00-01 only.
+        """Session-scoped prompt attachment for text stages step0-step1 only.
 
-        Stage 04 product images use the separate chunked `video/upload` RPC in
+        Stage step_final product images use the separate chunked `video/upload` RPC in
         video_stage._upload_product, which snapshots server-side assets; the two
         paths have different lifetimes and audit trails by design."""
         import mimetypes

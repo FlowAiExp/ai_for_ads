@@ -11,7 +11,7 @@ LOCKED_FIELDS = ("视频时长", "清晰度", "是否生成音频", "主播是�
 RATIOS = {"16:9", "4:3", "1:1", "3:4", "9:16", "21:9"}
 RESOLUTIONS = {"480p", "720p"}
 
-# Literal defaults and enums from the shared 02/03 production table. This
+# Literal defaults and enums from the shared step2/step4 production table. This
 # module deliberately does not read prompts or skills at runtime.
 DEFAULTS = {
     "视频用途": "TikTok商品广告", "主播是否出镜": "自动", "出镜范围": "自动",
@@ -33,7 +33,7 @@ ENUMS = {
 
 
 def selection_of(original: dict) -> dict:
-    """Identity used by 02-04: input value, else the fixed default."""
+    """Identity used by step2-step_final: input value, else the fixed default."""
     production = original.get("制作参数", {}) if isinstance(original, dict) else {}
 
     def pick(value, default):
@@ -114,12 +114,12 @@ def effective_production(original: dict, changes: dict) -> dict:
     """Apply legal unlocked changes to the complete normalized configuration."""
     effective = normalize_production(original)
     if not isinstance(changes, dict):
-        raise DshError("02 制作参数调整 must be an object")
+        raise DshError("step2 制作参数调整 must be an object")
     for key, value in changes.items():
         if key in LOCKED_FIELDS:
-            raise DshError("02 attempted to change locked production field: " + key)
+            raise DshError("step2 attempted to change locked production field: " + key)
         if key not in DEFAULTS:
-            raise DshError("02 attempted to add an unknown production field: " + key)
+            raise DshError("step2 attempted to add an unknown production field: " + key)
         effective[key] = deepcopy(value)
     return normalize_production(effective)
 

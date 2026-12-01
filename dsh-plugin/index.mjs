@@ -1,20 +1,22 @@
 import { createHash } from 'node:crypto';
 import { VideoTasks } from './video-tasks.mjs';
+import { LibtvTasks } from './libtv-tasks.mjs';
 
 export const name = 'ads-video-stage';
 export const inject = ['connection', 'sessionController', 'credentials', 'configEditor'];
 export const SECTION = 'ads-video:current-stage';
 
 export function stageText(stage, prompt) {
-  if (!['00', '01', '02', '03'].includes(stage) || typeof prompt !== 'string' ||
+  if (!['step0', 'step1', 'step2', 'step4'].includes(stage) || typeof prompt !== 'string' ||
       !prompt.trim() || Buffer.byteLength(prompt) > 512 * 1024) {
-    throw new Error('stage must be 00/01/02/03 and prompt must be nonempty UTF-8 text under 512 KiB');
+    throw new Error('stage must be step0/step1/step2/step4 and prompt must be nonempty UTF-8 text under 512 KiB');
   }
   return `当前电商视频任务只执行阶段 ${stage}。以下 PE 是当前阶段指令，替换本会话先前阶段的 PE；先前成果作为历史资料保留，不继续执行先前阶段，也不自动执行下一阶段。\n\n${prompt}`;
 }
 
 export function apply(ctx, config = {}) {
   const video = new VideoTasks(ctx, config);
+  const libtv = new LibtvTasks(ctx, { ...config, ...(config.libtv || {}) });
   const registrations = new Map();
   ctx.effect(() => () => {
     for (const item of registrations.values()) item.dispose();
@@ -30,6 +32,10 @@ export function apply(ctx, config = {}) {
     if (method.startsWith('video/')) {
       try { return { ok: true, value: await video.handle(method, payload?.args) }; }
       catch (error) { return fail(error.code || 'ads-video/video-failed', String(error.message || 'Video task failed')); }
+    }
+    if (method.startsWith('libtv/')) {
+      try { return { ok: true, value: await libtv.handle(method, payload?.args) }; }
+      catch (error) { return fail(error.code || 'ads-video/libtv-failed', String(error.message || 'LibTV task failed')); }
     }
     if (!['stage', 'model'].includes(method)) return fail('ads-video/not-found', 'Unknown ads-video method');
     try {

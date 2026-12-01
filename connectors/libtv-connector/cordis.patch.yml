@@ -1,0 +1,3 @@
+- insert:
+    - id: libtv-connector
+      name: '@local/libtv-connector'

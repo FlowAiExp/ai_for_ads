@@ -1,0 +1,231 @@
+"""Lean's compact output must survive the 02 -> 03 -> 04 handoff."""
+import copy
+import contextlib
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+
+from dsh_web import DshError
+from run_pipeline import inspect_text, load_stage_models, read_json, save_json, validate_output, wait_review
+from production import locked_production, normalize_production, video_settings
+from video_stage import prepare_video, render_user_prompt
+
+ROOT = Path(__file__).resolve().parents[1]
+PRODUCTION = {"视频时长": 10, "画幅": "9:16", "清晰度": "480p", "是否生成音频": "是",
+              "主播是否出镜": "是", "主播是否穿戴": "否", "语音语言": "英文",
+              "主播是否口播": "是", "画风": "真人感", "全片听感": "现场听感"}
+
+
+def writer_fixture():
+    return {"状态": "正常", "制作参数调整": {},
+            "本片设定": {"商品与版本": "深灰坐垫和独立腰枕从成品态开场",
+                     "人物与造型": "鹿鹿穿同一整套基础穿搭",
+                     "场地与光线": "P002 木栈桥，明亮白天自然光",
+                     "全片保持": ["同一原木椅、商品颜色、主播和光线"],
+                     "客户要求落点": [{"要求": "腰枕贴腰", "镜号": [2]}]},
+            "本片展示搭配": [],
+            "镜头": [
+                {"镜号": 1, "开始秒": 0, "结束秒": 5, "作用": "看清成品关系",
+                 "画面": "鹿鹿坐在椅中，双脚支撑在板面，双手扶着扶手。腰枕夹在腰与椅背之间。",
+                 "口播": [{"文本": "See how it fits right here.", "开始秒": 0.5, "结束秒": 3,
+                          "声画方式": "出镜同步"}], "其他声画": "",
+                 "拍摄": "固定中全景，保留人物、椅子和栈桥，白天自然光。",
+                 "接续": "切出时双手仍在扶手，下一镜同一坐姿接入。"},
+                {"镜号": 2, "开始秒": 5, "结束秒": 10, "作用": "展示腰枕贴腰",
+                 "画面": "鹿鹿仍坐在椅中，双脚踩地，左手移向腰枕，右手留在扶手。腰枕贴腰不漂移。",
+                 "口播": [], "其他声画": "",
+                 "拍摄": "固定中景，腰部与椅背同框，白天自然光不变。",
+                 "接续": "腰枕保持在腰后直到片尾。"}],
+            "创作资产补充建议": []}
+
+
+def director_fixture(writer):
+    text = "### 全片设定\n\n10 秒，9:16，480p；同一鹿鹿、深灰坐垫、原木椅和白天自然光。\n\n"
+    for shot in writer["镜头"]:
+        spoken = "; ".join(f"{row['开始秒']}–{row['结束秒']} 秒：{row['文本']}" for row in shot["口播"])
+        text += (f"### 镜头{shot['镜号']:02d}｜{shot['开始秒']:.2f}–{shot['结束秒']:.2f}秒｜{shot['作用']}\n\n"
+                 f"- 画面：{shot['画面']} {shot['接续']}\n"
+                 f"- 台词：{spoken or '无台词'}。{shot['其他声画']}\n"
+                 f"- 拍摄：{shot['拍摄']}\n\n")
+    return {"详细分镜剧本": text, "创作资产补充建议": []}
+
+
+class LeanContractTests(unittest.TestCase):
+    def test_compact_writer_and_director_handoff(self):
+        writer = writer_fixture()
+        director = director_fixture(writer)
+        self.assertEqual(validate_output("step2", writer, production=PRODUCTION,
+                                         prompt_set="lean_20261201"), "completed")
+        self.assertEqual(validate_output("step4", director, production=PRODUCTION, writer=writer,
+                                         prompt_set="lean_20261201"), "completed")
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            save_json(run / "input.json", {"制作参数": PRODUCTION})
+            save_json(run / "step2/result.json", writer)
+            save_json(run / "step2/effective.json", PRODUCTION)
+            state = {"prompt_set": "lean_20261201", "steps": {"step2": {
+                "result": "step2/result.json", "effective_production": "step2/effective.json"}}}
+            self.assertEqual(inspect_text(run, state, "step2", json.dumps(writer, ensure_ascii=False))[1], [])
+            self.assertEqual(inspect_text(run, state, "step4", json.dumps(director, ensure_ascii=False))[1], [])
+
+    def test_each_spoken_segment_is_recomputed(self):
+        writer = writer_fixture()
+        writer["镜头"][0]["口播"][0].update({"文本": "One two three four five six seven eight nine ten.",
+                                              "开始秒": 0.5, "结束秒": 3.35})
+        with self.assertRaisesRegex(DshError, "3.3"):
+            validate_output("step2", writer, production=PRODUCTION, prompt_set="lean_20261201")
+
+    def test_timeline_and_director_cannot_drift(self):
+        writer = writer_fixture()
+        bad = copy.deepcopy(writer)
+        bad["镜头"][1]["开始秒"] = 5.1
+        with self.assertRaisesRegex(DshError, "空隙"):
+            validate_output("step2", bad, production=PRODUCTION, prompt_set="lean_20261201")
+        director = director_fixture(writer)
+        director["详细分镜剧本"] = director["详细分镜剧本"].replace("5.00–10.00秒", "5.10–10.00秒")
+        with self.assertRaisesRegex(DshError, "不一致"):
+            validate_output("step4", director, production=PRODUCTION, writer=writer,
+                            prompt_set="lean_20261201")
+        director = director_fixture(writer)
+        director["详细分镜剧本"] = director["详细分镜剧本"].replace("0.5–3 秒：", "0.5–2.9 秒：")
+        with self.assertRaisesRegex(DshError, "台词及时间"):
+            validate_output("step4", director, production=PRODUCTION, writer=writer,
+                            prompt_set="lean_20261201")
+
+    def test_both_presets_use_compact_matching_notes_and_full_stays_available(self):
+        assets = [{"assetId": "P002-room-image", "label": "room", "role": "reference_image"}]
+        matching = [{"id": "matching-01", "说明": "参考对象：原木椅。本片用法：腰枕夹在腰与椅背之间。保持要求：左右固定点可见。"}]
+        template = "{参考素材清单}"
+        compact, _ = render_user_prompt(template, assets, ["product-01"], matching)
+        full, _ = render_user_prompt(template, assets, ["product-01"], matching, matching_details=True)
+        self.assertIn("参考对象：原木椅", compact)
+        self.assertNotIn("本片用法", compact)
+        self.assertNotIn("左右固定点可见", compact)
+        self.assertIn("左右固定点可见", full)
+        for preset in ("lean_20261201", "vip_20261201"):
+            policy = read_json(ROOT / "prompts" / preset / "step_final_policy.json")
+            self.assertEqual(policy["matching_detail"], "compact", preset)
+
+    def test_lean_review_default_is_low_without_changing_vip(self):
+        lean = load_stage_models(ROOT / "config/stage_models_lean.json")
+        vip = load_stage_models(ROOT / "config/stage_models.json")
+        self.assertEqual(lean["review"]["reasoning_effort"], "low")
+        self.assertEqual(vip["review"]["reasoning_effort"], "high")
+
+    def test_failed_review_does_not_release_an_invalid_lean_draft(self):
+        class EmptyReview:
+            def request(self, method, args, **kwargs):
+                if method == "session/wait":
+                    return {"reason": "idle", "output": {"records": []}}
+                if method == "session/events":
+                    return {"records": [], "hasMore": False}
+                raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            state = {"prompt_set": "lean_20261201", "steps": {"step2": {
+                "status": "completed", "initial_issues": ["口播超过 3.3 词/秒"],
+                "review": {"attempt": "step2/review", "session_id": "review", "after_seq": 0}}}}
+            (run / "step2/review").mkdir(parents=True)
+            with contextlib.redirect_stdout(io.StringIO()):
+                wait_review(EmptyReview(), run, state, "step2", 1)
+            self.assertEqual(state["steps"]["step2"]["status"], "failed")
+
+    def test_director_review_updates_structured_result_and_video_snapshot(self):
+        from video_stage import _director
+
+        writer = writer_fixture()
+        suggestion = {"补充编号": "B01", "类别": "关键组合状态", "名称": "成品关系",
+                      "内容要求": "坐垫与腰枕装在同一椅子上", "沿用依据与限制": "沿用已选商品和椅子",
+                      "关联镜号": [1]}
+        writer["创作资产补充建议"] = [suggestion]
+        director = director_fixture(writer)
+        expanded_suggestion = {**suggestion, "生图提示词": "展示已装好的坐垫与腰枕", "可用参考资产": []}
+        director["创作资产补充建议"] = [expanded_suggestion]
+        revised = director["详细分镜剧本"].replace("腰枕保持在腰后直到片尾", "腰枕始终贴在腰后直到片尾")
+
+        class Reviewed:
+            def request(self, method, args, **kwargs):
+                if method == "session/wait":
+                    return {"reason": "idle", "output": {"records": [
+                        {"event": {"data": {"content": [{"type": "text", "text": revised}]}}}]}}
+                raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "attempts/step4/review").mkdir(parents=True)
+            save_json(run / "input.json", {"制作参数": PRODUCTION, "补充素材生图提示词": "是"})
+            save_json(run / "step2/result.json", writer)
+            save_json(run / "step2/effective.json", normalize_production(PRODUCTION))
+            save_json(run / "attempts/step4/result.json", director)
+            state = {"prompt_set": "lean_20261201", "steps": {
+                "step2": {"status": "completed", "result": "step2/result.json", "effective_production": "step2/effective.json"},
+                "step4": {"status": "completed", "attempt": "attempts/step4", "result": "attempts/step4/result.json",
+                       "review": {"status": "submitted", "attempt": "attempts/step4/review",
+                                  "session_id": "review", "after_seq": 0}}}}
+            completed = [{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]
+            with patch("run_pipeline.get_history", return_value=completed), contextlib.redirect_stdout(io.StringIO()):
+                wait_review(Reviewed(), run, state, "step4", 2)
+            adopted = read_json(run / state["steps"]["step4"]["result"])
+            self.assertEqual(adopted["详细分镜剧本"], revised)
+            self.assertEqual(adopted["创作资产补充建议"], [expanded_suggestion])
+            self.assertEqual(_director(run, state), revised)
+            self.assertEqual(state["steps"]["step4"]["review"]["status"], "completed")
+
+    def test_lean_writer_reaches_480p_video_preparation(self):
+        from test_matching import MatchingTests, PreparedVideoClient, arrangement
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            run, state, _ = MatchingTests().make_video_fixture(root)
+            source = read_json(run / "input.json")
+            source["制作参数"]["清晰度"] = "480p"
+            save_json(run / "input.json", source)
+            production = source["制作参数"]
+            state["prompt_set"] = "lean_20261201"
+            state["prompt_policy"] = read_json(ROOT / "prompts/lean_20261201/step_final_policy.json")
+            state["video_settings"] = video_settings(production)
+            state["locked_production"] = locked_production(production)
+            writer = writer_fixture()
+            writer["本片设定"]["人物与造型"] = "无人物，商品与搭配物始终同框"
+            writer["本片设定"]["场地与光线"] = "P001 明亮房间，窗侧自然光"
+            writer["本片设定"]["客户要求落点"] = []
+            writer["本片展示搭配"] = [arrangement()]
+            writer["镜头"] = [{"镜号": 1, "开始秒": 0, "结束秒": 15, "作用": "看清组合",
+                            "画面": "商品与搭配物从开场即组合好，同一支撑关系保持到片尾。",
+                            "口播": [], "其他声画": "",
+                            "拍摄": "固定中景保留两物关系，窗侧自然光。",
+                            "接续": "组合关系保持至片尾。"}]
+            script = ("### 全片设定\n\n15 秒，9:16，480p；P001 房间和窗侧自然光。\n\n"
+                      "### 镜头01｜0.00–15.00秒｜看清组合\n\n"
+                      "- 画面：商品与搭配物从开场即组合好，同一支撑关系保持到片尾。\n"
+                      "- 台词：无台词，无其他声音。\n"
+                      "- 拍摄：固定中景保留两物关系，窗侧自然光；组合关系保持至片尾。\n")
+            director = {"详细分镜剧本": script, "创作资产补充建议": []}
+            self.assertEqual(validate_output("step2", writer, production=production,
+                                             prompt_set="lean_20261201"), "completed")
+            self.assertEqual(validate_output("step4", director, production=production, writer=writer,
+                                             prompt_set="lean_20261201"), "completed")
+            save_json(run / "step2/result.json", writer)
+            save_json(run / "step2/effective.json", normalize_production(production))
+            save_json(run / "step4/result.json", director)
+            (run / "step4/director.md").write_text(script, encoding="utf-8")
+            config = read_json(root / "config/video_stage.json")
+            with contextlib.redirect_stdout(io.StringIO()):
+                prepare_video(PreparedVideoClient(config), root, run, state, [1],
+                              ROOT / "prompts/common/step_final_视频生成.md", save_json)
+            request = read_json(run / state["steps"]["step_final"]["attempt"] / "prepare-request.json")
+            self.assertEqual(request["settings"]["resolution"], "480p")
+            self.assertIn("参考对象：搭配物", request["userPrompt"])
+            self.assertNotIn("本片用法", request["userPrompt"])
+            self.assertIn("本片用法：与目标商品组合展示", request["matching"][0]["说明"])
+            self.assertIn("### 镜头01", request["director"])
+
+
+if __name__ == "__main__":
+    unittest.main()

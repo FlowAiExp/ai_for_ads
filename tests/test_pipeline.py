@@ -123,15 +123,15 @@ class PipelineTests(unittest.TestCase):
             root = Path(directory); run = root / 'runs/ads-0123456789abcdef'; run.mkdir(parents=True)
             production = production_fixture()
             save_json(run / 'input.json', {'制作参数': production})
-            save_json(run / '00/result.json', {'客户信息整理': {key: [] for key in pipeline.CUSTOMER_SECTIONS}})
-            save_json(run / '01/result.json', product_fixture())
-            save_json(run / '02/result.json', writer_fixture())
+            save_json(run / 'step0/result.json', {'客户信息整理': {key: [] for key in pipeline.CUSTOMER_SECTIONS}})
+            save_json(run / 'step1/result.json', product_fixture())
+            save_json(run / 'step2/result.json', writer_fixture())
             drifted = normalize_production(production); drifted['整体光影氛围'] = '未被02采用的夜景'
-            save_json(run / '02/effective.json', drifted)
-            state = {'run_id': run.name, 'session_id': 'session', 'sessions': {'03': 'session'}, 'url': 'http://127.0.0.1:63646/',
+            save_json(run / 'step2/effective.json', drifted)
+            state = {'run_id': run.name, 'session_id': 'session', 'sessions': {'step4': 'session'}, 'url': 'http://127.0.0.1:63646/',
                      'stage_models': pipeline.load_stage_models(Path(__file__).resolve().parents[1] / 'config/stage_models.json'),
-                     'steps': {key: {'status': 'completed', 'attempt': key, 'result': f'{key}/result.json'} for key in ('00', '01', '02')}}
-            state['steps']['02']['effective_production'] = '02/effective.json'
+                     'steps': {key: {'status': 'completed', 'attempt': key, 'result': f'{key}/result.json'} for key in ('step0', 'step1', 'step2')}}
+            state['steps']['step2']['effective_production'] = 'step2/effective.json'
             save_json(run / 'state.json', state)
             calls = []
             class Client:
@@ -147,10 +147,10 @@ class PipelineTests(unittest.TestCase):
                     raise AssertionError(method)
             with patch.object(pipeline, 'ROOT', root), patch.object(pipeline, 'DshWeb', Client):
                 with self.assertRaisesRegex(DshError, 'adopted writer adjustments'):
-                    pipeline.main(['run', run.name, '03'])
+                    pipeline.main(['run', run.name, 'step4'])
             self.assertNotIn('stage', calls)
             self.assertNotIn('session/prompt', calls)
-            self.assertNotIn('03', read_json(run / 'state.json')['steps'])
+            self.assertNotIn('step4', read_json(run / 'state.json')['steps'])
 
     def test_normalization_fills_all_defaults_and_accepts_omitted_unlocked_changes(self):
         from copy import deepcopy
@@ -167,14 +167,14 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(effective["是否加字幕"], "是")
         self.assertEqual(original, snapshot)
         brief = {key: [] for key in ("图片文字", "商品资料", "创作要求", "客户表达重点", "创作参考", "疑点与冲突")}
-        payload = stage_input("02", {"制作参数": original}, {"00": {"客户信息整理": brief}, "01": product_fixture()})
+        payload = stage_input("step2", {"制作参数": original}, {"step0": {"客户信息整理": brief}, "step1": product_fixture()})
         self.assertEqual(payload["制作参数"], normalize_production(original))
         # A customer may resolve an unlocked mode conflict in stage 02.
         conflicting = {**original, "声音模式": "全静音"}
         normalize_production(conflicting)
         writer = writer_fixture()
         writer["制作参数调整"] = {"声音模式": "正常"}
-        self.assertEqual(validate_output("02", writer, production=conflicting), "completed")
+        self.assertEqual(validate_output("step2", writer, production=conflicting), "completed")
 
     def test_production_known_field_types_enums_and_locked_required_values(self):
         for changes in ({"声音模式": "随意"}, {"是否加字幕": True}, {"出镜范围": "背部"},
@@ -200,101 +200,101 @@ class PipelineTests(unittest.TestCase):
         speech["人声有声窗口"] = [{"开始秒": 0.5, "结束秒": 2}, {"开始秒": 2.2, "结束秒": 4}]
         speech["短停窗口"] = [{"开始秒": 2, "结束秒": 2.2, "作用": "句内自然停连"}]
         speech["计划人声有声秒数"] = 3.3
-        self.assertEqual(validate_output("02", writer, production=production_fixture()), "completed")
+        self.assertEqual(validate_output("step2", writer, production=production_fixture()), "completed")
         for changes in ({"人声有声窗口": [], "计划人声有声秒数": 0},
                         {"人声有声窗口": [{"开始秒": 4.5, "结束秒": 6}], "计划人声有声秒数": 1.5},
                         {"短停窗口": [{"开始秒": 1, "结束秒": 1.2, "作用": "错误覆盖发声"}]}):
             bad = deepcopy(writer)
             bad["口播字幕与配时"].update(changes)
             with self.subTest(changes=changes), self.assertRaises(DshError):
-                validate_output("02", bad, production=production_fixture())
+                validate_output("step2", bad, production=production_fixture())
         speech.update({"人声有声窗口": [], "短停窗口": [], "计划人声有声秒数": ""})
-        self.assertEqual(validate_output("02", writer, production=production_fixture()), "completed")
+        self.assertEqual(validate_output("step2", writer, production=production_fixture()), "completed")
         speech["配时评估"]["估时依据"] = ""
         with self.assertRaises(DshError):
-            validate_output("02", writer, production=production_fixture())
+            validate_output("step2", writer, production=production_fixture())
 
     def test_declared_language_count_and_shortfall_are_checked_without_translation(self):
         from copy import deepcopy
         for alias in ("英文", "英语", "English", "en", "en-US"):
             writer = writer_fixture()
             writer["口播字幕与配时"]["语音语言"] = alias
-            self.assertEqual(validate_output("02", writer, production=production_fixture()), "completed")
+            self.assertEqual(validate_output("step2", writer, production=production_fixture()), "completed")
         for count in ("", 6, "5"):
             bad = writer_fixture()
             bad["口播字幕与配时"]["英文词数"] = count
             with self.subTest(count=count), self.assertRaises(DshError):
-                validate_output("02", bad, production=production_fixture())
+                validate_output("step2", bad, production=production_fixture())
         for pressure in ("", "无时间压力"):
             bad = writer_fixture()
             bad["口播字幕与配时"]["配时评估"]["时间压力"] = pressure
             with self.assertRaises(DshError):
-                validate_output("02", bad, production=production_fixture())
+                validate_output("step2", bad, production=production_fixture())
         for language, text in (("中文", "请看这双棕色鞋。"), ("法语", "Regardez ces chaussures marron.")):
             production = production_fixture(语音语言=language)
             writer = writer_fixture(production)
             set_writer_text(writer, text, "", language)
-            self.assertEqual(validate_output("02", writer, production=production), "completed")
+            self.assertEqual(validate_output("step2", writer, production=production), "completed")
             bad = deepcopy(writer)
             bad["口播字幕与配时"]["英文词数"] = 1
             with self.assertRaises(DshError):
-                validate_output("02", bad, production=production)
+                validate_output("step2", bad, production=production)
         production = production_fixture(是否加字幕="是", 字幕形式="逐字口播")
         writer = writer_fixture(production)
         writer["口播字幕与配时"]["字幕条目"] = [{"字幕编号": "T01", "文本": "Look at the brown shoes.",
             "语言": "英语", "开始秒": 0.5, "结束秒": 4, "关联句段编号": ["D01"]}]
         writer["详细分镜"]["镜头列表"][0]["台词与节奏"]["字幕编号"] = ["T01"]
-        self.assertEqual(validate_output("02", writer, production=production), "completed")
+        self.assertEqual(validate_output("step2", writer, production=production), "completed")
 
     def test_speech_identity_and_actual_customer_coverage_are_checked(self):
         from copy import deepcopy
         writer = writer_fixture()
         writer["口播字幕与配时"]["说话者"] = "Z001"
-        self.assertEqual(validate_output("02", writer, production=production_fixture()), "completed")
+        self.assertEqual(validate_output("step2", writer, production=production_fixture()), "completed")
         writer["口播字幕与配时"]["说话者"] = "旁白"
         with self.assertRaises(DshError):
-            validate_output("02", writer, production=production_fixture())
+            validate_output("step2", writer, production=production_fixture())
         writer = writer_fixture()
         record = {"客户原意": "看清棕色", "来源": "客户表达重点", "候选卖点序号": "", "客户需求": "",
                   "承接状态": "覆盖", "关联卖点编号": [], "实现方式": "在整体镜内呈现", "覆盖位置": ["E01", "镜头01"],
                   "受限原因与已作调整": ""}
         writer["卖点与表达方式"]["客户重点承接"] = [record]
-        self.assertEqual(validate_output("02", writer), "completed")
+        self.assertEqual(validate_output("step2", writer), "completed")
         for changes in ({"覆盖位置": []}, {"实现方式": ""}, {"覆盖位置": ["E99"]},
                         {"承接状态": "部分覆盖", "受限原因与已作调整": ""}, {"承接状态": "未覆盖"}):
             bad = deepcopy(writer)
             bad["卖点与表达方式"]["客户重点承接"][0].update(changes)
             with self.subTest(changes=changes), self.assertRaises(DshError):
-                validate_output("02", bad)
+                validate_output("step2", bad)
         record.update({"承接状态": "未覆盖", "覆盖位置": [], "受限原因与已作调整": "现有依据不能支持该效果"})
-        self.assertEqual(validate_output("02", writer), "completed")
+        self.assertEqual(validate_output("step2", writer), "completed")
 
     def test_verbatim_fragments_preserve_words_and_partial_reference_permissions(self):
         production = production_fixture(台词逐字锁定="是", 口播文本="Look at the brown shoes.")
         writer = writer_fixture(production)
-        self.assertEqual(validate_output("02", writer, production=production), "completed")
+        self.assertEqual(validate_output("step2", writer, production=production), "completed")
         set_writer_text(writer, "Please look. Look at the brown shoes. Notice the shape.", 10)
-        self.assertEqual(validate_output("02", writer, production=production), "completed")
+        self.assertEqual(validate_output("step2", writer, production=production), "completed")
         for text in ("Look at the red shoes.", "Lookat the brown shoes.", "Look at the brown shoes!"):
             set_writer_text(writer, text, len(text.split()))
             with self.subTest(text=text), self.assertRaises(DshError):
-                validate_output("02", writer, production=production)
+                validate_output("step2", writer, production=production)
         partial = production_fixture(台词逐字锁定="是", 口播文本="Look at the brown shoes. Notice the curved seam.")
         writer = writer_fixture(partial)
         requirements = writer["本片创作基础"]["客户想法与要求"]
         requirements["固定内容"] = ["Look at the brown shoes."]
-        self.assertEqual(validate_output("02", writer, production=partial), "completed")
+        self.assertEqual(validate_output("step2", writer, production=partial), "completed")
         set_writer_text(writer, "Look at the red shoes.", 5)
         with self.assertRaises(DshError):
-            validate_output("02", writer, production=partial)
+            validate_output("step2", writer, production=partial)
         missing = production_fixture(台词逐字锁定="是", 口播文本="")
         writer = writer_fixture(missing)
         with self.assertRaises(DshError):
-            validate_output("02", writer, production=missing)
+            validate_output("step2", writer, production=missing)
         writer["本片创作基础"]["客户想法与要求"]["固定内容"] = ["客户原句：Look at the brown shoes."]
-        self.assertEqual(validate_output("02", writer, production=missing), "completed")
+        self.assertEqual(validate_output("step2", writer, production=missing), "completed")
         silent = production_fixture(主播是否口播="否", 是否生成音频="否", 台词逐字锁定="是")
-        self.assertEqual(validate_output("02", writer_fixture(silent), production=silent), "completed")
+        self.assertEqual(validate_output("step2", writer_fixture(silent), production=silent), "completed")
 
     def test_product_evidence_enums_reject_empty_but_unknown_brand_is_preserved(self):
         from copy import deepcopy
@@ -304,22 +304,22 @@ class PipelineTests(unittest.TestCase):
         product["商品"]["使用场景"] = [{"场景": "日常穿搭", "依据类型": "资料声明", "依据与边界": "资料称"}]
         product["商品"]["候选卖点"] = [{"内容": "棕色轮廓便于搭配", "客户需求": "否", "依据类型": "可见特征",
                                     "依据说明": "可见棕色", "表达边界": "不保证普遍适配"}]
-        self.assertEqual(validate_output("01", product), "completed")
+        self.assertEqual(validate_output("step1", product), "completed")
         for section, key in (("可见事实", "判断置信度"), ("资料声明", "读取置信度"),
                              ("使用场景", "依据类型"), ("候选卖点", "依据类型")):
             bad = deepcopy(product)
             bad["商品"][section][0][key] = ""
             with self.subTest(section=section), self.assertRaises(DshError):
-                validate_output("01", bad)
+                validate_output("step1", bad)
         self.assertEqual(product["商品"]["品牌"], {"名称": "", "信息依据": "", "读取置信度": ""})
 
     def test_complete_01_02_contracts_and_abnormal_envelopes(self):
         from copy import deepcopy
         product = product_fixture()
         writer = writer_fixture()
-        self.assertEqual(validate_output("01", product), "completed")
-        self.assertEqual(validate_output("02", writer, production=production_fixture(), product=product), "completed")
-        for stage, original, section, key in (("01", product, "商品", "品牌"), ("02", writer, "编剧提醒", "时间与执行提醒")):
+        self.assertEqual(validate_output("step1", product), "completed")
+        self.assertEqual(validate_output("step2", writer, production=production_fixture(), product=product), "completed")
+        for stage, original, section, key in (("step1", product, "商品", "品牌"), ("step2", writer, "编剧提醒", "时间与执行提醒")):
             malformed = deepcopy(original)
             del malformed[section][key]
             with self.assertRaises(DshError):
@@ -327,14 +327,14 @@ class PipelineTests(unittest.TestCase):
         abnormal = _empty_contract(WRITER)
         abnormal["状态"] = "不正常"
         abnormal["阻断原因"] = ["商品身份资料缺失，无法设计可执行镜头"]
-        self.assertEqual(validate_output("02", abnormal), "blocked")
-        for stage, minimal in (("01", {"状态": "不正常", "问题": ["缺资料"]}), ("02", {"状态": "不正常", "阻断原因": ["缺资料"]})):
+        self.assertEqual(validate_output("step2", abnormal), "blocked")
+        for stage, minimal in (("step1", {"状态": "不正常", "问题": ["缺资料"]}), ("step2", {"状态": "不正常", "阻断原因": ["缺资料"]})):
             with self.assertRaises(DshError):
                 validate_output(stage, minimal)
         product["状态"] = "不正常"
         product["问题"] = ["存在无法辨别的商品版本"]
         product["资料概况"]["资料局限与冲突"] = product["问题"][:]
-        self.assertEqual(validate_output("01", product), "blocked")
+        self.assertEqual(validate_output("step1", product), "blocked")
 
     def test_deep_writer_cross_shot_words_references_and_times(self):
         from copy import deepcopy
@@ -348,7 +348,7 @@ class PipelineTests(unittest.TestCase):
         second.update({"镜号": 2, "开始秒": 2})
         second["台词与节奏"]["台词引用"][0].update({"实际词段": "the brown shoes.", "开始秒": 2})
         writer["详细分镜"]["镜头列表"].append(second)
-        self.assertEqual(validate_output("02", writer, production=production_fixture(), product=product_fixture()), "completed")
+        self.assertEqual(validate_output("step2", writer, production=production_fixture(), product=product_fixture()), "completed")
         for kind in ("missing_id", "outside_segment", "outside_shot", "missing_words", "gap", "nested_type"):
             malformed = deepcopy(writer)
             shot = malformed["详细分镜"]["镜头列表"][1]
@@ -366,25 +366,25 @@ class PipelineTests(unittest.TestCase):
             else:
                 shot["剧情与画面"]["镜内阶段"] = [{"开始秒": 2, "结束秒": "3", "状态与事件描述": "观察"}]
             with self.subTest(kind=kind), self.assertRaises(DshError):
-                validate_output("02", malformed, production=production_fixture())
+                validate_output("step2", malformed, production=production_fixture())
 
     def test_numeric_unknowns_and_voice_window_union_follow_the_pe(self):
         from copy import deepcopy
         writer = writer_fixture()
         writer["口播字幕与配时"]["计划人声有声秒数"] = ""
-        self.assertEqual(validate_output("02", writer), "completed")
+        self.assertEqual(validate_output("step2", writer), "completed")
         bad = deepcopy(writer)
         bad["口播字幕与配时"]["计划人声有声秒数"] = 5
         with self.assertRaises(DshError):
-            validate_output("02", bad)
+            validate_output("step2", bad)
         bad = deepcopy(writer)
         bad["口播字幕与配时"]["英文词数"] = 6
         with self.assertRaises(DshError):
-            validate_output("02", bad)
+            validate_output("step2", bad)
         bad = deepcopy(writer)
         bad["编剧提醒"]["还需确认的事项"] = [""]
         with self.assertRaises(DshError):
-            validate_output("02", bad)
+            validate_output("step2", bad)
 
     def test_customer_candidate_markers_require_product_context(self):
         from copy import deepcopy
@@ -394,36 +394,36 @@ class PipelineTests(unittest.TestCase):
         writer = writer_fixture()
         writer["卖点与表达方式"]["客户重点承接"] = [{"客户原意": "观察颜色", "来源": "候选卖点", "候选卖点序号": 1,
                   "客户需求": "是", "承接状态": "覆盖", "关联卖点编号": [], "实现方式": "保持可见", "覆盖位置": ["E01"], "受限原因与已作调整": ""}]
-        self.assertEqual(validate_output("02", writer, product=product), "completed")
+        self.assertEqual(validate_output("step2", writer, product=product), "completed")
         bad = deepcopy(writer)
         bad["卖点与表达方式"]["客户重点承接"][0]["客户需求"] = "否"
-        self.assertEqual(validate_output("02", bad), "completed")
+        self.assertEqual(validate_output("step2", bad), "completed")
         with self.assertRaises(DshError):
-            validate_output("02", bad, product=product)
+            validate_output("step2", bad, product=product)
         bad = deepcopy(writer)
         bad["卖点与表达方式"]["客户重点承接"] = []
         with self.assertRaises(DshError):
-            validate_output("02", bad, product=product)
+            validate_output("step2", bad, product=product)
 
     def test_sound_and_subtitle_switches_allow_empty_content_but_reject_added_content(self):
         writer = writer_fixture()
         production = production_fixture(是否加音乐="是", 是否加字幕="是")
-        self.assertEqual(validate_output("02", writer, production=production), "completed")
+        self.assertEqual(validate_output("step2", writer, production=production), "completed")
         writer["口播字幕与配时"]["字幕条目"] = [{"字幕编号": "T01", "文本": "Brown", "语言": "英文", "开始秒": 2, "结束秒": 3, "关联句段编号": []}]
         writer["详细分镜"]["镜头列表"][0]["台词与节奏"]["字幕编号"] = ["T01"]
         with self.assertRaises(DshError):
-            validate_output("02", writer, production=production_fixture())
-        self.assertEqual(validate_output("02", writer, production=production), "completed")
+            validate_output("step2", writer, production=production_fixture())
+        self.assertEqual(validate_output("step2", writer, production=production), "completed")
         with self.assertRaises(DshError):
-            validate_output("02", writer, production={**production, "字幕形式": "逐字口播"})
+            validate_output("step2", writer, production={**production, "字幕形式": "逐字口播"})
         silent = production_fixture(是否生成音频="否", 主播是否口播="否", 主播是否穿戴="否", 主播是否出镜="否")
         silent_writer = writer_fixture(silent)
         silent_writer["本片创作基础"]["主播"] = {key: "否" if key == "是否启用" else "" for key in silent_writer["本片创作基础"]["主播"]}
         silent_writer["本片创作基础"]["基础穿搭"] = {key: "否" if key == "是否启用" else "" for key in silent_writer["本片创作基础"]["基础穿搭"]}
-        self.assertEqual(validate_output("02", silent_writer, production=silent), "completed")
+        self.assertEqual(validate_output("step2", silent_writer, production=silent), "completed")
 
     def test_writer_prompt_connects_behavior_speech_and_cuts(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/02_海外电商带货编剧元提示词.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/step2_编剧.md").read_text(encoding="utf-8")
         behavior = prompt.split("### Step 3：", 1)[1].split("### Step 4：", 1)[0]
         speech = prompt.split("### Step 4：", 1)[1].split("### Step 5：", 1)[0]
         cuts = prompt.split("### Step 5：", 1)[1].split("### Step 6：", 1)[0]
@@ -443,7 +443,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("实际停口才收口，不因切镜停口", cuts)
 
     def test_director_prompt_connects_shots_without_rewriting_core_events(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/step4_导演.md").read_text(encoding="utf-8")
         actions = prompt.split("### Step 2：", 1)[1].split("### Step 3：", 1)[0]
         camera = prompt.split("### Step 3：", 1)[1].split("### Step 4：", 1)[0]
         review = prompt.split("### Step 6：", 1)[1].split("## 五、输出要求", 1)[0]
@@ -460,7 +460,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("修正时同步前后镜与词段", review)
 
     def test_director_prompt_preserves_mid_sentence_speech_across_cuts(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/step4_导演.md").read_text(encoding="utf-8")
         speech = prompt.split("### Step 4：", 1)[1].split("### Step 5：", 1)[0]
         review = prompt.split("### Step 6：", 1)[1].split("## 五、输出要求", 1)[0]
         output = prompt.split("### 3. 每镜三项的细度", 1)[1].split("### 4. 资产建议字段", 1)[0]
@@ -477,7 +477,7 @@ class PipelineTests(unittest.TestCase):
             self.assertNotIn(obsolete, prompt)
 
     def test_director_prompt_selects_needed_actions_before_detail(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/step4_导演.md").read_text(encoding="utf-8")
         actions = prompt.split("### Step 2：", 1)[1].split("### Step 3：", 1)[0]
         self.assertLess(actions.index("本镜要让观众看懂什么"), actions.index("确定动作后"))
         self.assertIn("保留编剧已定的核心动作、必要操作和互动强度", actions)
@@ -487,7 +487,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("先调整允许的取景范围", actions)
 
     def test_director_prompt_reconciles_frame_descriptions_before_delivery(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/03_海外电商带货导演元提示词.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/step4_导演.md").read_text(encoding="utf-8")
         camera = prompt.split("### Step 3：", 1)[1].split("### Step 4：", 1)[0]
         review = prompt.split("### Step 6：", 1)[1].split("## 五、输出要求", 1)[0]
         self.assertIn("完整可见、只露一部分或不入画", camera)
@@ -504,26 +504,26 @@ class PipelineTests(unittest.TestCase):
                       "必要性与现有缺口": "缺同一组合状态的参考", "内容要求": "一份明确关系参考", "沿用依据与限制": "保持商品版本", "关联事件编号": ["E01"]}
         writer["创作资产补充建议"] = [suggestion]
         director = director_fixture(writer)
-        self.assertEqual(validate_output("03", director, production=production_fixture(), writer=writer), "completed")
+        self.assertEqual(validate_output("step4", director, production=production_fixture(), writer=writer), "completed")
         for changes in ({"状态": "不正常", "阻断原因": ["缺稿"]}, {"状态": "正常"}):
             with self.assertRaises(DshError):
-                validate_output("03", {**director, **changes})
+                validate_output("step4", {**director, **changes})
         for changed in ([], [{**suggestion, "补充编号": "B02"}], [{**suggestion, "类别": "道具"}], [{**suggestion, "关联事件编号": []}]):
             with self.subTest(changed=changed), self.assertRaises(DshError):
-                validate_output("03", {**director, "创作资产补充建议": changed}, writer=writer)
+                validate_output("step4", {**director, "创作资产补充建议": changed}, writer=writer)
         for malformed in ("正文", director["详细分镜剧本"].replace("### 商品与主播设定", "## 商品与主播设定"),
                           director["详细分镜剧本"].replace("- **拍摄**：", "- **其他**："),
                           director["详细分镜剧本"] + "\n```\n", director["详细分镜剧本"] + "\n<table></table>",
                           director["详细分镜剧本"] + "\n| A | B |", director["详细分镜剧本"].replace("0–10秒", "1–10秒")):
             with self.subTest(malformed=malformed[:50]), self.assertRaises(DshError):
-                validate_output("03", {**director, "详细分镜剧本": malformed})
+                validate_output("step4", {**director, "详细分镜剧本": malformed})
         expanded = deepcopy(director)
         expanded["创作资产补充建议"][0].update({"生图提示词": "保留同一商品关系的图片", "可用参考资产": [{"资产标识": "product-01", "来源": "商品图", "资源位置": "inputs/product.png",
                            "媒体类型": "图片", "参考用途": "关系参考", "保持内容": ["商品颜色"], "使用限制": "未核验", "核验状态": "未绑定"}]})
-        self.assertEqual(validate_output("03", expanded, True, writer=writer), "completed")
+        self.assertEqual(validate_output("step4", expanded, True, writer=writer), "completed")
         del expanded["创作资产补充建议"][0]["可用参考资产"][0]["核验状态"]
         with self.assertRaises(DshError):
-            validate_output("03", expanded, True, writer=writer)
+            validate_output("step4", expanded, True, writer=writer)
 
     def test_prompt_sets_resolve_independently_with_the_same_chain(self):
         """Two selectable prompt sets; lean starts as a copy of vip until its PE diverges."""
@@ -535,38 +535,38 @@ class PipelineTests(unittest.TestCase):
                 chains[name] = pipeline.load_chain(directory, name)
                 for filename in pipeline.PE_NAMES.values():
                     self.assertTrue((directory / filename).is_file(), filename)
-                self.assertTrue((directory / "02_03_一次审修.md").is_file())
+                self.assertTrue((directory / "step3_一次审修.md").is_file())
         self.assertEqual(chains["vip_20261201"], chains["lean_20261201"])
-        self.assertEqual(chains["lean_20261201"]["stages"], ["00", "01", "02", "03"])
-        self.assertEqual(chains["lean_20261201"]["review"], ["02"])
+        self.assertEqual(chains["lean_20261201"]["stages"], ["step0", "step1", "step2", "step4"])
+        self.assertEqual(chains["lean_20261201"]["review"], ["step2"])
 
     def test_a_chain_can_drop_a_stage_and_its_upstream_is_omitted(self):
         """The mechanism is ready for a lean chain; today both sets still declare the full one."""
         import run_pipeline as pipeline
         project = Path(__file__).resolve().parents[1]
-        lean_state = {"stage_chain": {"stages": ["00", "02", "03"], "review": []}, "steps": {}}
+        lean_state = {"stage_chain": {"stages": ["step0", "step2", "step4"], "review": []}, "steps": {}}
         with self.assertRaises(DshError) as caught:
-            pipeline.require_previous(lean_state, "01")
+            pipeline.require_previous(lean_state, "step1")
         self.assertIn("not part of prompt set", str(caught.exception))
-        self.assertEqual(pipeline.stage_chain(lean_state), ["00", "02", "03"])
-        done = {"stage_chain": {"stages": ["00", "02", "03"], "review": []},
-                "steps": {stage: {"status": "completed"} for stage in ("00", "02", "03")}}
-        pipeline.require_previous(done, "04")
+        self.assertEqual(pipeline.stage_chain(lean_state), ["step0", "step2", "step4"])
+        done = {"stage_chain": {"stages": ["step0", "step2", "step4"], "review": []},
+                "steps": {stage: {"status": "completed"} for stage in ("step0", "step2", "step4")}}
+        pipeline.require_previous(done, "step_final")
         original = read_json(project / "cases/cushion-1/input.json")
         brief = {"商品操作流程": []}
-        writer_input = pipeline.stage_input("02", original, {"00": brief})
+        writer_input = pipeline.stage_input("step2", original, {"step0": brief})
         self.assertNotIn("商品理解", writer_input)
         self.assertEqual(writer_input["客户信息整理"], brief)
-        director_input = pipeline.stage_input("03", original, {"00": brief, "02": {"剧情设计": []}})
+        director_input = pipeline.stage_input("step4", original, {"step0": brief, "step2": {"剧情设计": []}})
         self.assertNotIn("商品理解", director_input)
 
     def test_legacy_state_without_a_recorded_chain_keeps_the_full_order(self):
         import run_pipeline as pipeline
-        state = {"steps": {"00": {"status": "completed"}, "01": {"status": "completed"},
-                           "02": {"status": "completed", "review": {"status": "completed"}},
-                           "03": {"status": "completed"}}}
-        self.assertEqual(pipeline.stage_chain(state), ["00", "01", "02", "03"])
-        pipeline.require_previous(state, "04")
+        state = {"steps": {"step0": {"status": "completed"}, "step1": {"status": "completed"},
+                           "step2": {"status": "completed", "review": {"status": "completed"}},
+                           "step4": {"status": "completed"}}}
+        self.assertEqual(pipeline.stage_chain(state), ["step0", "step1", "step2", "step4"])
+        pipeline.require_previous(state, "step_final")
 
     def test_init_rejects_media_the_running_server_cannot_resolve(self):
         """Stage 04 resolves media from the installed skills, not the repository copy."""
@@ -618,7 +618,7 @@ class PipelineTests(unittest.TestCase):
             def request(self, method, request):
                 calls.append(method)
                 if method == "session/create":
-                    self_outer.assertEqual(request["sessionId"], Path(request["cwd"]).parent.name + "-00")
+                    self_outer.assertEqual(request["sessionId"], Path(request["cwd"]).parent.name + "-step0")
                     self_outer.assertEqual(Path(request["cwd"]).name, "workspace")
                     return {"sessionId": request["sessionId"]}
                 if method == "skills/list":
@@ -679,13 +679,13 @@ class PipelineTests(unittest.TestCase):
                 return {"reason": "idle", "output": {"records": [{"event": {"data": {"content": [{"type": "text", "text": text}]}}}]}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            attempt = root / "attempts/03"
+            attempt = root / "attempts/step4"
             attempt.mkdir(parents=True)
-            state = {"session_id": "same-session", "steps": {"03": {"attempt": "attempts/03", "after_seq": 1, "status": "submitted"}}}
+            state = {"session_id": "same-session", "steps": {"step4": {"attempt": "attempts/step4", "after_seq": 1, "status": "submitted"}}}
             with patch("run_pipeline.get_history", return_value=[{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]):
-                wait_and_save(Client(), root, state, "03", 1)
+                wait_and_save(Client(), root, state, "step4", 1)
             self.assertEqual((attempt / "raw.txt").read_text(), text)
-            self.assertEqual(read_json(root / "state.json")["steps"]["03"]["status"], "blocked")
+            self.assertEqual(read_json(root / "state.json")["steps"]["step4"]["status"], "blocked")
             self.assertFalse((attempt / "director.md").exists())
 
     def test_writer_collection_validates_context_and_saves_complete_effective_parameters(self):
@@ -697,23 +697,23 @@ class PipelineTests(unittest.TestCase):
                 return {"reason": "idle", "output": {"records": [{"event": {"data": {"content": [{"type": "text", "text": text}]}}}]}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "attempts/02").mkdir(parents=True)
+            (root / "attempts/step2").mkdir(parents=True)
             original = {"制作参数": production_fixture(), "创作要求": "说明用英文"}
             save_json(root / "input.json", original)
             brief = {key: [] for key in ("图片文字", "商品资料", "创作要求", "客户表达重点", "创作参考", "疑点与冲突", "搭配要求", "搭配图片文字")}
-            save_json(root / "attempts/00/result.json", {"客户信息整理": brief})
-            save_json(root / "attempts/01/result.json", product_fixture())
+            save_json(root / "attempts/step0/result.json", {"客户信息整理": brief})
+            save_json(root / "attempts/step1/result.json", product_fixture())
             state = {"session_id": "same-session", "video_settings": video_settings(original["制作参数"]), "steps": {
-                     "00": {"result": "attempts/00/result.json"}, "01": {"result": "attempts/01/result.json"},
-                     "02": {"attempt": "attempts/02", "after_seq": 1, "status": "submitted"}}}
+                     "step0": {"result": "attempts/step0/result.json"}, "step1": {"result": "attempts/step1/result.json"},
+                     "step2": {"attempt": "attempts/step2", "after_seq": 1, "status": "submitted"}}}
             with patch("run_pipeline.get_history", return_value=[{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]), patch("builtins.print"):
-                wait_and_save(Client(), root, state, "02", 1)
-            adopted = read_json(root / state["steps"]["02"]["effective_production"])
+                wait_and_save(Client(), root, state, "step2", 1)
+            adopted = read_json(root / state["steps"]["step2"]["effective_production"])
             self.assertEqual(set(adopted), set(DEFAULTS) | set(LOCKED_FIELDS))
             self.assertEqual(adopted["说明语言"], "英文")
             self.assertEqual(adopted["是否加字幕"], "是")
             self.assertEqual(read_json(root / "input.json"), original)
-            self.assertEqual(state["steps"]["02"]["status"], "completed")
+            self.assertEqual(state["steps"]["step2"]["status"], "completed")
 
     def test_new_runs_isolate_scratch_and_require_explicit_remote_workspace(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -751,7 +751,7 @@ class PipelineTests(unittest.TestCase):
             def rpc(self, method, args, **kwargs):
                 calls.append((method, args, kwargs))
                 return {"selected": {key: value for key, value in args.items() if key != "sessionId"}}
-        for stage in ["00", "01", "02", "03"]:
+        for stage in ["step0", "step1", "step2", "step4"]:
             select_stage_model(Client(), state, stage)
         self.assertEqual([args["sessionId"] for _, args, _ in calls], ["same-session"] * 4)
         self.assertEqual([args["reasoningEffort"] for _, args, _ in calls], ["high", "high", "high", "high"])
@@ -792,7 +792,7 @@ class PipelineTests(unittest.TestCase):
                 original = {**production, "是否生成音频": choice}
                 self.assertIs(video_settings(original)["generate_audio"], enabled)
                 self.assertEqual(locked_production(original)["是否生成音频"], choice)
-                self.assertEqual(stage_input("00", {"制作参数": original}, {})["制作参数"]["是否生成音频"], choice)
+                self.assertEqual(stage_input("step0", {"制作参数": original}, {})["制作参数"]["是否生成音频"], choice)
         for invalid in (True, False, 0, 1, None, "", "true", "false", " 是", "否 ", "自动", [], {}):
             with self.subTest(invalid=invalid):
                 original = {**production, "是否生成音频": invalid}
@@ -857,20 +857,20 @@ class PipelineTests(unittest.TestCase):
                  "客户表达重点": [],
                  "创作参考": [{"来源": "创作要求", "原文": "先看整体再看细节", "借鉴范围": "只借节奏", "固定内容": []}],
                  "疑点与冲突": []}
-        self.assertEqual(stage_input("00", original, {})["制作参数"], locked_production(production))
-        self.assertEqual(validate_output("00", {"状态": "不正常", "问题": ["已选10秒，客户要求15秒"], "images": [], "matching_images": [], "客户信息整理": brief}), "blocked")
-        self.assertEqual(validate_output("00", {"状态": "正常", "问题": [], "images": [{"index": 1, "faces": []}], "matching_images": [], "客户信息整理": brief}), "completed")
+        self.assertEqual(stage_input("step0", original, {})["制作参数"], locked_production(production))
+        self.assertEqual(validate_output("step0", {"状态": "不正常", "问题": ["已选10秒，客户要求15秒"], "images": [], "matching_images": [], "客户信息整理": brief}), "blocked")
+        self.assertEqual(validate_output("step0", {"状态": "正常", "问题": [], "images": [{"index": 1, "faces": []}], "matching_images": [], "客户信息整理": brief}), "completed")
         with self.assertRaises(DshError):
-            validate_output("00", {"状态": "不正常", "问题": [], "images": [], "matching_images": [], "客户信息整理": brief})
-        results = {"00": {"客户信息整理": brief}, "01": {"商品": "资料"}, "02": {"编剧": "正文"}, "有效制作参数": effective_production(production, {"说明语言": "中文"})}
-        self.assertEqual(stage_input("01", original, results)["补充文件"], original["补充文件"])
-        self.assertEqual(stage_input("01", original, results)["客户信息整理"], brief)
-        self.assertNotIn("创作要求", stage_input("02", original, results))
-        self.assertNotIn("补充文件", stage_input("02", original, results))
-        self.assertEqual(stage_input("02", original, results)["客户信息整理"], brief)
-        self.assertEqual(stage_input("03", original, results)["制作参数"]["说明语言"], "中文")
-        self.assertEqual(stage_input("03", original, results)["主播 skill"], "ecommerce-hosts")
-        self.assertEqual(stage_input("03", original, results)["场地 skill"], "ecommerce-locations")
+            validate_output("step0", {"状态": "不正常", "问题": [], "images": [], "matching_images": [], "客户信息整理": brief})
+        results = {"step0": {"客户信息整理": brief}, "step1": {"商品": "资料"}, "step2": {"编剧": "正文"}, "有效制作参数": effective_production(production, {"说明语言": "中文"})}
+        self.assertEqual(stage_input("step1", original, results)["补充文件"], original["补充文件"])
+        self.assertEqual(stage_input("step1", original, results)["客户信息整理"], brief)
+        self.assertNotIn("创作要求", stage_input("step2", original, results))
+        self.assertNotIn("补充文件", stage_input("step2", original, results))
+        self.assertEqual(stage_input("step2", original, results)["客户信息整理"], brief)
+        self.assertEqual(stage_input("step4", original, results)["制作参数"]["说明语言"], "中文")
+        self.assertEqual(stage_input("step4", original, results)["主播 skill"], "ecommerce-hosts")
+        self.assertEqual(stage_input("step4", original, results)["场地 skill"], "ecommerce-locations")
 
     def test_operation_steps_are_traced_and_legacy_briefs_remain_readable(self):
         brief = {"图片文字": [], "搭配图片文字": [], "搭配要求": [], "商品资料": [],
@@ -885,18 +885,18 @@ class PipelineTests(unittest.TestCase):
         result = {"状态": "正常", "问题": [], "images": [], "matching_images": [], "客户信息整理": brief}
         original = {"创作要求": "简单演示安装", "商品详情": "弹力带套过椅背；左右系绳分别固定", "补充文件": [],
                     "制作参数": production_fixture()}
-        self.assertEqual(validate_output("00", result), "completed")
+        self.assertEqual(validate_output("step0", result), "completed")
         validate_customer_provenance(brief, original, 0)
-        self.assertEqual(stage_input("02", original, {"00": result, "01": product_fixture()})["客户信息整理"]["商品操作流程"],
+        self.assertEqual(stage_input("step2", original, {"step0": result, "step1": product_fixture()})["客户信息整理"]["商品操作流程"],
                          brief["商品操作流程"])
         legacy = {key: value for key, value in brief.items() if key != "商品操作流程"}
         self.assertEqual(customer_brief({"客户信息整理": legacy}), legacy)
         with self.assertRaises(DshError):
-            validate_output("00", {**result, "客户信息整理": legacy})
+            validate_output("step0", {**result, "客户信息整理": legacy})
         without_location = {**brief, "商品操作流程": [
             {"步骤序号": 1, "操作对象": "语音指令", "动作与路径": "说出唤醒词", "操作位置": "",
              "完成状态": "设备响应", "来源": "商品详情", "资料缺口": []}]}
-        self.assertEqual(validate_output("00", {**result, "客户信息整理": without_location}), "completed")
+        self.assertEqual(validate_output("step0", {**result, "客户信息整理": without_location}), "completed")
         self.assertEqual(customer_brief({"客户信息整理": without_location}), without_location)
         validate_customer_provenance(without_location, {**original, "商品详情": "说出唤醒词后设备响应"}, 0)
         old_shape = {**brief, "商品操作流程": [dict(row) for row in brief["商品操作流程"]]}
@@ -904,7 +904,7 @@ class PipelineTests(unittest.TestCase):
             row["固定位置"] = row.pop("操作位置")
         self.assertEqual(customer_brief({"客户信息整理": old_shape}), old_shape)
         with self.assertRaises(DshError):
-            validate_output("00", {**result, "客户信息整理": old_shape})
+            validate_output("step0", {**result, "客户信息整理": old_shape})
         for changed in ({"步骤序号": 4}, {"来源": "补充文件:不存在"}, {"完成状态": "", "资料缺口": []}):
             candidate = {**brief, "商品操作流程": [dict(row) for row in brief["商品操作流程"]]}
             candidate["商品操作流程"][1].update(changed)
@@ -925,7 +925,7 @@ class PipelineTests(unittest.TestCase):
                 customer_sources(value)
         brief = {"图片文字": [], "商品资料": [], "创作要求": [], "客户表达重点": [],
                  "创作参考": [{"来源": "创作要求", "原文": "先整体再细节", "借鉴范围": "节奏", "固定内容": []}], "疑点与冲突": []}
-        self.assertEqual(stage_input("02", {"制作参数": production_fixture()}, {"00": {"客户信息整理": brief}, "01": product_fixture()})["客户信息整理"]["创作参考"][0]["原文"], "先整体再细节")
+        self.assertEqual(stage_input("step2", {"制作参数": production_fixture()}, {"step0": {"客户信息整理": brief}, "step1": product_fixture()})["客户信息整理"]["创作参考"][0]["原文"], "先整体再细节")
         validate_customer_provenance(brief, {"创作要求": "先整体再细节"}, 1)
         brief["创作参考"][0]["来源"] = "补充文件:不存在.pdf"
         with self.assertRaises(DshError):
@@ -967,7 +967,7 @@ class PipelineTests(unittest.TestCase):
         self.assertNotIn(".png", prompt)
 
     def test_04_reference_notes_follow_selected_media(self):
-        template = (Path(__file__).resolve().parents[1] / 'prompts/vip_20261201/04_视频生成用户提示词.md').read_text()
+        template = (Path(__file__).resolve().parents[1] / 'prompts/common/step_final_视频生成.md').read_text()
         assets = [{"assetId": "Z001-C002-look-image", "label": "host", "role": "reference_image"},
                   {"assetId": "P001-room-image", "label": "room", "role": "reference_image"}]
         plain, _ = render_user_prompt(template, assets, ["product-01"], host_kind="masked_photo")
@@ -986,8 +986,8 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             run = root / "runs" / "ads-0123456789abcdef"
-            (run / "attempts" / "02").mkdir(parents=True)
-            (run / "attempts" / "03").mkdir(parents=True)
+            (run / "attempts" / "step2").mkdir(parents=True)
+            (run / "attempts" / "step4").mkdir(parents=True)
             (run / "inputs").mkdir()
             (root / "config").mkdir()
             save_json(root / "config" / "video_stage.json", {"provider": "volcengine-ark", "model": "seedance-test", "tosBucket": "test-bucket"})
@@ -1001,10 +1001,10 @@ class PipelineTests(unittest.TestCase):
             writer = writer_fixture(original)
             director = director_fixture(writer, effective)
             save_json(run / "input.json", {"制作参数": original})
-            save_json(run / "attempts" / "02" / "effective-production.json", effective)
-            save_json(run / "attempts" / "02" / "result.json", writer)
-            save_json(run / "attempts" / "03" / "result.json", director)
-            (run / "attempts" / "03" / "director.md").write_text(director["详细分镜剧本"])
+            save_json(run / "attempts" / "step2" / "effective-production.json", effective)
+            save_json(run / "attempts" / "step2" / "result.json", writer)
+            save_json(run / "attempts" / "step4" / "result.json", director)
+            (run / "attempts" / "step4" / "director.md").write_text(director["详细分镜剧本"])
             product = run / "inputs" / "product.png"
             product.write_bytes(b"image")
             prompt_file = root / "04.md"
@@ -1013,8 +1013,8 @@ class PipelineTests(unittest.TestCase):
                      "selection": {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"},
                      "video_settings": video_settings(original), "images": ["inputs/product.png"],
                      "effective_images": ["inputs/product.png"], "steps": {
-                         "02": {"result": "attempts/02/result.json", "effective_production": "attempts/02/effective-production.json"},
-                         "03": {"status": "completed", "attempt": "attempts/03", "result": "attempts/03/result.json"}}}
+                         "step2": {"result": "attempts/step2/result.json", "effective_production": "attempts/step2/effective-production.json"},
+                         "step4": {"status": "completed", "attempt": "attempts/step4", "result": "attempts/step4/result.json"}}}
             receipt = {"asset_id": "product-01", "sha256": hashlib.sha256(b"image").hexdigest(), "bytes": 5}
             class Client:
                 def rpc(self, method, request, **kwargs):
@@ -1031,7 +1031,7 @@ class PipelineTests(unittest.TestCase):
             self_outer = self
             with patch("video_stage._upload_product", return_value=receipt), patch("builtins.print"):
                 prepare_video(Client(), root, run, state, [1], prompt_file, save_json)
-            attempt = run / state["steps"]["04"]["attempt"]
+            attempt = run / state["steps"]["step_final"]["attempt"]
             mapping = read_json(attempt / "media-map.json")["references"]
             self.assertEqual([(x["medium"], x["number"]) for x in mapping], [("图片", 1), ("图片", 2), ("图片", 3)])
             self.assertTrue((attempt / "prompt.txt").read_text().startswith("【完整导演稿；本片创作依据】\n\n" + director["详细分镜剧本"]))
@@ -1043,39 +1043,39 @@ class PipelineTests(unittest.TestCase):
 
     def test_unavailable_model_fails_before_any_request(self):
         with self.assertRaises(DshError):
-            require_available_models({"groups": []}, {"01": {"provider": "p", "model": "m", "reasoning_effort": "low"}})
+            require_available_models({"groups": []}, {"step1": {"provider": "p", "model": "m", "reasoning_effort": "low"}})
 
     def test_malformed_stage_schedule_fails_before_any_request(self):
         with tempfile.TemporaryDirectory() as directory:
             p = Path(directory) / "models.json"
-            save_json(p, {"01": {"model": "only-one"}})
+            save_json(p, {"step1": {"model": "only-one"}})
             with self.assertRaises(DshError):
                 load_stage_models(p)
 
     def test_later_stage_consumes_new_result_not_stale_input(self):
         source = {"创作要求": "保持台词", "制作参数": production_fixture(视频时长=15), "商品理解": {"旧": True}, "编剧稿": {"旧": True}}
-        fresh = {"00": {"客户信息整理": {"图片文字": [], "商品资料": [], "创作要求": [], "客户表达重点": [], "创作参考": [], "疑点与冲突": []}},
-                 "01": {"商品": "新"}, "02": {"剧情": "新"}}
-        writer = stage_input("02", source, fresh)
-        director = stage_input("03", source, fresh)
-        self.assertEqual(writer["商品理解"], fresh["01"])
+        fresh = {"step0": {"客户信息整理": {"图片文字": [], "商品资料": [], "创作要求": [], "客户表达重点": [], "创作参考": [], "疑点与冲突": []}},
+                 "step1": {"商品": "新"}, "step2": {"剧情": "新"}}
+        writer = stage_input("step2", source, fresh)
+        director = stage_input("step4", source, fresh)
+        self.assertEqual(writer["商品理解"], fresh["step1"])
         self.assertNotIn("编剧稿", writer)
         self.assertNotIn("创作要求", writer)
-        self.assertEqual(director["编剧稿"], fresh["02"])
+        self.assertEqual(director["编剧稿"], fresh["step2"])
         self.assertNotIn("创作要求", director)
         self.assertEqual(source["制作参数"], director["制作参数"])
         self.assertEqual(director["补充素材生图提示词"], "否")
 
     def test_director_image_prompt_business_switch_defaults_to_no_and_is_strict(self):
         source = {"制作参数": production_fixture(视频时长=15)}
-        results = {"01": {"商品": "新"}, "02": {"剧情": "新"}}
+        results = {"step1": {"商品": "新"}, "step2": {"剧情": "新"}}
         for setting, choice, enabled in (({}, "否", False),
                                         ({"补充素材生图提示词": "是"}, "是", True),
                                         ({"补充素材生图提示词": "否"}, "否", False)):
             with self.subTest(setting=setting):
                 original = {**source, **setting}
                 self.assertIs(image_prompt_setting(original), enabled)
-                self.assertEqual(stage_input("03", original, results)["补充素材生图提示词"], choice)
+                self.assertEqual(stage_input("step4", original, results)["补充素材生图提示词"], choice)
                 self.assertEqual(original, {**source, **setting})
         for invalid in (True, False, 0, 1, None, "", "true", "false", " 是", "否 ", "自动", [], {}):
             with self.subTest(invalid=invalid):
@@ -1083,32 +1083,32 @@ class PipelineTests(unittest.TestCase):
                 with self.assertRaises(DshError):
                     image_prompt_setting(original)
                 with self.assertRaises(DshError):
-                    stage_input("03", original, results)
+                    stage_input("step4", original, results)
 
     def test_director_image_prompts_are_opt_in(self):
         suggestion = {"排序序号": 1, "补充编号": "B01", "类别": "关键组合状态", "名称": "坐姿参考",
                       "必要性与现有缺口": "缺组合参考", "内容要求": "坐稳状态", "沿用依据与限制": "保持同一人",
                       "关联事件编号": ["E03"]}
         output = director_fixture(suggestions=[suggestion])
-        self.assertEqual(validate_output("03", output), "completed")
+        self.assertEqual(validate_output("step4", output), "completed")
         with self.assertRaises(DshError):
-            validate_output("03", output, image_prompts_enabled=True)
+            validate_output("step4", output, image_prompts_enabled=True)
         expanded = {**suggestion, "生图提示词": "一张坐稳的参考图", "可用参考资产": []}
         output["创作资产补充建议"] = [expanded]
-        self.assertEqual(validate_output("03", output, image_prompts_enabled=True), "completed")
+        self.assertEqual(validate_output("step4", output, image_prompts_enabled=True), "completed")
         with self.assertRaises(DshError):
-            validate_output("03", output)
+            validate_output("step4", output)
 
     def test_stage_gate_rejects_failed_or_unrun_previous_step(self):
         for status in ("blocked", "submitted"):
             with self.assertRaises(DshError):
-                require_previous({"steps": {"00": {"status": "completed"}, "01": {"status": status}}}, "02")
+                require_previous({"steps": {"step0": {"status": "completed"}, "step1": {"status": status}}}, "step2")
         with self.assertRaises(DshError):
-            require_previous({"steps": {"00": {"status": "completed"}}}, "02")
-        require_previous({"steps": {"00": {"status": "completed"}, "01": {"status": "completed"}}}, "02")
+            require_previous({"steps": {"step0": {"status": "completed"}}}, "step2")
+        require_previous({"steps": {"step0": {"status": "completed"}, "step1": {"status": "completed"}}}, "step2")
         with self.assertRaises(DshError):
-            require_previous({"steps": {}}, "01")
-        require_previous({"steps": {"00": {"status": "completed"}}}, "01")
+            require_previous({"steps": {}}, "step1")
+        require_previous({"steps": {"step0": {"status": "completed"}}}, "step1")
 
     def test_bad_json_is_not_silently_repaired(self):
         for text in ['{"状态":"正常","状态":"不正常"}', '{"value":NaN}', '{"a":1,}']:
@@ -1120,11 +1120,11 @@ class PipelineTests(unittest.TestCase):
             strict_json('```\n{"a":1,"a":2}\n```')
 
     def test_abnormal_results_block_downstream(self):
-        self.assertEqual(validate_output("03", {"状态": "不正常", "阻断原因": ["缺编剧稿"]}), "blocked")
+        self.assertEqual(validate_output("step4", {"状态": "不正常", "阻断原因": ["缺编剧稿"]}), "blocked")
         with self.assertRaises(DshError):
-            validate_output("03", {"详细分镜剧本": "", "创作资产补充建议": []})
+            validate_output("step4", {"详细分镜剧本": "", "创作资产补充建议": []})
         with self.assertRaises(DshError):
-            validate_output("03", {"详细分镜剧本": "正文", "创作资产补充建议": [None]})
+            validate_output("step4", {"详细分镜剧本": "正文", "创作资产补充建议": [None]})
 
     def test_newest_message_and_private_atomic_state(self):
         def record(text):
@@ -1165,12 +1165,12 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             root = Path(directory)
             run = root / "runs" / "ads-0123456789abcdef"
-            (run / "attempts/04-old").mkdir(parents=True)
+            (run / "attempts/step_final-old").mkdir(parents=True)
             state.update({"run_id": run.name, "session_id": "old-session", "url": "http://127.0.0.1:63646/",
                           "steps": {key: {"status": "completed", "attempt": f"attempts/{key}-old"}
-                                    for key in ("00", "01", "02", "03")}})
-            state["steps"]["04"] = {"status": "queued", "server_managed": True,
-                                       "attempt": "attempts/04-old", "task_id": "cgt-existing"}
+                                    for key in ("step0", "step1", "step2", "step4")}})
+            state["steps"]["step_final"] = {"status": "queued", "server_managed": True,
+                                       "attempt": "attempts/step_final-old", "task_id": "cgt-existing"}
             save_json(run / "input.json", original)
             save_json(run / "state.json", state)
             before = (run / "input.json").read_bytes()
@@ -1185,31 +1185,31 @@ class PipelineTests(unittest.TestCase):
                     return {"status": "running", "taskId": "cgt-existing"}
             self_outer = self
             with patch.object(pipeline, "ROOT", root), patch.object(pipeline, "DshWeb", Client):
-                pipeline.main(["collect", run.name, "04"])
+                pipeline.main(["collect", run.name, "step_final"])
             self.assertEqual(calls, ["video/status"])
             self.assertEqual((run / "input.json").read_bytes(), before)
             saved = read_json(run / "state.json")
             self.assertIs(saved["locked_production"]["是否生成音频"], True)
-            self.assertEqual(saved["steps"]["04"]["status"], "running")
+            self.assertEqual(saved["steps"]["step_final"]["status"], "running")
 
     def test_text_collect_uses_temporary_legacy_switch_context(self):
         import contextlib
         import io
         with tempfile.TemporaryDirectory() as directory, contextlib.redirect_stdout(io.StringIO()):
             run = Path(directory)
-            (run / "attempts/03-old").mkdir(parents=True)
+            (run / "attempts/step4-old").mkdir(parents=True)
             original = {"制作参数": production_fixture(), "补充素材生图提示词": False}
             original["制作参数"]["是否生成音频"] = True
             effective = dict(original["制作参数"])
             save_json(run / "input.json", original)
-            save_json(run / "02/effective.json", effective)
-            save_json(run / "02/result.json", writer_fixture())
-            save_json(run / "01/result.json", product_fixture())
+            save_json(run / "step2/effective.json", effective)
+            save_json(run / "step2/result.json", writer_fixture())
+            save_json(run / "step1/result.json", product_fixture())
             before = (run / "input.json").read_bytes()
             state = {"run_id": "ads-0123456789abcdef", "session_id": "old-session", "steps": {
-                "01": {"status": "completed", "result": "01/result.json"},
-                "02": {"status": "completed", "result": "02/result.json", "effective_production": "02/effective.json"},
-                "03": {"status": "submitted", "attempt": "attempts/03-old", "after_seq": 12}}}
+                "step1": {"status": "completed", "result": "step1/result.json"},
+                "step2": {"status": "completed", "result": "step2/result.json", "effective_production": "step2/effective.json"},
+                "step4": {"status": "submitted", "attempt": "attempts/step4-old", "after_seq": 12}}}
             calls = []
             class Client:
                 def request(self, method, args, **kwargs):
@@ -1217,11 +1217,11 @@ class PipelineTests(unittest.TestCase):
                     return {"reason": "idle", "output": {"records": [{"event": {"data": {"content": [
                         {"type": "text", "text": json.dumps(director_fixture())}]}}}]}}
             with patch("run_pipeline.get_history", return_value=[{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]):
-                wait_and_save(Client(), run, state, "03", 1, readonly_legacy=True)
+                wait_and_save(Client(), run, state, "step4", 1, readonly_legacy=True)
             self.assertEqual(calls, ["session/wait"])
-            self.assertEqual(state["steps"]["03"]["status"], "completed")
+            self.assertEqual(state["steps"]["step4"]["status"], "completed")
             self.assertEqual((run / "input.json").read_bytes(), before)
-            self.assertIs(read_json(run / "02/effective.json")["是否生成音频"], True)
+            self.assertIs(read_json(run / "step2/effective.json")["是否生成音频"], True)
 
     def test_collect_uses_same_session_without_prompt_resubmission(self):
         class FakeClient:
@@ -1236,12 +1236,12 @@ class PipelineTests(unittest.TestCase):
         self_outer = self
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "attempts" / "03").mkdir(parents=True)
-            state = {"session_id": "same-session", "steps": {"03": {"attempt": "attempts/03", "after_seq": 12, "status": "submitted"}}}
+            (root / "attempts" / "step4").mkdir(parents=True)
+            state = {"session_id": "same-session", "steps": {"step4": {"attempt": "attempts/step4", "after_seq": 12, "status": "submitted"}}}
             client = FakeClient()
             with patch("run_pipeline.get_history", return_value=[{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]):
-                wait_and_save(client, root, state, "03", 1)
-            self.assertEqual(state["steps"]["03"]["status"], "completed")
+                wait_and_save(client, root, state, "step4", 1)
+            self.assertEqual(state["steps"]["step4"]["status"], "completed")
             self.assertTrue(all(request["sessionId"] == "same-session" for _, request in client.calls))
 
     def test_review_once_repairs_one_writer_field_without_rewriting_initial_reply(self):
@@ -1276,55 +1276,55 @@ class PipelineTests(unittest.TestCase):
         self_outer = self
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "attempts/02-first").mkdir(parents=True)
+            (root / "attempts/step2-first").mkdir(parents=True)
             (root / "workspace").mkdir()
             save_json(root / "input.json", {"制作参数": production_fixture()})
-            save_json(root / "00/result.json", {"客户信息整理": {key: [] for key in pipeline.CUSTOMER_SECTIONS}})
-            save_json(root / "01/result.json", product_fixture())
+            save_json(root / "step0/result.json", {"客户信息整理": {key: [] for key in pipeline.CUSTOMER_SECTIONS}})
+            save_json(root / "step1/result.json", product_fixture())
             state = {"run_id": "ads-0123456789abcdef", "session_id": "main-session", "server_cwd": str(root / "workspace"),
-                     "workflow_mode": "review-once", "stage_models": {"02": {"provider": "p", "model": "m", "reasoning_effort": "high"}, "review": {"provider": "volcengine-ark", "model": "deepseek-v4-1-flash-261017", "reasoning_effort": "high"}},
+                     "workflow_mode": "review-once", "stage_models": {"step2": {"provider": "p", "model": "m", "reasoning_effort": "high"}, "review": {"provider": "volcengine-ark", "model": "deepseek-v4-1-flash-261017", "reasoning_effort": "high"}},
                      "video_settings": video_settings(production_fixture()), "steps": {
-                         "00": {"status": "completed", "attempt": "00", "result": "00/result.json"},
-                         "01": {"status": "completed", "result": "01/result.json"},
-                         "02": {"status": "submitted", "attempt": "attempts/02-first", "after_seq": 3}}}
+                         "step0": {"status": "completed", "attempt": "step0", "result": "step0/result.json"},
+                         "step1": {"status": "completed", "result": "step1/result.json"},
+                         "step2": {"status": "submitted", "attempt": "attempts/step2-first", "after_seq": 3}}}
             completed = [{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]
             with patch("run_pipeline.get_history", return_value=completed), patch("builtins.print"):
-                wait_and_save(Client(), root, state, "02", 2)
-            step = state["steps"]["02"]
+                wait_and_save(Client(), root, state, "step2", 2)
+            step = state["steps"]["step2"]
             self.assertEqual(step["review"]["status"], "completed")
             self.assertEqual(step["review"]["model_selection"], {"provider": "volcengine-ark", "model": "deepseek-v4-1-flash-261017", "reasoningEffort": "high"})
             self.assertEqual(step["initial_issues"], [])
             self.assertEqual(step["issues"], [])
-            self.assertEqual(read_json(root / "attempts/02-first/result.json")["口播字幕与配时"]["说话者"], "鹿鹿（Z001）")
+            self.assertEqual(read_json(root / "attempts/step2-first/result.json")["口播字幕与配时"]["说话者"], "鹿鹿（Z001）")
             self.assertEqual(read_json(root / step["result"])["口播字幕与配时"]["说话者"], "鹿鹿")
-            self.assertEqual(read_json(root / "attempts/02-first/review/request.json")["sessionId"], "review-session")
-            require_previous(state, "03")
+            self.assertEqual(read_json(root / "attempts/step2-first/review/request.json")["sessionId"], "review-session")
+            require_previous(state, "step4")
 
     def test_malformed_writer_text_and_issues_can_reach_director(self):
         import run_pipeline as pipeline
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "attempts/02").mkdir(parents=True)
+            (root / "attempts/step2").mkdir(parents=True)
             save_json(root / "input.json", {"制作参数": production_fixture()})
-            save_json(root / "00/result.json", {"客户信息整理": {key: [] for key in pipeline.CUSTOMER_SECTIONS}})
-            save_json(root / "01/result.json", product_fixture())
+            save_json(root / "step0/result.json", {"客户信息整理": {key: [] for key in pipeline.CUSTOMER_SECTIONS}})
+            save_json(root / "step1/result.json", product_fixture())
             state = {"workflow_mode": "review-once", "steps": {
-                "00": {"status": "completed", "result": "00/result.json"},
-                "01": {"status": "completed", "result": "01/result.json"},
-                "02": {"status": "completed", "attempt": "attempts/02", "review": {"status": "completed"}}}}
-            adopt_text(root, state, "02", '{"剧情设计": "先展示使用",}')
-            self.assertNotIn("result", state["steps"]["02"])
-            self.assertIn("Invalid JSON", state["steps"]["02"]["issues"][0])
-            state["steps"]["02"]["review_focus"] = "优先核对实际安装时间"
-            self.assertEqual(review_input(root, state, "02")["已知疑点"], "优先核对实际安装时间")
-            require_previous(state, "03")
-            payload = stage_input("03", read_json(root / "input.json"), {
-                "01": read_json(root / "01/result.json"),
-                "02": (root / "attempts/02/adopted.txt").read_text(),
-                "编剧稿问题": state["steps"]["02"]["issues"],
-                "有效制作参数": read_json(root / state["steps"]["02"]["effective_production"])})
+                "step0": {"status": "completed", "result": "step0/result.json"},
+                "step1": {"status": "completed", "result": "step1/result.json"},
+                "step2": {"status": "completed", "attempt": "attempts/step2", "review": {"status": "completed"}}}}
+            adopt_text(root, state, "step2", '{"剧情设计": "先展示使用",}')
+            self.assertNotIn("result", state["steps"]["step2"])
+            self.assertIn("Invalid JSON", state["steps"]["step2"]["issues"][0])
+            state["steps"]["step2"]["review_focus"] = "优先核对实际安装时间"
+            self.assertEqual(review_input(root, state, "step2")["已知疑点"], "优先核对实际安装时间")
+            require_previous(state, "step4")
+            payload = stage_input("step4", read_json(root / "input.json"), {
+                "step1": read_json(root / "step1/result.json"),
+                "step2": (root / "attempts/step2/adopted.txt").read_text(),
+                "编剧稿问题": state["steps"]["step2"]["issues"],
+                "有效制作参数": read_json(root / state["steps"]["step2"]["effective_production"])})
             self.assertIsInstance(payload["编剧稿"], str)
-            self.assertEqual(payload["编剧稿问题"], state["steps"]["02"]["issues"])
+            self.assertEqual(payload["编剧稿问题"], state["steps"]["step2"]["issues"])
             self.assertEqual(payload["制作参数"]["视频时长"], 10)
 
     def test_stage03_submission_uses_unparseable_writer_without_restarting_02(self):
@@ -1333,21 +1333,21 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             run = root / "runs/ads-0123456789abcdef"
-            (run / "attempts/02-first").mkdir(parents=True)
-            prompt = root / "prompts/vip_20261201/03_海外电商带货导演元提示词.md"
+            (run / "attempts/step2-first").mkdir(parents=True)
+            prompt = root / "prompts/vip_20261201/step4_导演.md"
             prompt.parent.mkdir(parents=True)
             prompt.write_text("通用导演测试提示词")
             original = {"制作参数": production_fixture()}
             save_json(run / "input.json", original)
-            save_json(run / "00/result.json", {"客户信息整理": {key: [] for key in pipeline.CUSTOMER_SECTIONS}})
-            save_json(run / "01/result.json", product_fixture())
-            state = {"run_id": run.name, "session_id": "session", "sessions": {"03": "session"}, "url": "http://127.0.0.1:63646/",
-                     "workflow_mode": "review-once", "stage_models": {"03": {"provider": "p", "model": "m", "reasoning_effort": "high"}, "review": {"provider": "volcengine-ark", "model": "deepseek-v4-1-flash-261017", "reasoning_effort": "high"}},
+            save_json(run / "step0/result.json", {"客户信息整理": {key: [] for key in pipeline.CUSTOMER_SECTIONS}})
+            save_json(run / "step1/result.json", product_fixture())
+            state = {"run_id": run.name, "session_id": "session", "sessions": {"step4": "session"}, "url": "http://127.0.0.1:63646/",
+                     "workflow_mode": "review-once", "stage_models": {"step4": {"provider": "p", "model": "m", "reasoning_effort": "high"}, "review": {"provider": "volcengine-ark", "model": "deepseek-v4-1-flash-261017", "reasoning_effort": "high"}},
                      "video_settings": video_settings(original["制作参数"]), "steps": {
-                         "00": {"status": "completed", "attempt": "00", "result": "00/result.json"},
-                         "01": {"status": "completed", "result": "01/result.json"},
-                         "02": {"status": "completed", "attempt": "attempts/02-first", "review": {"status": "completed"}}}}
-            adopt_text(run, state, "02", '{"剧情设计": "先展示使用",}')
+                         "step0": {"status": "completed", "attempt": "step0", "result": "step0/result.json"},
+                         "step1": {"status": "completed", "result": "step1/result.json"},
+                         "step2": {"status": "completed", "attempt": "attempts/step2-first", "review": {"status": "completed"}}}}
+            adopt_text(run, state, "step2", '{"剧情设计": "先展示使用",}')
             save_json(run / "state.json", state)
             requests = []
             class Client:
@@ -1368,32 +1368,32 @@ class PipelineTests(unittest.TestCase):
                     raise AssertionError(method)
             with patch.object(pipeline, "ROOT", root), patch.object(pipeline, "DshWeb", Client), \
                     patch.object(pipeline, "wait_and_save", return_value=None), patch("builtins.print"):
-                pipeline.main(["run", run.name, "03"])
+                pipeline.main(["run", run.name, "step4"])
             submitted = next(request for method, request in requests if method == "session/prompt")
             payload = json.loads(submitted["content"][0]["text"])
             self.assertIsInstance(payload["编剧稿"], str)
             self.assertIn("Invalid JSON", payload["编剧稿问题"][0])
             self.assertEqual(payload["制作参数"]["视频时长"], 10)
-            self.assertEqual(read_json(run / "state.json")["steps"]["02"]["status"], "completed")
+            self.assertEqual(read_json(run / "state.json")["steps"]["step2"]["status"], "completed")
 
     def test_one_review_applies_director_edit_and_timeout_keeps_initial(self):
         import run_pipeline as pipeline
         from video_stage import _director
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "attempts/03/review").mkdir(parents=True)
+            (root / "attempts/step4/review").mkdir(parents=True)
             save_json(root / "input.json", {"制作参数": production_fixture()})
-            save_json(root / "01/result.json", product_fixture())
-            save_json(root / "02/result.json", writer_fixture())
+            save_json(root / "step1/result.json", product_fixture())
+            save_json(root / "step2/result.json", writer_fixture())
             original = json.dumps(director_fixture(), ensure_ascii=False)
-            (root / "attempts/03/raw.txt").write_text(original)
-            save_json(root / "attempts/03/result.json", director_fixture())
+            (root / "attempts/step4/raw.txt").write_text(original)
+            save_json(root / "attempts/step4/result.json", director_fixture())
             state = {"workflow_mode": "review-once", "session_id": "main-session", "steps": {
-                "01": {"status": "completed", "result": "01/result.json"},
-                "02": {"status": "completed", "result": "02/result.json"},
-                "03": {"status": "completed", "attempt": "attempts/03"}}}
-            adopt_text(root, state, "03", original)
-            state["steps"]["03"]["review"] = {"status": "submitted", "attempt": "attempts/03/review",
+                "step1": {"status": "completed", "result": "step1/result.json"},
+                "step2": {"status": "completed", "result": "step2/result.json"},
+                "step4": {"status": "completed", "attempt": "attempts/step4"}}}
+            adopt_text(root, state, "step4", original)
+            state["steps"]["step4"]["review"] = {"status": "submitted", "attempt": "attempts/step4/review",
                 "session_id": "review-session", "after_seq": 14, "submitted_at": time.time()}
             reply = director_fixture()["详细分镜剧本"].replace("片尾不追加对象。", "片尾保持原对象。")
             class Client:
@@ -1404,23 +1404,23 @@ class PipelineTests(unittest.TestCase):
             self_outer = self
             completed = [{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]
             with patch("run_pipeline.get_history", return_value=completed), patch("builtins.print"):
-                wait_review(Client(), root, state, "03", 2)
+                wait_review(Client(), root, state, "step4", 2)
             self.assertIn("片尾保持原对象", _director(root, state))
-            self.assertIn("片尾不追加对象", read_json(root / "attempts/03/result.json")["详细分镜剧本"])
-            self.assertEqual((root / "attempts/03/raw.txt").read_text(), original)
-            self.assertEqual(state["steps"]["03"]["review"]["status"], "completed")
-            state["steps"]["03"]["review_focus"] = "检查双手操作时间"
-            state["steps"]["03"]["review"].update(status="submitted", submitted_at=time.time())
+            self.assertIn("片尾不追加对象", read_json(root / "attempts/step4/result.json")["详细分镜剧本"])
+            self.assertEqual((root / "attempts/step4/raw.txt").read_text(), original)
+            self.assertEqual(state["steps"]["step4"]["review"]["status"], "completed")
+            state["steps"]["step4"]["review_focus"] = "检查双手操作时间"
+            state["steps"]["step4"]["review"].update(status="submitted", submitted_at=time.time())
             class Waiting:
                 def request(self, method, request, **kwargs):
                     self_outer.assertEqual(method, "session/wait")
                     self_outer.assertEqual(request["sessionId"], "review-session")
                     return {"reason": "timeout"}
             with patch("builtins.print"):
-                wait_review(Waiting(), root, state, "03", 0.05)
-            self.assertEqual(state["steps"]["03"]["review"]["status"], "submitted")
-            self.assertNotIn("超过时间预算", " ".join(state["steps"]["03"]["issues"]))
-            self.assertIn("片尾保持原对象", (root / "attempts/03/adopted.txt").read_text())
+                wait_review(Waiting(), root, state, "step4", 0.05)
+            self.assertEqual(state["steps"]["step4"]["review"]["status"], "submitted")
+            self.assertNotIn("超过时间预算", " ".join(state["steps"]["step4"]["issues"]))
+            self.assertIn("片尾保持原对象", (root / "attempts/step4/adopted.txt").read_text())
 
     def test_unknown_contract_marker_is_rejected(self):
         with self.assertRaisesRegex(DshError, "unsupported contract marker"):
@@ -1441,24 +1441,24 @@ class PipelineTests(unittest.TestCase):
     def test_writer_action_windows_are_bounded_and_do_not_overlap(self):
         production = production_fixture()
         writer = writer_fixture()
-        self.assertEqual(validate_output("02", writer, production=production), "completed")
+        self.assertEqual(validate_output("step2", writer, production=production), "completed")
         windows = writer["口播字幕与配时"]["配时评估"]["动作与辨认窗口"]
         windows.append({"重点": "安装", "开始秒": 8, "结束秒": 9})
         with self.assertRaisesRegex(DshError, "must not overlap"):
-            validate_output("02", writer, production=production)
+            validate_output("step2", writer, production=production)
         windows[:] = [{"重点": "越界", "开始秒": 9, "结束秒": 11}]
         with self.assertRaisesRegex(DshError, "inside the film length"):
-            validate_output("02", writer, production=production)
+            validate_output("step2", writer, production=production)
         windows[:] = [{"重点": "空值", "开始秒": "", "结束秒": 5}]
         with self.assertRaisesRegex(DshError, "numeric seconds"):
-            validate_output("02", writer, production=production)
+            validate_output("step2", writer, production=production)
 
     def test_review_requires_a_snapshotted_model(self):
         import run_pipeline as pipeline
-        state = {"stage_models": {"00": {"provider": "p", "model": "m", "reasoning_effort": "high"}},
-                 "steps": {"02": {"attempt": "attempts/02"}}}
+        state = {"stage_models": {"step0": {"provider": "p", "model": "m", "reasoning_effort": "high"}},
+                 "steps": {"step2": {"attempt": "attempts/step2"}}}
         with self.assertRaisesRegex(DshError, "审修模型快照"):
-            pipeline.submit_review(None, Path("/tmp"), state, "02")
+            pipeline.submit_review(None, Path("/tmp"), state, "step2")
 
     def test_voice_reference_follows_the_locked_switch(self):
         host = {"assets": {"Z001-C002-look-image": {"kind": "masked_photo"}, "Z001-voice-audio": {}}}
@@ -1481,14 +1481,14 @@ class PipelineTests(unittest.TestCase):
                 return {"reason": "idle", "output": {"records": [{"event": {"data": {"content": [{"type": "text", "text": bad}]}}}]}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "attempts/01").mkdir(parents=True)
-            state = {"session_id": "s", "steps": {"01": {"attempt": "attempts/01", "after_seq": 1, "status": "submitted"}}}
+            (root / "attempts/step1").mkdir(parents=True)
+            state = {"session_id": "s", "steps": {"step1": {"attempt": "attempts/step1", "after_seq": 1, "status": "submitted"}}}
             completed = [{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]
             with patch("run_pipeline.get_history", return_value=completed), patch("builtins.print"):
-                wait_and_save(Client(), root, state, "01", 1)
-            self.assertEqual(state["steps"]["01"]["status"], "completed")
-            self.assertEqual((root / "attempts/01/result.txt").read_text(), bad)
-            self.assertEqual((root / "attempts/01/raw.txt").read_text(), bad)
+                wait_and_save(Client(), root, state, "step1", 1)
+            self.assertEqual(state["steps"]["step1"]["status"], "completed")
+            self.assertEqual((root / "attempts/step1/result.txt").read_text(), bad)
+            self.assertEqual((root / "attempts/step1/raw.txt").read_text(), bad)
 
     def test_best_effort_faces_reads_broken_reply(self):
         text = ('{"images": [{"index": 1, "faces": [[10, 20, 100, 200], [300, 100, 200, 50]]}], '
@@ -1506,14 +1506,14 @@ class PipelineTests(unittest.TestCase):
                 return {"reason": "idle", "output": {"records": [{"event": {"data": {"content": [{"type": "text", "text": bad}]}}}]}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "attempts/00").mkdir(parents=True)
-            state = {"session_id": "s", "steps": {"00": {"attempt": "attempts/00", "after_seq": 1, "status": "submitted"}},
+            (root / "attempts/step0").mkdir(parents=True)
+            state = {"session_id": "s", "steps": {"step0": {"attempt": "attempts/step0", "after_seq": 1, "status": "submitted"}},
                      "images": [], "matching_images": []}
             completed = [{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]
             with patch("run_pipeline.get_history", return_value=completed), patch("builtins.print"):
-                wait_and_save(Client(), root, state, "00", 1)
-            self.assertEqual(state["steps"]["00"]["status"], "completed")
-            self.assertEqual((root / "attempts/00/result.txt").read_text(), bad)
+                wait_and_save(Client(), root, state, "step0", 1)
+            self.assertEqual(state["steps"]["step0"]["status"], "completed")
+            self.assertEqual((root / "attempts/step0/result.txt").read_text(), bad)
 
     def test_review_once_blocks_abnormal_writer(self):
         abnormal = {"状态": "不正常", "阻断原因": ["核心商品事实缺失"]}
@@ -1523,21 +1523,21 @@ class PipelineTests(unittest.TestCase):
                     {"type": "text", "text": json.dumps(abnormal, ensure_ascii=False)}]}}}]}}
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "attempts/02").mkdir(parents=True)
+            (root / "attempts/step2").mkdir(parents=True)
             state = {"session_id": "s", "stage_models": {"review": {"provider": "p", "model": "m", "reasoning_effort": "high"}},
                      "workflow_mode": "review-once",
-                     "steps": {"02": {"attempt": "attempts/02", "after_seq": 1, "status": "submitted"}}}
+                     "steps": {"step2": {"attempt": "attempts/step2", "after_seq": 1, "status": "submitted"}}}
             completed = [{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]
             with patch("run_pipeline.get_history", return_value=completed), patch("builtins.print"):
-                wait_and_save(Client(), root, state, "02", 1)
-            self.assertEqual(state["steps"]["02"]["status"], "blocked")
-            self.assertNotIn("review", state["steps"]["02"])
+                wait_and_save(Client(), root, state, "step2", 1)
+            self.assertEqual(state["steps"]["step2"]["status"], "blocked")
+            self.assertNotIn("review", state["steps"]["step2"])
 
     def test_review_stages_default_and_override(self):
-        self.assertTrue(review_enabled({"workflow_mode": "review-once"}, "03"))
-        self.assertTrue(review_enabled({"workflow_mode": "review-once", "review_stages": ["02"]}, "02"))
-        self.assertFalse(review_enabled({"workflow_mode": "review-once", "review_stages": ["02"]}, "03"))
-        self.assertFalse(review_enabled({"workflow_mode": "legacy"}, "02"))
+        self.assertTrue(review_enabled({"workflow_mode": "review-once"}, "step4"))
+        self.assertTrue(review_enabled({"workflow_mode": "review-once", "review_stages": ["step2"]}, "step2"))
+        self.assertFalse(review_enabled({"workflow_mode": "review-once", "review_stages": ["step2"]}, "step4"))
+        self.assertFalse(review_enabled({"workflow_mode": "legacy"}, "step2"))
 
     def test_prompt_sets_resolve_and_reject_escape(self):
         self.assertEqual(prompt_dir_for({}).name, "vip_20261201")

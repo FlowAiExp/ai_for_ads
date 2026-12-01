@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Unread badge",
+    "description": "Shows a Dock badge when an answer finishes while the window is not focused."
+  }
+}

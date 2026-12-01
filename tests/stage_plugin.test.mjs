@@ -25,9 +25,9 @@ test('stage section is literal, scoped, replaceable, and owner-only', async () =
   });
   const owner = { principal: { kind: 'owner' } };
   const call = (sessionId, stage, prompt) => handler('stage', { args: { sessionId, stage, prompt } }, null, owner);
-  assert.equal((await call('A', '01', '{{literal}}')).ok, true);
-  assert.equal((await call('B', '03', 'B-director')).ok, true);
-  assert.equal((await call('A', '02', 'A-writer')).ok, true);
+  assert.equal((await call('A', 'step1', '{{literal}}')).ok, true);
+  assert.equal((await call('B', 'step4', 'B-director')).ok, true);
+  assert.equal((await call('A', 'step2', 'A-writer')).ok, true);
   const a = agents.get('A').sections.filter(row => row.active);
   const b = agents.get('B').sections.filter(row => row.active);
   assert.equal(a.length, 1); assert.equal(b.length, 1);
@@ -40,6 +40,6 @@ test('stage section is literal, scoped, replaceable, and owner-only', async () =
 });
 
 test('rejects unsupported stages and empty PE', () => {
-  assert.throws(() => stageText('04', 'prompt'));
-  assert.throws(() => stageText('01', ''));
+  assert.throws(() => stageText('step_final', 'prompt'));
+  assert.throws(() => stageText('step1', ''));
 });

@@ -6,7 +6,7 @@ voice media live in the DSH TOS bucket. This command walks every skill
 ``assets.json``, verifies the local file against the declared sha256, uploads it
 under a content-addressed key when the object is absent or stale, and records the
 object key in the manifest as ``tos_key`` so a clone without the media can still
-resolve it at stage 04.
+resolve it at stage step_final.
 
 Idempotent: an object that already exists with the expected length and content
 hash is left untouched, so re-running after a clean clone only uploads what is
@@ -200,7 +200,7 @@ def download(ak: str, sk: str, bucket: str, key: str) -> bytes:
 
 def label_of(asset_id: str) -> str:
     # Mirrors the `inputs/<label><ext>` names the ads-video plugin uses, so a
-    # future upload triggered through stage 04 lands on the same object key.
+    # future upload triggered through stage step_final lands on the same object key.
     for suffix in ("-look-image", "-lineart-image", "-original-image"):
         if asset_id.endswith(suffix):
             return "host"

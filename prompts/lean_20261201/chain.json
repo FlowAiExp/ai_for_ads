@@ -1,4 +1,11 @@
 {
-  "stages": ["00", "01", "02", "03"],
-  "review": ["02"]
+  "stages": [
+    "step0",
+    "step1",
+    "step2",
+    "step4"
+  ],
+  "review": [
+    "step2"
+  ]
 }

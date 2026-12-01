@@ -1,0 +1,3 @@
+- insert:
+    - id: unread-badge
+      name: '@local/unread-badge'

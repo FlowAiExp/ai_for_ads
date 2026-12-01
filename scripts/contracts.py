@@ -144,7 +144,7 @@ def check(value, schema, path="output"):
             raise DshError(path + " must be an object")
         for key, item in value.items():
             if key not in DEFAULTS:
-                raise DshError("02 attempted to change a locked or unknown production field: " + key)
+                raise DshError("step2 attempted to change a locked or unknown production field: " + key)
             # Validate standalone changes even when no production context exists.
             from production import ENUMS
             default = DEFAULTS[key]
@@ -166,7 +166,7 @@ def nonempty(value, path):
 
 
 def _face_marker(value, path):
-    # Extra key validation (index/id ordering) stays in validate_00; this only
+    # Extra key validation (index/id ordering) stays in validate_step0; this only
     # guarantees the general checker never accepts an unchecked face row.
     if not isinstance(value, dict) or not isinstance(value.get("faces"), list):
         raise DshError(path + " must be an image face mapping")
@@ -324,22 +324,22 @@ def suggestions(rows, events=None, expanded=False):
     return {row["补充编号"]: row for row in rows}
 
 
-def validate_00(value):
+def validate_step0(value):
     check(value, {"状态": enum("正常", "不正常"), "问题": [str], "images": [("face",)],
                   "matching_images": [("face",)], "客户信息整理": BRIEF})
     normal = value["状态"] == "正常"
     reasons(value["问题"], normal, "问题")
     if not normal and (value["images"] or value["matching_images"]):
-        raise DshError("Stage 00 abnormal output must not contain image boxes")
+        raise DshError("Stage step0 abnormal output must not contain image boxes")
     for key, identity in (("images", "index"), ("matching_images", "id")):
         seen = set()
         for index, row in enumerate(value[key], 1):
             if not isinstance(row, dict) or set(row) != {identity, "faces"}:
-                raise DshError("Invalid stage-00 face mapping")
+                raise DshError("Invalid stage-step0 face mapping")
             item = row[identity]
             if ((identity == "index" and (type(item) is not int or item != index)) or
                     (identity == "id" and (not isinstance(item, str) or not re.fullmatch(r"matching-\d{2}", item))) or item in seen):
-                raise DshError("Stage-00 image identities must be ordered and unique")
+                raise DshError("Stage-step0 image identities must be ordered and unique")
             seen.add(item)
             if not isinstance(row["faces"], list):
                 raise DshError("faces must be a list")
@@ -365,13 +365,13 @@ def validate_00(value):
     return "completed" if normal else "blocked"
 
 
-def validate_01(value):
+def validate_step1(value):
     check(value, PRODUCT)
     normal = value["状态"] == "正常"
     reasons(value["问题"], normal, "问题")
     product = value["商品"]
     if len(product["候选卖点"]) > 6:
-        raise DshError("Stage 01 has more than six candidate selling points")
+        raise DshError("Stage step1 has more than six candidate selling points")
     if normal:
         for key in ("名称", "领域", "具体类别", "识别依据", "详细描述"):
             nonempty(product[key], "商品." + key)
@@ -390,11 +390,11 @@ def validate_01(value):
         if not re.fullmatch(r"matching-\d{2}", row["素材编号"]):
             raise DshError("Invalid matching reference identity")
     if not normal and not value["资料概况"]["资料局限与冲突"]:
-        raise DshError("Stage 01 blocking reasons must also be recorded in 资料局限与冲突")
+        raise DshError("Stage step1 blocking reasons must also be recorded in 资料局限与冲突")
     return "completed" if normal else "blocked"
 
 
-def validate_02(value, production=None, product=None):
+def validate_step2(value, production=None, product=None):
     check(value, WRITER)
     normal = value["状态"] == "正常"
     reasons(value["阻断原因"], normal, "阻断原因")
@@ -638,7 +638,7 @@ def validate_02(value, production=None, product=None):
     return "completed"
 
 
-def validate_03(value, image_prompts_enabled=False, production=None, writer=None):
+def validate_step4(value, image_prompts_enabled=False, production=None, writer=None):
     if value.get("状态") == "不正常":
         check(value, {"状态": enum("不正常"), "阻断原因": [str]})
         reasons(value["阻断原因"], False, "阻断原因")
@@ -686,12 +686,12 @@ def validate_stage_output(stage, value, image_prompts_enabled=False, production=
     reject_null(value)
     if not isinstance(value, dict):
         raise DshError("Stage output must be one JSON object")
-    if stage == "00":
-        return validate_00(value)
-    if stage == "01":
-        return validate_01(value)
-    if stage == "02":
-        return validate_02(value, production, product)
-    if stage == "03":
-        return validate_03(value, image_prompts_enabled, production, writer)
+    if stage == "step0":
+        return validate_step0(value)
+    if stage == "step1":
+        return validate_step1(value)
+    if stage == "step2":
+        return validate_step2(value, production, product)
+    if stage == "step4":
+        return validate_step4(value, image_prompts_enabled, production, writer)
     raise DshError("Unknown text stage: " + str(stage))

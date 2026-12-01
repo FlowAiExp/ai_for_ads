@@ -1,4 +1,4 @@
-"""Stage 00: materialize one effective image per customer image."""
+"""Stage step0: materialize one effective image per customer image."""
 from __future__ import annotations
 
 import base64
@@ -14,24 +14,24 @@ from matching import checked_matching_files
 
 def validate_face_result(value, count):
     if not isinstance(value, dict) or set(value) != {"images"} or not isinstance(value["images"], list):
-        raise DshError("Stage 00 must return an images list")
+        raise DshError("Stage step0 must return an images list")
     if (any(not isinstance(item, dict) or set(item) != {"index", "faces"} or type(item["index"]) is not int
             for item in value["images"]) or
             [item["index"] for item in value["images"]] != list(range(1, count + 1))):
-        raise DshError("Stage 00 must return every image once in original order")
+        raise DshError("Stage step0 must return every image once in original order")
     for item in value["images"]:
         faces = item.get("faces")
         if not isinstance(faces, list) or len(faces) > 20:
-            raise DshError("Invalid stage-00 face list")
+            raise DshError("Invalid stage-step0 face list")
         for box in faces:
             if (not isinstance(box, list) or len(box) != 4 or
                 any(type(n) is not int or n < 0 or n > 1000 for n in box) or
                 box[0] >= box[2] or box[1] >= box[3]):
-                raise DshError("Invalid stage-00 face box")
+                raise DshError("Invalid stage-step0 face box")
 
 
 def checked_product_files(run_dir: Path, state: dict, require_effective=False):
-    """Validate run-owned originals and the adopted stage-00 image versions."""
+    """Validate run-owned originals and the adopted stage-step0 image versions."""
     root = run_dir.resolve(strict=True)
     names = state.get("images", [])
     originals = state.get("product_images", [])
@@ -70,35 +70,35 @@ def checked_product_files(run_dir: Path, state: dict, require_effective=False):
 
     effective = state.get("effective_images", [])
     if len(effective) != len(names):
-        raise DshError("Stage 00 has no complete effective image list")
+        raise DshError("Stage step0 has no complete effective image list")
     records = state.get("effective_product_images", [])
-    step = state.get("steps", {}).get("00", {})
+    step = state.get("steps", {}).get("step0", {})
     if step.get("attempt"):
         relative = step["attempt"]
         if not isinstance(relative, str) or Path(relative).is_absolute():
-            raise DshError("Stage-00 manifest must be inside its run")
+            raise DshError("Stage-step0 manifest must be inside its run")
         manifest = (root / relative / "image-manifest.json").resolve()
         if root not in manifest.parents:
-            raise DshError("Stage-00 manifest escapes its run")
+            raise DshError("Stage-step0 manifest escapes its run")
         if manifest.is_file():
             canonical = json.loads(manifest.read_text(encoding="utf-8")).get("images", [])
             if records and records != canonical:
-                raise DshError("Effective product metadata differs from the stage-00 manifest")
+                raise DshError("Effective product metadata differs from the stage-step0 manifest")
             records = canonical
     if originals and not records:
-        raise DshError("Stage 00 has no effective product version manifest")
+        raise DshError("Stage step0 has no effective product version manifest")
     if records and (not isinstance(records, list) or len(records) != len(names) or
                     any(not isinstance(row, dict) or type(row.get("index")) is not int or
                         row["index"] != i or row.get("original") != names[i - 1] or
                         row.get("effective") != effective[i - 1] for i, row in enumerate(records, 1))):
-        raise DshError("Effective product versions differ from the stage-00 mapping")
+        raise DshError("Effective product versions differ from the stage-step0 mapping")
     result = []
     for i, name in enumerate(effective, 1):
         row = records[i - 1] if records else {}
         if records and "sha256" not in row:
             raise DshError("Effective product version has no checksum")
         if row.get("original_sha256") is not None and row["original_sha256"] != original_hashes[i - 1]:
-            raise DshError("Original product image changed after stage 00")
+            raise DshError("Original product image changed after stage step0")
         result.append({"index": i, "file": name, "sha256": checked(name, row.get("sha256"))})
     return result
 
@@ -232,18 +232,18 @@ def materialize_images(client, run_dir: Path, state: dict, attempt: Path, value,
                         chunk = client.rpc("video/read-mask", {**identity, "offset": offset}, channel="ads-video", timeout=60)
                         data = base64.b64decode(chunk["data"], validate=True)
                         if not data or chunk["offset"] != offset or chunk["sha256"] != reply["sha256"]:
-                            raise DshError("Stage-00 image transfer mismatch")
+                            raise DshError("Stage-step0 image transfer mismatch")
                         stream.write(data)
                         digest.update(data)
                         offset += len(data)
                 if offset != reply["bytes"] or digest.hexdigest() != reply["sha256"]:
-                    raise DshError("Stage-00 image checksum mismatch")
+                    raise DshError("Stage-step0 image checksum mismatch")
                 part.replace(chosen)
             except (DshError, OSError, KeyError, ValueError) as exc:
                 issues.append(f"{asset_id} 未遮脸：" + str(exc))
                 chosen = source
         if hashlib.sha256(source.read_bytes()).hexdigest() != original_hash:
-            raise DshError("Original image changed during stage-00 processing")
+            raise DshError("Original image changed during stage-step0 processing")
         relative = str(chosen.relative_to(run_dir))
         chosen_hash = hashlib.sha256(chosen.read_bytes()).hexdigest()
         record = {"original": item["original"], "effective": relative, "faces": faces_for_item,

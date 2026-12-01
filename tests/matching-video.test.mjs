@@ -63,7 +63,7 @@ async function fixture() {
   await fs.writeFile(path.join(skillDir, 'assets.json'), JSON.stringify({ assets: {
     'P001-room-image': { file: 'room.png', sha256: hash(bytes), bytes: bytes.length }
   } }));
-  const args = { runId, sessionId, attemptId: '04-dsh-match' };
+  const args = { runId, sessionId, attemptId: 'step_final-dsh-match' };
   const upload = (assetId, content = bytes, identity = args) => tasks.upload({ ...identity, assetId, mediaType: 'image/png',
     total: content.length, offset: 0, sha256: hash(content), data: content.toString('base64') });
   const request = { ...args, director: 'Only the selected objects appear.', userPrompt: 'Image 3 is the matching object.',
@@ -107,7 +107,7 @@ test('matching uploads retain immutable bytes and reject path-like IDs', async (
     await assert.rejects(f.upload('matching-01', Buffer.from('different')), /immutable/);
     await assert.rejects(f.upload('../matching-01'), /Invalid image asset/);
     await f.upload('generated-01');
-    const processed = { ...f.args, attemptId: '00-input' };
+    const processed = { ...f.args, attemptId: 'step0-input' };
     await f.upload('matching-01', f.bytes, processed);
     const metadata = JSON.parse(await fs.readFile(path.join(f.tasks.location(processed), 'inputs/matching-01.json'), 'utf8'));
     assert.equal(metadata.sha256, hash(f.bytes));

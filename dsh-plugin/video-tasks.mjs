@@ -117,7 +117,7 @@ export class VideoTasks {
   }
   location(args) {
     requireValue(/^ads-[a-f0-9]{16}$/.test(args?.runId || ''), 'Invalid runId');
-    requireValue(/^(?:00|04)-[a-z0-9-]{1,80}$/.test(args?.attemptId || ''), 'Invalid attemptId');
+    requireValue(/^(?:step0|step_final)-[a-z0-9-]{1,80}$/.test(args?.attemptId || ''), 'Invalid attemptId');
     requireValue(typeof args.sessionId === 'string' && args.sessionId.length > 0 && args.sessionId.length < 200, 'Missing sessionId');
     return path.join(this.root, args.runId, 'attempts', args.attemptId, 'server');
   }
@@ -180,7 +180,7 @@ export class VideoTasks {
   }
   async maskFaces(args) {
     return this.exclusive(args, async dir => {
-      requireValue(args.attemptId.startsWith('00-'), 'Face processing belongs to stage 00');
+      requireValue(args.attemptId.startsWith('step0-'), 'Face processing belongs to step0');
       requireValue(/^(?:product|matching)-\d{2}$/.test(args.assetId || ''), 'Invalid image ID');
       requireValue(Array.isArray(args.faces) && args.faces.length > 0 && args.faces.length <= 20 &&
         args.faces.every(box => Array.isArray(box) && box.length === 4 && box.every(n => Number.isInteger(n) && n >= 0 && n <= 1000) && box[0] < box[2] && box[1] < box[3]), 'Invalid normalized face boxes');
@@ -201,7 +201,7 @@ export class VideoTasks {
   }
   async readMaskedImage(args) {
     const dir = await this.bind(args);
-    requireValue(args.attemptId.startsWith('00-') && /^(?:product|matching)-\d{2}$/.test(args.assetId || ''), 'Invalid face processing identity');
+    requireValue(args.attemptId.startsWith('step0-') && /^(?:product|matching)-\d{2}$/.test(args.assetId || ''), 'Invalid face processing identity');
     const result = await readJSON(path.join(dir, 'processed', `${args.assetId}.json`));
     requireValue(Number.isSafeInteger(args.offset) && args.offset >= 0 && args.offset <= result.bytes, 'Invalid read offset');
     const handle = await fs.open(path.join(dir, result.file), 'r');
@@ -466,7 +466,7 @@ export class VideoTasks {
   }
   async abandon(args) {
     return this.exclusive(args, async dir => {
-      requireValue(args.attemptId.startsWith('04-'), 'Only a video preparation can be abandoned');
+      requireValue(args.attemptId.startsWith('step_final-'), 'Only a video preparation can be abandoned');
       const file = path.join(dir, 'task.json'); const state = await readJSON(file);
       if (state.status === 'abandoned' && !state.taskId) return this.view(state);
       requireValue(state.status === 'prepared' && !state.taskId, 'Only an unsubmitted prepared attempt can be abandoned');

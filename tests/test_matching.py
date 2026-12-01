@@ -118,7 +118,7 @@ class MatchingTests(unittest.TestCase):
         base['场地']['编号'] = 'P002'
         assets = selected_creative_assets(hosts, locations, {"主播是否口播": "否"}, {"主播": "Z001", "穿搭": "C003", "场地": "P002", "出镜": "是"})
         self.assertEqual([x['assetId'] for x in assets], ['Z001-C003-look-image', 'P002-room-image'])
-        template = (PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md').read_text(encoding='utf-8')
+        template = (PROJECT / 'prompts/common/step_final_视频生成.md').read_text(encoding='utf-8')
         prompt, refs = render_user_prompt(template, assets, ['product-01'],
                                          host_kind=hosts['assets']['Z001-C003-look-image']['kind'])
         self.assertEqual([(x['assetId'], x['number']) for x in refs],
@@ -211,7 +211,7 @@ class MatchingTests(unittest.TestCase):
             state = {'run_id': 'ads-' + 'a' * 16, 'session_id': 'session', 'images': ['inputs/p.png'],
                      'matching_images': [{'id': 'matching-01', 'file': 'inputs/m.png', '说明': '指定物件', 'sha256': DIGEST}]}
             processed = b'processed-image'; digest = hashlib.sha256(processed).hexdigest(); calls = []
-            (run / 'attempts/00-test').mkdir(parents=True)
+            (run / 'attempts/step0-test').mkdir(parents=True)
             class Client:
                 def rpc(self, method, args, **kwargs):
                     calls.append((method, args))
@@ -219,7 +219,7 @@ class MatchingTests(unittest.TestCase):
                     if method == 'video/mask': return {'bytes': len(processed), 'sha256': digest}
                     if method == 'video/read-mask': return {'data': base64.b64encode(processed).decode(), 'offset': 0, 'sha256': digest}
                     raise AssertionError(method)
-            materialize_images(Client(), run, state, run / 'attempts/00-test',
+            materialize_images(Client(), run, state, run / 'attempts/step0-test',
                                {'images': [{'index': 1, 'faces': []}], 'matching_images': [{'id': 'matching-01', 'faces': [[1, 1, 100, 100]]}]}, '', pipeline.save_json)
             self.assertEqual(state['effective_images'], ['inputs/p.png'])
             chosen = state['effective_matching_images'][0]
@@ -227,7 +227,7 @@ class MatchingTests(unittest.TestCase):
             self.assertEqual((run / chosen['file']).read_bytes(), processed)
             checked_matching_files(run, state)
             self.assertTrue(all(args['assetId'] == 'matching-01' for _, args in calls))
-            materialize_images(Client(), run, state, run / 'attempts/00-other', {'images': [{'index': 1, 'faces': []}]}, '', pipeline.save_json)
+            materialize_images(Client(), run, state, run / 'attempts/step0-other', {'images': [{'index': 1, 'faces': []}]}, '', pipeline.save_json)
             self.assertEqual(state['effective_matching_images'][0]['file'], 'inputs/m.png')
 
     def test_matching_metadata_cannot_drift_from_stage00_even_with_valid_content(self):
@@ -256,7 +256,7 @@ class MatchingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             run = Path(folder); (run / 'inputs').mkdir()
             (run / 'inputs/p.png').write_bytes(IMAGE); (run / 'inputs/m.png').write_bytes(IMAGE)
-            attempt = run / 'attempts/00-test'; attempt.mkdir(parents=True)
+            attempt = run / 'attempts/step0-test'; attempt.mkdir(parents=True)
             state = {'run_id': 'ads-' + 'a' * 16, 'session_id': 'session', 'images': ['inputs/p.png'],
                      'matching_images': [{'id': 'matching-01', 'file': 'inputs/m.png', '说明': '', 'sha256': DIGEST}]}
             class Client:
@@ -279,16 +279,16 @@ class MatchingTests(unittest.TestCase):
                     '是否生成音频': '否', '主播是否穿戴': '否', '主播是否口播': '否', '语音语言': '英文', '画风': '真人感', '全片听感': '现场听感'}}
         refs = [{'素材编号': 'matching-01', '说明': '指定对象'}]
         knowledge = [{'素材编号': 'matching-01', '对象': '搭配物', '可见描述': '浅色表面', '用途': '组合展示', '局限': ''}]
-        results = {'00': {'客户信息整理': b}, '01': {'搭配参考': knowledge}, '02': {'本片展示搭配': [arrangement()]}}
+        results = {'step0': {'客户信息整理': b}, 'step1': {'搭配参考': knowledge}, 'step2': {'本片展示搭配': [arrangement()]}}
         pipeline.validate_customer_provenance(b, original, 1, ['matching-01'])
-        for stage in ('00', '01', '02', '03'):
+        for stage in ('step0', 'step1', 'step2', 'step4'):
             value = pipeline.stage_input(stage, original, results, refs)
             self.assertEqual(value['搭配参考图'], refs)
-            if stage in ('00', '01'): self.assertEqual(value['搭配要求'], original['搭配要求'])
-            if stage in ('02', '03'): self.assertEqual(value['商品理解']['搭配参考'], knowledge)
+            if stage in ('step0', 'step1'): self.assertEqual(value['搭配要求'], original['搭配要求'])
+            if stage in ('step2', 'step4'): self.assertEqual(value['商品理解']['搭配参考'], knowledge)
         validate_matching_knowledge(knowledge, ['matching-01'])
         with self.assertRaises(DshError): validate_matching_knowledge(knowledge, ['matching-02'])
-        self.assertEqual(used_matching_ids(results['02']), ['matching-01'])
+        self.assertEqual(used_matching_ids(results['step2']), ['matching-01'])
         b['搭配要求'][0]['来源'] = '搭配图:matching-02'
         with self.assertRaises(DshError): pipeline.validate_customer_provenance(b, original, 1, ['matching-01'])
 
@@ -316,21 +316,21 @@ class MatchingTests(unittest.TestCase):
                             '媒体类型': '图片', '参考用途': '搭配物外观', '保持内容': '同一对象',
                             '使用限制': '仅作参考', '核验状态': '未绑定'}]})
         pipeline.save_json(run / 'input.json', {'制作参数': production, '补充素材生图提示词': '是'})
-        pipeline.save_json(run / '02/result.json', writer); pipeline.save_json(run / '02/effective.json', pipeline.effective_production(production, {}))
-        pipeline.save_json(run / '03/result.json', director)
-        (run / '03/director.md').write_text(director['详细分镜剧本'])
+        pipeline.save_json(run / 'step2/result.json', writer); pipeline.save_json(run / 'step2/effective.json', pipeline.effective_production(production, {}))
+        pipeline.save_json(run / 'step4/result.json', director)
+        (run / 'step4/director.md').write_text(director['详细分镜剧本'])
         ref = {'id': 'matching-01', 'file': 'inputs/m.png', '说明': '只取指定对象', 'sha256': DIGEST}
         state = {'run_id': run.name, 'session_id': run.name, 'selection': {'主播': '', '穿搭': '', '场地': 'P001', '出镜': '自动'},
                  'video_settings': video_settings(production), 'locked_production': locked_production(production),
                  'images': ['inputs/p.png'], 'effective_images': ['inputs/p.png'], 'matching_images': [ref], 'effective_matching_images': [dict(ref)],
-                 'steps': {'02': {'status': 'completed', 'attempt': '02', 'result': '02/result.json', 'effective_production': '02/effective.json'},
-                           '03': {'status': 'completed', 'attempt': '03', 'result': '03/result.json'}}}
+                 'steps': {'step2': {'status': 'completed', 'attempt': 'step2', 'result': 'step2/result.json', 'effective_production': 'step2/effective.json'},
+                           'step4': {'status': 'completed', 'attempt': 'step4', 'result': 'step4/result.json'}}}
         image_record = {'index': 1, 'original': 'inputs/p.png', 'effective': 'inputs/p.png',
                         'original_sha256': DIGEST, 'sha256': DIGEST, 'faces': [], 'changed': False}
         state['product_images'] = [{'index': 1, 'file': 'inputs/p.png', 'sha256': DIGEST}]
         state['effective_product_images'] = [image_record]
-        state['steps']['00'] = {'status': 'completed', 'attempt': '00'}
-        pipeline.save_json(run / '00/image-manifest.json', {'images': [image_record], 'matching_images': [dict(ref)]})
+        state['steps']['step0'] = {'status': 'completed', 'attempt': 'step0'}
+        pipeline.save_json(run / 'step0/image-manifest.json', {'images': [image_record], 'matching_images': [dict(ref)]})
         return run, state, writer
 
     def test_matching_description_names_object_and_keeps_adopted_requirements_without_mutation(self):
@@ -359,9 +359,9 @@ class MatchingTests(unittest.TestCase):
             other = {**state['matching_images'][0], 'id': 'matching-02'}
             state['matching_images'].append(other)
             state['effective_matching_images'].append(dict(other))
-            manifest = pipeline.read_json(run / '00/image-manifest.json')
+            manifest = pipeline.read_json(run / 'step0/image-manifest.json')
             manifest['matching_images'] = copy.deepcopy(state['effective_matching_images'])
-            pipeline.save_json(run / '00/image-manifest.json', manifest)
+            pipeline.save_json(run / 'step0/image-manifest.json', manifest)
             chair = {**arrangement(), '对象': '阿迪朗克椅', '保持要求': ['保留原木色']}
             table = {**arrangement(), '对象': '边桌', '保持要求': ['桌面不放无关物品']}
             writer['本片展示搭配'] = [arrangement(['matching-02']), chair, copy.deepcopy(chair), table]
@@ -373,7 +373,7 @@ class MatchingTests(unittest.TestCase):
             self.assertIn('保持要求：保留原木色。 参考对象：边桌。', note)
             self.assertIn('保持要求：桌面不放无关物品。', note)
             creative = [{'assetId': 'P001-room-image', 'label': 'room', 'role': 'reference_image'}]
-            template = (PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md').read_text()
+            template = (PROJECT / 'prompts/common/step_final_视频生成.md').read_text()
             prompt, references = render_user_prompt(template, creative, ['product-01'], matching)
             self.assertEqual([(row['assetId'], row['number']) for row in references],
                              [('P001-room-image', 1), ('product-01', 2), ('matching-02', 3), ('matching-01', 4)])
@@ -408,7 +408,7 @@ class MatchingTests(unittest.TestCase):
     def test_unadopted_matching_images_and_text_only_arrangements_add_no_image_entry(self):
         with tempfile.TemporaryDirectory() as folder:
             run, state, writer = self.make_video_fixture(Path(folder))
-            template = (PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md').read_text()
+            template = (PROJECT / 'prompts/common/step_final_视频生成.md').read_text()
             creative = [{'assetId': 'P001-room-image', 'label': 'room', 'role': 'reference_image'}]
             for rows in ([], [arrangement([])]):
                 with self.subTest(rows=rows):
@@ -442,8 +442,8 @@ class MatchingTests(unittest.TestCase):
                         *uploaded.values()]}
                     raise AssertionError(method)
             with contextlib.redirect_stdout(io.StringIO()):
-                prepare_video(Client(), root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json, supplemental)
-            attempt = run / state['steps']['04']['attempt']
+                prepare_video(Client(), root, run, state, [1], PROJECT / 'prompts/common/step_final_视频生成.md', pipeline.save_json, supplemental)
+            attempt = run / state['steps']['step_final']['attempt']
             request = pipeline.read_json(attempt / 'prepare-request.json')
             self.assertIs(request['settings']['generate_audio'], False)
             self.assertEqual(request['matching'][0]['assetId'], 'matching-01')
@@ -489,7 +489,7 @@ class MatchingTests(unittest.TestCase):
             state['matching_images'].append({**state['matching_images'][0], 'id': 'matching-02'})
             state['effective_matching_images'].append(dict(state['matching_images'][1]))
             writer['本片展示搭配'][0]['参考素材'].append('matching-02')
-            pipeline.save_json(run / '02/result.json', writer)
+            pipeline.save_json(run / 'step2/result.json', writer)
             methods = []
             class Client:
                 def rpc(self, method, args, **kwargs):
@@ -497,7 +497,7 @@ class MatchingTests(unittest.TestCase):
                     if method == 'video/health': return {'tosBucket': pipeline.read_json(root / 'config/video_stage.json')['tosBucket'], 'matchingReferences': True}
                     raise AssertionError(method)
             with self.assertRaises(DshError):
-                prepare_video(Client(), root, run, state, list(range(1, 8)), PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
+                prepare_video(Client(), root, run, state, list(range(1, 8)), PROJECT / 'prompts/common/step_final_视频生成.md', pipeline.save_json)
             self.assertEqual(methods, ['video/health'])
 
     def test_product_versions_reject_original_effective_and_manifest_changes(self):
@@ -508,9 +508,9 @@ class MatchingTests(unittest.TestCase):
             with self.assertRaisesRegex(DshError, 'snapshot'):
                 checked_product_files(run, state, True)
             (run / 'inputs/p.png').write_bytes(IMAGE)
-            manifest = pipeline.read_json(run / '00/image-manifest.json')
+            manifest = pipeline.read_json(run / 'step0/image-manifest.json')
             manifest['images'][0]['sha256'] = '0' * 64
-            pipeline.save_json(run / '00/image-manifest.json', manifest)
+            pipeline.save_json(run / 'step0/image-manifest.json', manifest)
             with self.assertRaisesRegex(DshError, 'manifest'):
                 checked_product_files(run, state, True)
             state['product_images'][0]['file'] = str(run / 'inputs/p.png')
@@ -523,26 +523,26 @@ class MatchingTests(unittest.TestCase):
             (run / 'inputs/p.png').write_bytes(IMAGE + b'changed')
             client = PreparedVideoClient(pipeline.read_json(root / 'config/video_stage.json'))
             with self.assertRaisesRegex(DshError, 'snapshot'):
-                prepare_video(client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
+                prepare_video(client, root, run, state, [1], PROJECT / 'prompts/common/step_final_视频生成.md', pipeline.save_json)
             self.assertFalse(any(method in {'video/upload', 'video/prepare', 'video/abandon'} for method, _ in client.calls))
 
     def test_reselect_only_abandons_prepared_and_preserves_history(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             root = Path(folder); run, state, _ = self.make_video_fixture(root)
             client = PreparedVideoClient(pipeline.read_json(root / 'config/video_stage.json'))
-            args = (client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
+            args = (client, root, run, state, [1], PROJECT / 'prompts/common/step_final_视频生成.md', pipeline.save_json)
             prepare_video(*args)
-            old = state['steps']['04']['attempt']
+            old = state['steps']['step_final']['attempt']
             with self.assertRaisesRegex(DshError, 'reselect'):
                 prepare_video(*args)
             prepare_video(*args, reselect=True)
-            self.assertNotEqual(state['steps']['04']['attempt'], old)
+            self.assertNotEqual(state['steps']['step_final']['attempt'], old)
             self.assertEqual(state['video_history'][0]['attempt'], old)
             self.assertEqual(state['video_history'][0]['status'], 'abandoned')
             self.assertEqual(client.tasks[Path(old).name]['status'], 'abandoned')
             self.assertTrue((run / old / 'prepared.json').is_file())
             self.assertFalse(any(method == 'video/submit' for method, _ in client.calls))
-            state['steps']['04']['status'] = 'submission-unknown'
+            state['steps']['step_final']['status'] = 'submission-unknown'
             with self.assertRaisesRegex(DshError, 'unknown'):
                 prepare_video(*args, reselect=True)
 
@@ -550,18 +550,18 @@ class MatchingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             root = Path(folder); run, state, _ = self.make_video_fixture(root)
             client = PreparedVideoClient(pipeline.read_json(root / 'config/video_stage.json'))
-            args = (client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
+            args = (client, root, run, state, [1], PROJECT / 'prompts/common/step_final_视频生成.md', pipeline.save_json)
             prepare_video(*args)
-            old = state['steps']['04']['attempt']
+            old = state['steps']['step_final']['attempt']
             client.race_submit = True
             with self.assertRaisesRegex(DshError, 'unsubmitted'):
                 prepare_video(*args, reselect=True)
-            self.assertEqual(state['steps']['04']['attempt'], old)
+            self.assertEqual(state['steps']['step_final']['attempt'], old)
             self.assertNotIn('video_history', state)
             self.assertEqual(sum(method == 'video/prepare' for method, _ in client.calls), 1)
             collect_video(client, run, state, pipeline.save_json)
-            self.assertEqual(state['steps']['04']['status'], 'queued')
-            self.assertEqual(state['steps']['04']['task_id'], 'cgt-existing')
+            self.assertEqual(state['steps']['step_final']['status'], 'queued')
+            self.assertEqual(state['steps']['step_final']['task_id'], 'cgt-existing')
 
     def test_collect_recovers_free_preparation_without_submitting_generation(self):
         for drop_before in (False, True):
@@ -571,15 +571,15 @@ class MatchingTests(unittest.TestCase):
                 client.drop_prepare_once = drop_before
                 client.fail_prepare_once = not drop_before
                 with self.assertRaises(DshError):
-                    prepare_video(client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
-                attempt = state['steps']['04']['attempt']
-                self.assertEqual(state['steps']['04']['status'], 'preparation-unknown')
+                    prepare_video(client, root, run, state, [1], PROJECT / 'prompts/common/step_final_视频生成.md', pipeline.save_json)
+                attempt = state['steps']['step_final']['attempt']
+                self.assertEqual(state['steps']['step_final']['status'], 'preparation-unknown')
                 self.assertTrue((run / attempt / 'expected-assets.json').is_file())
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
                     collect_video(client, run, state, pipeline.save_json)
-                self.assertEqual(state['steps']['04']['status'], 'prepared')
-                self.assertEqual(state['steps']['04']['attempt'], attempt)
+                self.assertEqual(state['steps']['step_final']['status'], 'prepared')
+                self.assertEqual(state['steps']['step_final']['attempt'], attempt)
                 self.assertIn('尚未提交', output.getvalue())
                 self.assertEqual(sum(method == 'video/prepare' for method, _ in client.calls), 2 if drop_before else 1)
                 self.assertFalse(any(method == 'video/submit' for method, _ in client.calls))
@@ -594,10 +594,10 @@ class MatchingTests(unittest.TestCase):
                     raise DshError('Upload failed')
                 return original(method, args, **kwargs)
             with patch.object(client, 'rpc', side_effect=fail_upload), self.assertRaises(DshError):
-                prepare_video(client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
-            self.assertEqual(state['steps']['04']['status'], 'failed')
-            self.assertTrue((run / state['steps']['04']['attempt'] / 'prompt.txt').is_file())
-            self.assertIn(state['steps']['04']['attempt'], (run / 'README.md').read_text())
+                prepare_video(client, root, run, state, [1], PROJECT / 'prompts/common/step_final_视频生成.md', pipeline.save_json)
+            self.assertEqual(state['steps']['step_final']['status'], 'failed')
+            self.assertTrue((run / state['steps']['step_final']['attempt'] / 'prompt.txt').is_file())
+            self.assertIn(state['steps']['step_final']['attempt'], (run / 'README.md').read_text())
 
     def test_supplemental_paths_and_duplicate_B_bindings_are_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -615,9 +615,9 @@ class MatchingTests(unittest.TestCase):
             pipeline.save_json(file, [row, {**row, 'id': 'generated-02'}])
             with self.assertRaisesRegex(DshError, 'one supplemental'):
                 matching_for_video(run, state, writer, file)
-            director = pipeline.read_json(run / state['steps']['03']['result'])
+            director = pipeline.read_json(run / state['steps']['step4']['result'])
             director['创作资产补充建议'][0]['类别'] = '场地'
-            pipeline.save_json(run / state['steps']['03']['result'], director)
+            pipeline.save_json(run / state['steps']['step4']['result'], director)
             pipeline.save_json(file, [row])
             with self.assertRaisesRegex(DshError, 'scene skill'):
                 matching_for_video(run, state, writer, file)
@@ -625,25 +625,25 @@ class MatchingTests(unittest.TestCase):
     def test_director_snapshot_drift_is_accepted_before_upload(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder); run, state, _ = self.make_video_fixture(root)
-            (run / '03/director.md').write_text('Changed after validation')
+            (run / 'step4/director.md').write_text('Changed after validation')
             client = PreparedVideoClient(pipeline.read_json(root / 'config/video_stage.json'))
-            prepare_video(client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
+            prepare_video(client, root, run, state, [1], PROJECT / 'prompts/common/step_final_视频生成.md', pipeline.save_json)
             self.assertTrue(any(method == 'video/prepare' for method, _ in client.calls))
 
     def test_unknown_submission_is_never_replayed_and_manual_binding_is_explicit(self):
         with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()):
             root = Path(folder); run, state, _ = self.make_video_fixture(root)
             client = PreparedVideoClient(pipeline.read_json(root / 'config/video_stage.json'))
-            prepare_video(client, root, run, state, [1], PROJECT / 'prompts/vip_20261201/04_视频生成用户提示词.md', pipeline.save_json)
-            task = client.tasks[Path(state['steps']['04']['attempt']).name]
+            prepare_video(client, root, run, state, [1], PROJECT / 'prompts/common/step_final_视频生成.md', pipeline.save_json)
+            task = client.tasks[Path(state['steps']['step_final']['attempt']).name]
             task['status'] = 'submission-unknown'
-            state['steps']['04']['status'] = 'submission-unknown'
+            state['steps']['step_final']['status'] = 'submission-unknown'
             count = len(client.calls)
             with self.assertRaisesRegex(DshError, 'collect'):
                 submit_video(client, run, state, pipeline.save_json)
             self.assertEqual(len(client.calls), count)
             collect_video(client, run, state, pipeline.save_json)
-            self.assertEqual(state['steps']['04']['status'], 'submission-unknown')
+            self.assertEqual(state['steps']['step_final']['status'], 'submission-unknown')
             with self.assertRaisesRegex(DshError, 'confirm'):
                 reconcile_video(client, run, state, 'cgt-existing', False, pipeline.save_json)
             def bind(method, args, **kwargs):
@@ -652,19 +652,19 @@ class MatchingTests(unittest.TestCase):
                 return {'taskId': args['taskId'], 'status': 'running'}
             with patch.object(client, 'rpc', side_effect=bind):
                 reconcile_video(client, run, state, 'cgt-existing', True, pipeline.save_json)
-            self.assertEqual(state['steps']['04']['task_id'], 'cgt-existing')
-            self.assertEqual(state['steps']['04']['status'], 'running')
-            self.assertTrue((run / state['steps']['04']['attempt'] / 'reconcile-result.json').is_file())
+            self.assertEqual(state['steps']['step_final']['task_id'], 'cgt-existing')
+            self.assertEqual(state['steps']['step_final']['status'], 'running')
+            self.assertTrue((run / state['steps']['step_final']['attempt'] / 'reconcile-result.json').is_file())
 
 
     def test_director_allows_unreviewed_03_when_review_is_off(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            attempt = root / 'attempts/03'
+            attempt = root / 'attempts/step4'
             attempt.mkdir(parents=True)
             (attempt / 'director.md').write_text('# director', encoding='utf-8')
-            state = {'workflow_mode': 'review-once', 'review_stages': ['02'],
-                     'steps': {'03': {'status': 'completed', 'attempt': 'attempts/03'}}}
+            state = {'workflow_mode': 'review-once', 'review_stages': ['step2'],
+                     'steps': {'step4': {'status': 'completed', 'attempt': 'attempts/step4'}}}
             self.assertEqual(_director(root, state), '# director')
 
 
