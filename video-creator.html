@@ -1,0 +1,1137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#f3f5f6">
+<title>AI 视频工坊</title>
+<style>
+:root{font-family:"Avenir Next","PingFang SC","Microsoft YaHei",sans-serif;color:#182b35;background:#f3f5f6;--ink:#182b35;--muted:#65737b;--line:#dbe2e5;--paper:#fff;--blue:#4658bf;--blue-soft:#eef0ff;--dark:#192a38;--green:#2c7668;--gold:#c39242}*{box-sizing:border-box}body{margin:0;min-width:320px}button,input,textarea,select{font:inherit}button{cursor:pointer}button:disabled{cursor:not-allowed;opacity:.5}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:3px solid #a3adf2;outline-offset:2px}a{color:inherit}.app{display:grid;grid-template-columns:226px minmax(0,1fr);min-height:100vh}.sidebar{background:var(--dark);color:#e9f0f3;padding:30px 17px;display:flex;flex-direction:column;gap:34px}.brand{display:flex;gap:12px;align-items:center;padding:0 10px}.brand-icon{width:34px;height:34px;border-radius:11px 11px 11px 3px;background:#d9e2ff;color:#273c8d;display:grid;place-items:center;font-weight:900;font-size:19px}.brand b{display:block;font-size:15px;letter-spacing:.02em}.brand small{display:block;margin-top:2px;font-size:11px;color:#a4b6bf}.nav{display:grid;gap:5px}.nav button{display:flex;align-items:center;gap:12px;width:100%;padding:12px 14px;border:0;border-radius:10px;background:transparent;color:#b8c7ce;text-align:left;font-size:13px}.nav button:hover,.nav button[aria-current="page"]{background:#34495b;color:white}.nav-icon{width:19px;text-align:center;font-size:17px}.sidebar-foot{margin-top:auto;border-top:1px solid #40515e;padding:20px 10px 0;color:#a4b6bf;font-size:11px;line-height:1.6}.main{min-width:0;padding:0 clamp(22px,4vw,60px) 70px}.topline{height:74px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}.topline span{font-size:12px;color:var(--muted)}.topline strong{font-size:12px;color:var(--green);font-weight:600}.page{display:none;max-width:1440px;margin:auto}.page.active{display:block}.page-head{padding:38px 0 27px}.page-head h1{margin:0;font-size:clamp(27px,3vw,38px);letter-spacing:-.055em;font-weight:730}.page-head p{margin:8px 0 0;color:var(--muted);font-size:14px;line-height:1.7}.section-label{margin:26px 0 15px;font-size:13px;font-weight:700;color:#405460}.mode-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}.mode-card{position:relative;min-height:145px;padding:18px 21px;text-align:left;border:1px solid var(--line);border-radius:17px;background:white;display:flex;flex-direction:column;align-items:flex-start}.mode-card:hover,.mode-card.active{border-color:#8190e0;box-shadow:0 8px 25px #34458910}.mode-card.active:before{content:"";position:absolute;left:20px;right:20px;top:0;height:3px;background:var(--blue);border-radius:0 0 4px 4px}.mode-card:disabled{opacity:.67}.mode-icon{width:34px;height:34px;border-radius:10px;background:var(--blue-soft);color:var(--blue);display:grid;place-items:center;font-size:17px}.mode-card h2{margin:12px 0 5px;font-size:17px}.mode-card p{margin:0;color:var(--muted);font-size:12px;line-height:1.55}.mode-card .tag{position:absolute;right:18px;top:19px;color:#8b7181;font-size:11px}.roadmap{margin-top:17px;padding:19px 22px 21px;border:1px solid #d9dff3;border-radius:15px;background:#f9faff}.roadmap-title{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:16px}.roadmap-title b{font-size:14px}.roadmap-title span{font-size:11px;color:var(--muted)}.roadmap-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0;padding:0;list-style:none;counter-reset:roadmap}.roadmap-steps li{position:relative;padding-top:18px;border-top:2px solid #cfd6ee;counter-increment:roadmap}.roadmap-steps li:before{content:counter(roadmap);display:inline-grid;place-items:center;width:20px;height:20px;margin-right:7px;border-radius:50%;background:#e9ecff;color:var(--blue);font-size:11px;font-weight:750}.roadmap-steps b{font-size:12px}.roadmap-steps span{display:block;margin:7px 0 0 27px;color:var(--muted);font-size:11px;line-height:1.5}.roadmap-foot{margin:15px 0 0;color:var(--muted);font-size:11px}.roadmap#roadmap-host .roadmap-steps{grid-template-columns:repeat(5,minmax(0,1fr))}.roadmap#roadmap-comic .roadmap-steps{grid-template-columns:repeat(3,minmax(0,1fr))}#simple-reference-slot:empty,#simple-reference-slot .reference-panel.hidden{display:none!important}.reference-panel{padding:22px;border:1px solid var(--line);border-radius:14px;background:white}#simple-reference-slot .reference-panel{padding:17px;background:#f8fafc}#simple-reference-slot .panel-head{margin-bottom:13px}.reference-panel .task-video{width:min(100%,520px)}.professional-modes{margin-top:14px;padding:18px;border:1px solid var(--line);border-radius:14px;background:white}.professional-modes>span{display:block;margin-bottom:12px;font-size:12px;font-weight:700;color:var(--muted)}.professional-modes .choice-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.professional-modes .choice{min-height:92px;padding:16px 17px;text-align:left;border-radius:10px;background:#f8fafb}.professional-modes .choice[aria-pressed="true"]{background:var(--blue-soft)}.professional-modes .choice b{display:block;font-size:14px}.professional-modes .choice small{display:block;margin-top:7px;color:var(--muted);font-size:11px;font-weight:400;line-height:1.5}.studio-grid{display:block;width:100%;margin-top:23px}.field-grid.host-people-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.flow{display:grid;gap:15px}
+.panel{padding:23px;border:1px solid var(--line);border-radius:18px;background:var(--paper)}
+.panel-head{display:flex;align-items:baseline;gap:11px;margin-bottom:18px}
+.step-number{font-size:12px;font-weight:750;color:var(--blue);background:var(--blue-soft);padding:5px 7px;border-radius:6px}
+.panel-head h2{margin:0;font-size:17px;letter-spacing:-.02em}
+.panel-head small{margin-left:auto;color:var(--muted);font-size:11px}
+.fields{display:grid;gap:16px}
+.field-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.field-block{display:grid;gap:8px}
+.field-label{font-size:12px;font-weight:650}
+.field-hint,.help{font-size:11px;line-height:1.6;color:var(--muted)}
+.field-hint{margin-top:-4px}
+.choice-row{display:flex;flex-wrap:wrap;gap:8px}
+.choice{padding:8px 12px;background:#f5f7f8;border:1px solid #e2e8eb;border-radius:8px;font-size:12px;color:#465660}
+.choice[aria-pressed="true"]{background:var(--blue-soft);border-color:#a4aded;color:#31459e;font-weight:650}
+.host-creation-tabs{display:flex;gap:5px;padding:4px;margin-bottom:18px;border-radius:10px;background:#f0f3f5}.host-creation-tabs button{flex:1;padding:11px 14px;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:13px;font-weight:700}.host-creation-tabs button[aria-selected="true"]{background:#fff;color:var(--blue);box-shadow:0 1px 5px #1a31441a}.product-tabs{display:flex;gap:5px;padding:4px;margin-bottom:18px;border-radius:10px;background:#f0f3f5}
+.product-tab{flex:1;padding:10px 12px;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:12px;font-weight:650}
+.product-tab[aria-selected="true"]{background:white;color:var(--blue);box-shadow:0 1px 5px #1a31441a}
+.product-selected{margin-top:14px;padding:14px;border:1px solid var(--line);border-radius:10px;background:#f8fafb;font-size:12px}
+.product-selected b{display:block;margin-bottom:5px}
+.product-selected p{margin:0;color:var(--muted);line-height:1.6;white-space:pre-wrap}
+.product-selected small{display:block;margin-top:8px;color:var(--muted)}
+.host-people-grid>.field-block{display:flex;flex-direction:column;align-items:stretch;gap:10px;min-width:0}.host-people-grid select{height:44px;flex:none}.reference-preview,.scene-previews{height:290px;min-height:290px}.reference-preview{display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line);border-radius:11px;background:#f8fafb}.preview-placeholder{display:grid;place-items:center;flex:1;min-height:0;margin:10px;border:1px dashed #bac7d0;border-radius:8px;background:#f4f7f9;color:#83939c;font-size:12px}.preview-placeholder span{padding:8px;text-align:center}.reference-preview .preview-caption{display:grid;gap:4px;padding:0 14px 13px}.reference-preview b{font-size:12px}.reference-preview .preview-caption span{color:var(--muted);font-size:11px;line-height:1.5}.scene-previews{height:290px;min-height:290px}.scene-previews figure{display:flex;flex-direction:column;height:100%;min-width:0;overflow:hidden;margin:0;border:1px solid var(--line);border-radius:11px;background:#f8fafb}.scene-previews img{display:block;width:100%;height:100%;min-height:0;flex:1;object-fit:cover}.scene-previews figcaption{padding:10px 12px;font-size:11px;font-weight:650}
+.input,.textarea{width:100%;border:1px solid #ced8dd;border-radius:10px;background:#fff;color:var(--ink);padding:11px 13px;font-size:13px}
+.textarea{min-height:112px;line-height:1.65;resize:vertical}
+.textarea.tall{min-height:160px}
+.input::placeholder,.textarea::placeholder{color:#9ba8ae}
+.upload{border:1px dashed #aab8bf;border-radius:12px;background:#f8fafb;padding:19px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.upload div{font-size:13px;font-weight:600}
+.upload small{display:block;color:var(--muted);font-size:11px;font-weight:400;margin-top:5px}
+.ghost,.secondary,.primary{border-radius:9px;padding:10px 14px;font-size:12px;font-weight:700}
+.ghost{border:1px solid var(--line);background:#fff;color:#344b58}
+.secondary{border:1px solid #b8c3e9;background:#f7f8ff;color:#354ba4}
+.primary{border:1px solid var(--blue);background:var(--blue);color:white}
+.primary:hover{background:#3648a8}
+.asset-thumbs{display:flex;gap:9px;flex-wrap:wrap;margin-top:12px}
+.thumb{position:relative;width:76px;height:76px;border-radius:9px;overflow:hidden;background:#e9eef0}
+.thumb img{width:100%;height:100%;object-fit:cover}
+.thumb button{position:absolute;right:3px;top:3px;border:0;border-radius:50%;width:21px;height:21px;background:#192a38cc;color:white}
+.selectable-option{display:block;width:100%;padding:16px 17px;border:1px solid var(--line);border-radius:11px;background:#f8fafb;text-align:left;color:var(--ink)}
+.selectable-option:hover{border-color:#a4aded;background:#f6f7ff}
+.selectable-option[aria-pressed="true"]{border-color:#8492e0;background:var(--blue-soft)}
+.option-title{display:flex;align-items:center;gap:10px;font-size:13px;font-weight:700}
+.option-mark{width:18px;height:18px;display:grid;place-items:center;flex:none;border:1.5px solid #9daab2;border-radius:5px;background:white;color:transparent;font-size:12px;line-height:1}
+.selectable-option[aria-pressed="true"] .option-title{color:#354ba4}
+.selectable-option[aria-pressed="true"] .option-mark{border-color:var(--blue);background:var(--blue);color:white}
+.selectable-option:disabled,.selectable-option:disabled:hover{opacity:1;background:#f1f3f4;border-color:#d6dcdf;color:#8b959a;cursor:not-allowed}
+.selectable-option:disabled .option-mark{border-color:#c7ced2;background:#e4e8ea;color:transparent}
+.selectable-option:disabled .option-description{color:#98a2a8}
+.option-description{display:block;margin:5px 0 0 28px;color:var(--muted);font-size:11px;line-height:1.5}
+.inline-actions{display:flex;flex-wrap:wrap;gap:9px;align-items:center}
+.notice{background:#f5f7ff;border:1px solid #dce2fc;border-radius:10px;padding:12px 14px;color:#4c5b91;font-size:12px;line-height:1.6}
+.notice.warn{background:#fff9ef;border-color:#f0dfbe;color:#8b6733}
+.hidden{display:none!important}
+.recent-task-row{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);font-size:12px}.recent-task-row span{color:var(--muted)}.recent-task-row b{color:#8b6733}.task-view-tabs{display:flex;gap:7px;margin:20px 0 15px}.task-view-tabs button{padding:9px 13px;border:1px solid var(--line);border-radius:8px;background:white;color:var(--muted);font-size:12px;font-weight:650}.task-view-tabs button[aria-selected="true"]{border-color:#a4aded;background:var(--blue-soft);color:var(--blue)}.task-canvas{display:grid;grid-template-columns:minmax(0,1.4fr) 34px minmax(0,1fr);gap:11px;align-items:stretch;margin-top:12px}.canvas-node{min-width:0;padding:18px;border:1px solid #d5dcf4;border-radius:13px;background:#f9faff}.canvas-node h3{margin:0 0 8px;font-size:14px}.canvas-node p{margin:0 0 14px}.canvas-node .textarea{min-height:420px}.canvas-arrow{align-self:center;text-align:center;color:var(--blue);font-size:24px}.canvas-status{display:inline-block;margin:5px 0 16px;padding:7px 10px;border-radius:7px;background:#e9ecf6;color:#556276;font-size:11px}.task-demo-mark{display:inline-block;padding:4px 7px;border-radius:6px;background:#fff3df;color:#875f21;font-size:10px;font-weight:700}@media(max-width:650px){.task-canvas{grid-template-columns:1fr}.canvas-arrow{transform:rotate(90deg)}}.task-list{display:grid;gap:13px;max-width:980px}.task-card{overflow:hidden;border:1px solid var(--line);border-radius:15px;background:white}.task-toggle{width:100%;display:grid;grid-template-columns:100px minmax(0,1fr) auto;gap:17px;align-items:center;padding:13px;border:0;background:white;text-align:left;color:var(--ink)}.task-toggle:hover{background:#f8fafc}.task-cover{position:relative;width:100px;height:82px;overflow:hidden;border-radius:9px;background:#e8edf0}.task-cover img,.task-cover video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.task-cover video{display:none}.task-cover.has-video:hover video{display:block}.task-cover.has-video:hover img{display:none}.task-summary b{display:block;font-size:14px;margin-bottom:7px}.task-summary small{display:block;font-size:11px;color:var(--muted);line-height:1.5}.task-state{display:grid;justify-items:end;gap:8px}.task-state strong{font-size:12px;color:#8b6733}.task-state span{font-size:11px;color:var(--muted)}.task-detail{padding:20px 22px 22px;border-top:1px solid var(--line)}.task-meta{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}.task-meta span{padding:6px 9px;border-radius:6px;background:#f1f4f6;font-size:11px;color:#4c5c65}.task-progress{height:7px;border-radius:8px;background:#e6ebee;overflow:hidden;margin:8px 0}.task-progress span{display:block;height:100%;background:var(--blue)}.task-detail h3{font-size:13px;margin:20px 0 7px}.task-detail p{color:var(--muted);font-size:12px;line-height:1.7;white-space:pre-wrap;margin:0}.task-video{display:block;width:min(100%,420px);max-height:320px;margin:12px 0;border-radius:9px;background:#182a39}.task-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}@media(max-width:520px){.task-toggle{grid-template-columns:72px minmax(0,1fr);gap:10px}.task-cover{width:72px;height:72px}.task-state{grid-column:2;justify-items:start}.task-detail{padding:16px}}.stat-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}.stat{background:white;border:1px solid var(--line);border-radius:14px;padding:20px}.stat strong{display:block;font-size:29px;letter-spacing:-.05em}.stat span{font-size:12px;color:var(--muted)}.dashboard-grid{display:grid;grid-template-columns:1.3fr 1fr;gap:16px;margin-top:17px}.empty{padding:32px;text-align:center;color:var(--muted);font-size:13px;line-height:1.7}.publish-row{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0}.platform{padding:11px 14px;border:1px solid var(--line);border-radius:9px;background:white;font-size:12px}.platform[aria-pressed="true"]{border-color:#8492e0;background:var(--blue-soft);color:#354ba4}.modal-back{position:fixed;inset:0;background:#0d1b29aa;display:grid;place-items:center;padding:18px;z-index:10}.modal{background:white;border-radius:16px;padding:24px;width:min(100%,480px);box-shadow:0 22px 60px #0b1c2840}.modal h2{margin:0 0 10px;font-size:20px}.modal p{font-size:13px;color:var(--muted);line-height:1.7}.toast{position:fixed;bottom:24px;right:24px;background:#233746;color:white;padding:13px 17px;border-radius:10px;font-size:12px;z-index:20;max-width:340px;box-shadow:0 12px 30px #1a314455}.coming{min-height:300px;display:grid;place-items:center;text-align:center;border:1px dashed #c4cbd9;border-radius:18px;background:#fafbff;padding:30px}.coming strong{font-size:26px}.coming p{font-size:13px;color:var(--muted)}@media(max-width:1100px){.mode-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.stat-grid{grid-template-columns:repeat(2,1fr)}}@media(max-width:800px){.field-grid.host-people-grid{grid-template-columns:1fr}.roadmap-steps,.roadmap#roadmap-host .roadmap-steps,.roadmap#roadmap-comic .roadmap-steps{grid-template-columns:repeat(2,minmax(0,1fr))}.app{grid-template-columns:1fr}.sidebar{padding:14px 18px;gap:12px}.brand{padding:0}.brand small,.sidebar-foot{display:none}.nav{display:flex;overflow:auto}.nav button{width:auto;white-space:nowrap;padding:9px 11px}.main{padding:0 18px 50px}.dashboard-grid{grid-template-columns:1fr}.field-grid{grid-template-columns:1fr}}@media(max-width:520px){.professional-modes .choice-row{grid-template-columns:1fr}.professional-modes .choice{min-height:76px}.roadmap{padding:16px}.roadmap-steps,.roadmap#roadmap-host .roadmap-steps,.roadmap#roadmap-comic .roadmap-steps{grid-template-columns:1fr}.roadmap-steps li{padding-top:11px}.mode-grid{grid-template-columns:1fr}.mode-card{min-height:125px}.page-head{padding:27px 0 20px}.panel{padding:17px}.upload{align-items:flex-start;flex-direction:column}.topline{height:56px}.stat-grid{gap:8px}.stat{padding:14px}.stat strong{font-size:23px}}@media(prefers-reduced-motion:reduce){*,*:before,*:after{scroll-behavior:auto!important;transition:none!important}}
+
+.asset-page-head{display:flex;align-items:end;justify-content:space-between;gap:20px}.asset-page-head p{max-width:620px}.asset-total{min-width:116px;display:grid;justify-items:end;gap:2px;padding:3px 0 4px 18px;border-left:1px solid var(--line)}.asset-total strong{font-size:30px;line-height:1;font-weight:740;letter-spacing:-.06em;color:var(--blue)}.asset-total span{font-size:11px;color:var(--muted)}
+.asset-shell{padding:20px;border:1px solid var(--line);border-radius:17px;background:#fff}
+.asset-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;padding-bottom:15px;border-bottom:1px solid #e8edf0}
+.search-box{position:relative;flex:1;max-width:430px;min-width:0}
+.search-icon{position:absolute;left:13px;top:50%;transform:translateY(-50%);color:#8b9aa3;font-size:15px;pointer-events:none}
+.search-input{width:100%;padding:10px 38px 10px 36px;border:1px solid #ced8dd;border-radius:10px;background:#f8fafb;color:var(--ink);font-size:13px}
+.search-input:focus{background:#fff;border-color:#a4aded}
+.search-input::-webkit-search-cancel-button{display:none}
+.search-clear{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:26px;height:26px;border:0;border-radius:50%;background:#e8edf0;color:#5d6d77;font-size:14px;line-height:1}
+.asset-context{margin:14px 0 16px;color:var(--muted);font-size:12px}
+.product-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
+.product-card{position:relative;display:block;width:100%;aspect-ratio:1/1;padding:0;border:1px solid #dce4e8;border-radius:16px;overflow:hidden;background:#e9eef1;color:#fff;text-align:left;isolation:isolate}
+.product-card img{position:absolute;inset:0;z-index:-2;width:100%;height:100%;object-fit:contain;padding:10px;transition:transform .38s ease}
+.product-card:after{content:"";position:absolute;inset:0;z-index:-1;background:linear-gradient(180deg,#0f1e2a00 40%,#0f1e2ae6 100%)}
+.product-card:hover{border-color:#8492e0;box-shadow:0 12px 28px #1a31441f}
+.product-card:hover img{transform:scale(1.04)}
+.product-card-top{position:absolute;left:12px;right:12px;top:12px;display:flex;align-items:center;justify-content:space-between;gap:8px}
+.pill{padding:5px 8px;border-radius:6px;font-size:10px;font-weight:700;letter-spacing:.01em}
+.pill.demo{background:#fff3df;color:#875f21}
+.pill.count{background:#0d1b29b8;color:#fff;backdrop-filter:blur(4px)}
+.product-card-body{position:absolute;left:0;right:0;bottom:0;padding:16px}
+.product-card-body strong{display:block;font-size:15px;line-height:1.35}
+.product-card-body span{display:block;margin-top:5px;font-size:11px;opacity:.82;line-height:1.5}
+.detail-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}.product-detail{padding-top:30px}#page-assets.detail-open .page-head{display:none}
+.detail-hint{color:var(--muted);font-size:11px}
+.detail-back{border:1px solid var(--line);background:#fff;border-radius:9px;padding:9px 13px;font-size:12px;font-weight:700;color:#344b58}
+.detail-back:hover{border-color:#a4aded;color:var(--blue)}
+.product-hero{display:grid;grid-template-columns:minmax(0,.92fr) minmax(0,1.08fr);gap:30px;padding:24px;border:1px solid var(--line);border-radius:18px;background:#fff}
+.product-gallery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;align-content:start}
+.gallery-item{position:relative;display:block;padding:0;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#eef2f4;aspect-ratio:1/1;cursor:zoom-in}
+.gallery-item:first-child{grid-column:1/-1;aspect-ratio:3/4}
+.gallery-item img{width:100%;height:100%;object-fit:cover;display:block;transition:transform .3s}.gallery-item:first-child img{object-fit:contain;padding:0;background:#eef2f4}
+.gallery-item:hover img{transform:scale(1.04)}
+.gallery-empty{grid-column:1/-1;display:grid;place-items:center;aspect-ratio:4/3;border:1px dashed #c4cfd6;border-radius:12px;color:var(--muted);font-size:12px}
+.product-info{display:flex;flex-direction:column;gap:14px;min-width:0}
+.product-eyebrow{display:flex;gap:8px;align-items:center;color:var(--muted);font-size:11px}
+.product-info h2{margin:0;font-size:clamp(23px,2.4vw,30px);letter-spacing:-.04em}
+.product-meta{display:flex;flex-wrap:wrap;gap:7px;margin:0}
+.product-meta span{padding:6px 9px;border-radius:6px;background:#f1f4f6;font-size:11px;color:#4c5c65}
+.detail-section{display:grid;gap:6px}
+.detail-section h3{margin:0;font-size:12px;font-weight:700;color:#405460}
+.detail-section p{margin:0;color:var(--muted);font-size:13px;line-height:1.75;white-space:pre-wrap}
+.product-info .inline-actions{margin-top:auto;padding-top:6px;flex-wrap:wrap}
+.detail-delete{color:#a4453c;border-color:#e8cdc9}
+.detail-delete:hover{background:#fff6f5}
+.product-videos{margin-top:26px;padding:22px 24px 26px;border:1px solid var(--line);border-radius:18px;background:#fff}
+.videos-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin-bottom:16px}
+.videos-head h2{margin:0;font-size:17px;letter-spacing:-.02em}
+.videos-head small{color:var(--muted);font-size:11px}
+.video-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:16px}
+.video-card{display:flex;flex-direction:column;border:1px solid #dce4e8;border-radius:14px;overflow:hidden;background:#fff}
+.video-thumb{position:relative;display:block;width:100%;aspect-ratio:4/5;padding:0;border:0;background:#12212b;cursor:zoom-in;overflow:hidden}
+.video-thumb video{width:100%;height:100%;object-fit:cover;display:block}
+.play-badge{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:42px;height:42px;display:grid;place-items:center;padding-left:3px;border-radius:50%;background:#0d1b29a6;color:#fff;font-size:14px;backdrop-filter:blur(2px);transition:background .18s,transform .18s}
+.video-thumb:hover .play-badge{background:var(--blue);transform:translate(-50%,-50%) scale(1.06)}
+.video-card-body{padding:13px 14px 14px;display:grid;gap:9px}
+.video-title{display:flex;align-items:flex-start;justify-content:space-between;gap:8px}
+.video-title b{font-size:13px;line-height:1.45}
+.video-date{color:var(--muted);font-size:11px}
+.video-note-slot{min-height:36px}
+.video-note{margin:0;padding:8px 10px;border-radius:8px;background:#f6f8f9;color:#465660;font-size:11px;line-height:1.6;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.video-note.is-empty{color:#98a2a8;background:#fafbfc}
+.video-actions{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.link-btn{border:0;background:none;padding:0;color:var(--blue);font-size:11px;font-weight:700}
+.link-btn:hover{text-decoration:underline}
+.note-editor{display:grid;gap:7px}
+.note-editor .input{padding:9px 10px;font-size:12px}
+.note-editor .inline-actions button{padding:6px 9px;font-size:11px}
+.task-product-link{margin-bottom:12px}
+.task-product-link .link-btn{font-size:12px}
+.video-empty{grid-column:1/-1;display:grid;justify-items:center;text-align:center;gap:7px;padding:46px 20px;border:1px dashed #cbd5dc;border-radius:12px;background:#fafbfd}
+.video-empty strong{font-size:13px}
+.video-empty p{margin:0;color:var(--muted);font-size:12px;line-height:1.6;max-width:360px}
+.product-modal{width:min(100%,620px);max-height:min(90vh,820px);overflow:auto;padding:26px}
+.modal-sub{margin:-4px 0 18px;color:var(--muted);font-size:12px;line-height:1.6}
+.field-label i{color:#b5534a;font-style:normal}
+.product-modal .fields{gap:15px}
+.product-modal .textarea{min-height:96px}
+.dropzone{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:16px;border:1px dashed #aab8bf;border-radius:12px;background:#f8fafb;cursor:pointer;transition:border-color .16s,background .16s}
+.dropzone:hover,.dropzone.is-over{border-color:var(--blue);background:#f4f6ff}
+.dropzone b{display:block;font-size:13px}.dropzone .ghost{white-space:nowrap}
+.dropzone small{display:block;margin-top:4px;color:var(--muted);font-size:11px;font-weight:400}
+.modal-actions{position:sticky;bottom:0;display:flex;justify-content:flex-end;gap:9px;margin-top:18px;padding:14px 0 2px;background:#fff;border-top:1px solid var(--line)}
+.lightbox{position:fixed;inset:0;z-index:40;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:12px;padding:20px;background:#08131beb;backdrop-filter:blur(6px)}
+.lightbox-head{display:flex;align-items:center;justify-content:space-between;gap:16px;color:#fff}
+.lightbox-head b{font-size:14px;font-weight:650;line-height:1.4}
+.lightbox-head button{width:34px;height:34px;border:1px solid #ffffff2e;border-radius:50%;background:#ffffff14;color:#fff;font-size:18px;line-height:1}
+.lightbox-head button:hover{background:#ffffff26}
+.lightbox-stage{display:grid;place-items:center;min-height:0}
+.lightbox-stage video{max-width:min(100%,980px);max-height:72vh;border-radius:12px;background:#000;box-shadow:0 24px 70px #0009}
+.lightbox-stage img{max-width:min(100%,920px);max-height:72vh;border-radius:12px;object-fit:contain;background:#0d1b29}
+.lightbox-foot{display:flex;align-items:center;justify-content:space-between;gap:16px;color:#cdd8de;font-size:12px}
+.lightbox-note-row{display:flex;align-items:center;gap:8px;flex:1;max-width:520px}
+.lightbox-note-row input{flex:1;min-width:0;padding:9px 11px;border:1px solid #ffffff2e;border-radius:8px;background:#ffffff12;color:#fff;font-size:12px}
+.lightbox-note-row input::placeholder{color:#ffffff66}
+.lightbox-note-row .primary{padding:9px 12px;font-size:11px;white-space:nowrap}
+.toast{z-index:60}
+.asset-empty{grid-column:1/-1;display:grid;justify-items:center;text-align:center;gap:8px;padding:62px 20px;border:1px dashed #cbd5dc;border-radius:12px;background:#fafbfd}
+.asset-empty-icon{width:53px;height:53px;display:grid;place-items:center;border-radius:15px;background:#e9edff;color:var(--blue);font-size:25px}
+.asset-empty strong{font-size:14px}
+.asset-empty p{max-width:360px;margin:0 0 7px;color:var(--muted);font-size:12px;line-height:1.6}
+@media(max-width:900px){.product-hero{grid-template-columns:1fr}.product-grid{grid-template-columns:repeat(auto-fill,minmax(160px,1fr))}.product-card-body{padding:13px}.product-card-body strong{font-size:13px}}
+@media(max-width:600px){.asset-page-head{align-items:start}.asset-total{min-width:72px}.asset-shell{padding:14px}.asset-toolbar{flex-wrap:wrap}.asset-toolbar>.primary{width:100%}.search-box{max-width:none;width:100%}.product-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.product-hero{padding:16px}.product-videos{padding:16px}.video-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.video-card-body{padding:10px;gap:7px}.video-title b{font-size:12px}.video-note{font-size:10px}.video-actions{flex-wrap:wrap}.lightbox-foot{flex-direction:column;align-items:stretch}.lightbox-note-row{max-width:none}.detail-top{flex-wrap:wrap}}
+@media (min-width:1000px){.mode-grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.field-hint.over-limit{color:#b3261e;font-weight:650}
+</style>
+</head>
+<body>
+<div class="app">
+<aside class="sidebar"><div class="brand"><span class="brand-icon">▶</span><div><b>AI 视频工坊</b><small>从商品到成片</small></div></div><nav class="nav" aria-label="主导航"><button type="button" data-page="studio" aria-current="page"><span class="nav-icon">◈</span>开始创作</button><button type="button" data-page="tasks"><span class="nav-icon">☷</span>任务管理</button><button type="button" data-page="publish"><span class="nav-icon">↗</span>发布中心</button><button type="button" data-page="assets"><span class="nav-icon">▧</span>商品资产库</button><button type="button" data-page="dashboard"><span class="nav-icon">▦</span>数据概况</button></nav><div class="sidebar-foot" id="sidebar-foot">当前是交互设计稿。生成视频、AI 剧本增强与平台发布需要接入服务。</div></aside>
+<main class="main"><div class="topline"><span id="breadcrumb">开始创作 / 简易模式</span><strong id="service-badge">设计预览</strong></div>
+<section class="page active" id="page-studio"><div class="page-head"><h1>让商品的下一支视频，从这里开始</h1><p>先选创作方式，再把商品、故事和制作偏好交给工坊。</p></div><div class="section-label">选择创作方式</div><div class="mode-grid"><button type="button" class="mode-card active" data-mode="simple" aria-pressed="true"><span class="mode-icon">✦</span><h2>简易模式</h2><p>粘贴提示词，快速开始创作。</p></button><button type="button" class="mode-card" data-mode="host" aria-pressed="false"><span class="mode-icon">◉</span><h2>主播模式</h2><p>主播出镜种草，明确创作方向与风格。</p></button><button type="button" class="mode-card" data-mode="remake" aria-pressed="false" title="复刻模式正在准备中"><span class="mode-icon">↻</span><h2>复刻模式 · 敬请期待</h2><p>参考已有视频，拆解镜头与节奏（正在准备中）。</p></button><button type="button" class="mode-card" data-mode="comic" aria-pressed="false" title="漫剧模式正在准备中"><span class="mode-icon">▤</span><h2>漫剧模式 · 敬请期待</h2><p>用连续剧情讲好商品故事（正在准备中）。</p></button></div>
+<div class="roadmap" id="roadmap-simple" aria-label="简易模式步骤预览"><div class="roadmap-title"><b>简易模式的创作步骤</b><span>从分镜到成片</span></div><ol class="roadmap-steps"><li><b>准备商品</b><span>选择规格，填写商品资料</span></li><li><b>写视频提示词</b><span>粘贴现成提示词；AI 增强待开放</span></li><li><b>生成与归档</b><span>直接制作，成片归档到商品</span></li><li><b>确定成片</b><span>选择使用、AI 加强或入库</span></li></ol></div>
+<div class="roadmap hidden" id="roadmap-host" aria-label="主播模式步骤预览"><div class="roadmap-title"><b>主播模式的创作步骤</b><span>从想法到成片</span></div><ol class="roadmap-steps"><li><b>准备商品</b><span>选商品、搭配、创作方向</span></li><li><b>选择人物场景</b><span>主播与拍摄场景</span></li><li><b>AI 创作剧本</b><span>自动生成剧本</span></li><li><b>导演台制作</b><span>查看制作与运行状态</span></li><li><b>成片与入库</b><span>查看成片并归档到商品</span></li></ol></div>
+<div class="roadmap hidden" id="roadmap-remake" aria-label="爆品复刻步骤预览"><div class="roadmap-title"><b>爆品复刻的创作步骤</b><span>参考已有视频，创作新片</span></div><ol class="roadmap-steps"><li><b>设置制作参数</b><span>选择画幅、清晰度与时长</span></li><li><b>上传参考视频</b><span>作为镜头与节奏参考</span></li><li><b>准备商品</b><span>填写资料和重点卖点</span></li><li><b>生成与预览</b><span>确认成片并入库</span></li></ol><p class="roadmap-foot">复刻链路尚未接入，以下为流程预览；提交不会生成任务。</p></div>
+<div class="roadmap hidden" id="roadmap-comic" aria-label="漫剧模式步骤预览"><div class="roadmap-title"><b>漫剧模式的创作步骤</b><span>敬请期待</span></div><ol class="roadmap-steps"><li><b>准备商品与故事</b><span>确定商品和连续剧情方向</span></li><li><b>分集创作</b><span>生成角色、情节和分镜</span></li><li><b>制作漫剧</b><span>预览、调整与保存作品</span></li></ol><p class="roadmap-foot">以上为规划中的流程，当前尚不能开始创作。</p></div>
+<div id="comic-message" class="coming hidden" style="margin-top:23px"><div><strong>漫剧模式，敬请期待</strong><p>这个创作入口正在规划中。</p></div></div>
+<div class="studio-grid" id="studio-content"><div class="flow"><section class="panel" id="production-settings-panel"><div class="panel-head"><span class="step-number">01</span><h2>制作参数</h2><small>两种模式共用</small></div><div class="field-grid"><div class="field-block"><span class="field-label">清晰度</span><div class="choice-row" data-setting="resolution"><button type="button" class="choice" aria-pressed="true" data-value="720p">720p</button></div></div><div class="field-block"><span class="field-label">画幅</span><div class="choice-row" data-setting="ratio"><button type="button" class="choice" aria-pressed="true" data-value="9:16">9:16</button><button type="button" class="choice" aria-pressed="false" data-value="16:9">16:9</button><button type="button" class="choice" aria-pressed="false" data-value="1:1">1:1</button></div></div><div class="field-block"><span class="field-label">视频时长</span><div class="choice-row" data-setting="duration"><button type="button" class="choice" aria-pressed="true" data-value="10 秒">10 秒</button><button type="button" class="choice" aria-pressed="false" data-value="15 秒">15 秒</button></div></div><div class="field-block" id="voice-field"><span class="field-label" id="voice-label">语音</span><div class="choice-row" data-setting="voiceLanguage"><button type="button" class="choice" aria-pressed="true" data-value="英文">英文</button><button type="button" class="choice" aria-pressed="false" data-value="中文">中文</button><button type="button" class="choice hidden" id="voice-custom-choice" aria-pressed="false" data-value="自定义">自定义</button></div><input id="voice-custom" class="input hidden" style="margin-top:8px" placeholder="自定义语言，例如：日语" aria-label="自定义语言"></div></div></section>
+<section class="panel" id="product-panel">
+  <div class="panel-head"><span class="step-number" id="product-step">02</span><h2>商品资料</h2></div>
+  <div class="product-tabs" role="tablist" aria-label="商品资料">
+    <button type="button" class="product-tab" id="tab-new" role="tab" aria-selected="true" aria-controls="product-new-panel">填写新商品</button>
+    <button type="button" class="product-tab" id="tab-library" role="tab" aria-selected="false" aria-controls="product-library-panel">从商品库选择</button>
+    <button type="button" class="product-tab" id="tab-matching" role="tab" aria-selected="false" aria-controls="product-matching-panel">搭配参考</button>
+  </div>
+  <div id="product-new-panel" role="tabpanel" aria-labelledby="tab-new">
+    <div class="fields" id="product-form">
+      <div class="field-block"><label class="field-label" for="product-name">商品名称</label><input id="product-name" class="input" placeholder="例如：轻量通勤鞋"></div>
+      
+      <div class="field-block"><label class="field-label" for="product-details">商品详情（含核心卖点）</label><textarea id="product-details" class="textarea" placeholder="材质、规格、适用人群、核心卖点、使用方式及需要准确呈现的信息……"></textarea><span class="field-hint">把商品的核心卖点写在这里；视频想突出哪一点，写在下面的创作方向。</span></div>
+      <div class="field-block"><span class="field-label">商品图片</span><div class="upload"><div>添加商品图<small>支持 JPG、PNG、WEBP，可添加多张</small></div><div class="inline-actions"><button type="button" class="ghost" id="upload-product">本地图片</button><button type="button" class="secondary" id="pick-product-assets">打开商品资产库</button></div></div><div class="asset-thumbs" id="product-thumbs"></div></div>
+      <div class="inline-actions"><button type="button" class="ghost" id="save-product">保存到商品库</button></div>
+    </div>
+  </div>
+  <div id="product-library-panel" role="tabpanel" aria-labelledby="tab-library" class="hidden">
+    <div class="field-block"><label class="field-label" for="product-library">选择商品</label><select id="product-library" class="input"><option value="">请选择已保存商品</option></select><span class="field-hint">选择后可修改商品资料和图片，点击“更新商品库”保存修改。</span></div>
+    <div id="library-empty" class="notice" style="margin-top:14px">商品库还是空的。切换到“填写新商品”，保存后即可在这里复用。</div>
+  </div>
+  <div id="product-matching-panel" role="tabpanel" aria-labelledby="tab-matching" class="hidden"><p class="help" style="margin:0 0 14px">选填。指定与商品搭配的衣物或物件，也可以上传参考图。</p><div class="fields"><div class="field-block"><label class="field-label" for="matching-text">搭配对象或要求</label><textarea id="matching-text" class="textarea" placeholder="例如：搭配蓝灰色连衣裙，突出鞋子的轻盈感。"></textarea></div><div class="upload"><div>搭配参考图<small>图中的其他物件不会自动视为售卖商品</small></div><button type="button" class="ghost" id="upload-matching">选择图片</button></div><div class="asset-thumbs" id="matching-thumbs"></div></div></div>
+</section>
+<div id="professional-reference-slot" class="hidden"><div class="reference-panel hidden" id="reference-panel"><div class="panel-head"><span class="step-number" id="reference-step">↳</span><h2>参考视频</h2><small>上传视频作为创作参考</small></div><div class="fields"><div class="upload"><div>上传一段参考视频<small>用于拆解镜头、节奏和表达方式；商品事实仍以当前商品资料为准</small></div><button type="button" class="ghost" id="choose-reference">上传视频</button></div><div id="reference-preview" class="hidden"><video id="reference-player" class="task-video" controls preload="metadata"></video><span class="field-hint" id="reference-name"></span></div></div></div></div>
+<div id="simple-flow" class="flow"><section class="panel"><div class="panel-head"><span class="step-number">03</span><h2>视频提示词</h2></div><div class="fields"><div class="field-block"><span class="field-label">创作方向</span><div class="choice-row" data-setting="simpleIntent"><button type="button" class="choice" aria-pressed="true" data-value="original">原创分镜</button></div></div><div id="simple-reference-slot"></div><div class="field-block" id="original-storyboard-field"><label for="storyboard" class="field-label">视频提示词</label><textarea id="storyboard" class="textarea tall" placeholder="粘贴你在豆包等平台写好的视频提示词，例如：产品在浅色桌面上缓慢推近，镜头保持稳定，突出面料细节……"></textarea><span class="field-hint">直接交给视频模型，系统不改写；商品核心卖点写在商品详情。</span><span class="field-hint">首镜尽量给商品全貌：主体完整、尽量无遮挡，不要只拍局部。</span><div class="field-hint" id="storyboard-count">0 / 4000</div></div><button type="button" class="selectable-option" id="enhance-toggle" aria-pressed="false" disabled aria-disabled="true" title="AI 剧本增强待开放"><span class="option-title"><span class="option-mark" aria-hidden="true">✓</span>AI 剧本增强 · 待开放</span><span class="option-description">增强链路接入后可用。</span></button><div id="enhance-area" class="hidden">
+  <div class="fields" style="margin:16px 0">
+    <div class="field-block"><span class="field-label">希望视频的感觉</span><div class="choice-row" data-setting="simpleFeel"><button type="button" class="choice" aria-pressed="false" data-value="真实生活感">真实生活感</button><button type="button" class="choice" aria-pressed="false" data-value="高级广告感">高级广告感</button><button type="button" class="choice" aria-pressed="false" data-value="轻松有趣">轻松有趣</button><button type="button" class="choice" aria-pressed="false" data-value="专业测评">专业测评</button><button type="button" class="choice" aria-pressed="true" data-value="交给 AI 推荐">交给 AI 推荐</button></div></div>
+    <div class="field-block"><label class="field-label" for="simple-enhance-brief">还有什么特别想法？（选填）</label><textarea id="simple-enhance-brief" class="textarea" placeholder="例如：开场节奏轻快，结尾突出商品使用场景。"></textarea></div>
+  </div>
+  <button type="button" class="secondary" id="enhance-script">生成增强版剧本</button><div class="notice" style="margin-top:12px">AI 增强服务接入后，润色稿会显示在这里，并可选择采用原稿或增强稿。</div>
+</div></div></section></div>
+<div id="host-flow" class="flow hidden"><section class="panel"><div class="panel-head"><span class="step-number">03</span><h2>创作方向</h2></div><div id="host-direction-panel"><div class="fields"><div class="field-block"><span class="field-label">希望视频的感觉</span><div class="choice-row" data-setting="feel"><button type="button" class="choice" aria-pressed="false" data-value="真实生活感">真实生活感</button><button type="button" class="choice" aria-pressed="false" data-value="高级广告感">高级广告感</button><button type="button" class="choice" aria-pressed="false" data-value="轻松有趣">轻松有趣</button><button type="button" class="choice" aria-pressed="false" data-value="专业测评">专业测评</button><button type="button" class="choice" aria-pressed="true" data-value="交给 AI 推荐">交给 AI 推荐</button></div></div><div class="field-block"><label class="field-label" for="creative-brief">还有什么特别想法？（选填）</label><textarea id="creative-brief" class="textarea" placeholder="例如：突出轻便卖点，整体像真实用户拍摄。"></textarea><span class="field-hint">商品的核心卖点写在商品详情；这里写视频想突出哪一点。</span></div></div></div><div id="host-remake-panel" role="tabpanel" aria-labelledby="host-remake-tab" class="hidden"><div id="host-reference-slot"></div><div class="field-block" style="margin-top:16px"><label class="field-label" for="host-remake-brief">还有什么特别想法？（选填）</label><textarea id="host-remake-brief" class="textarea" placeholder="例如：保留参考视频的开场节奏，但重点展示这款商品的轻便特点。"></textarea></div></div></section>
+<section class="panel" id="host-scene-panel"><div class="panel-head"><span class="step-number">04</span><h2>主播与拍摄场景</h2></div><div class="field-grid host-people-grid"><div class="field-block"><label class="field-label" for="host-select">主播</label><select class="input" id="host-select"><option value="auto">智能选择</option><option value="鹿鹿">鹿鹿</option></select><div class="scene-previews"><figure><img id="host-preview-image" src="assets/ui-previews/lulu-c002.jpg" alt="鹿鹿主播形象预览" style="object-position:center top"><figcaption id="host-preview-title">鹿鹿 · 智能选择预览</figcaption></figure></div><span class="field-hint" id="host-preview-note">智能选择时默认使用鹿鹿（C002 穿搭）作为出镜主播。</span></div><div class="field-block"><label class="field-label" for="scene-select">拍摄场景</label><select class="input" id="scene-select"><option value="auto">智能选择</option><option value="美式客厅">美式客厅</option><option value="户外湖边木栈桥">户外湖边木栈桥</option></select><div class="scene-previews" id="scene-previews"><figure><img id="scene-preview-image" src="assets/ui-previews/living-room.jpg" alt="美式客厅场地预览"><figcaption id="scene-preview-caption">美式客厅 · 智能选择预览</figcaption></figure></div><span class="field-hint" id="scene-preview-note">智能选择时展示一张场地示例图，实际场地会在创作时确定。</span></div></div></section></div>
+<section class="panel"><div class="panel-head"><span class="step-number" id="create-step">04</span><h2>开始创作</h2></div><div class="inline-actions" style="margin-top:17px"><button type="button" class="primary" id="start-creation">开始 AI 视频创作</button><span class="help">提交前会检查必填资料。</span></div><div class="notice warn" id="creation-notice" style="margin-top:16px">当前页面尚未连接生成服务。点击开始只会建立本页任务记录，不会产生费用或视频。</div></section></div>
+</div></section>
+<section class="page" id="page-tasks"><div class="page-head"><h1>任务管理</h1><p>查看任务状态、剧本和成片，按需重做。下方预置两条界面示例；实际创建的任务会排在前面。</p></div><div id="task-list" class="task-list"></div></section>
+<section class="page" id="page-dashboard"><div class="page-head"><h1>数据概况</h1><p>查看本机这次使用中的创作与商品概况。接入账号和任务记录后，可汇总完整的周、月数据。</p></div><div class="stat-grid"><div class="stat"><strong id="week-count">0</strong><span>本周成片</span></div><div class="stat"><strong id="month-count">0</strong><span>本月成片</span></div><div class="stat"><strong id="product-count">0</strong><span>商品资产</span></div><div class="stat"><strong id="video-count">0</strong><span>生成视频</span></div></div><div class="dashboard-grid"><div class="panel"><div class="panel-head"><h2>近期创作</h2></div><div id="recent-list" class="empty">本次还没有创作记录。开始一支视频后，这里会出现进度。</div></div><div class="panel"><div class="panel-head"><h2>品类分布</h2></div><div class="empty">需要接入商品分类和历史任务后统计品类。</div></div></div></section>
+<section class="page" id="page-assets">
+  <div class="page-head asset-page-head"><div><h1>商品资产库</h1><p>以商品为单位管理资料和成片：每个方块是一个商品，点开可查看它生成过的视频。</p></div><div class="asset-total"><strong id="product-total-count">0</strong><span>个商品</span></div></div>
+  <div class="asset-shell" id="product-library-view">
+    <div class="asset-toolbar">
+      <div class="search-box"><span class="search-icon" aria-hidden="true">⌕</span><input id="product-search" class="search-input" type="search" placeholder="搜索商品名称或详情" aria-label="搜索商品" autocomplete="off"><button type="button" id="product-search-clear" class="search-clear hidden" aria-label="清空搜索">×</button></div>
+      <button type="button" class="primary" id="create-product">＋ 新建商品</button>
+    </div>
+    <p class="asset-context" id="asset-context">共 0 个商品。</p>
+    <div id="product-grid" class="product-grid"></div>
+  </div>
+  <div id="product-detail-view" class="product-detail hidden"></div>
+</section>
+<section class="page" id="page-publish"><div class="page-head"><h1>发布中心</h1><p>从商品资产库选择成片，准备发布到你的电商与社媒账号。</p></div><div class="panel"><div class="field-block"><label class="field-label" for="publish-video">选择商品成片</label><select id="publish-video" class="input"><option value="">请选择视频</option></select></div><div class="section-label">发布平台</div><div class="publish-row"><button type="button" class="platform" aria-pressed="false">TikTok</button><button type="button" class="platform" aria-pressed="false">Amazon</button><button type="button" class="platform" aria-pressed="false">Walmart</button><button type="button" class="platform" aria-pressed="false">Instagram</button></div><div class="inline-actions"><button type="button" class="primary" id="publish-button">一键发布</button></div><div class="notice warn" style="margin-top:18px">发布需要平台授权、内容审核和发布接口；此设计稿只展示选择流程，不会向平台提交内容。</div></div></section>
+</main></div>
+<input id="product-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden><input id="matching-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden><input id="reference-input" type="file" accept="video/mp4,video/webm,video/quicktime" hidden>
+<div id="modal-back" class="modal-back hidden" role="presentation"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"><h2 id="modal-title"></h2><p id="modal-message"></p><div class="inline-actions" style="justify-content:flex-end"><button type="button" class="ghost hidden" id="modal-cancel">取消</button><button type="button" class="primary" id="modal-close">知道了</button></div></div></div>
+<div id="product-modal-back" class="modal-back hidden" role="presentation">
+  <div class="modal product-modal" role="dialog" aria-modal="true" aria-labelledby="product-modal-title">
+    <h2 id="product-modal-title">新建商品</h2>
+    <p class="modal-sub">这些资料会作为后续视频创作的商品事实；保存后，用这个商品生成的视频会归档到这里。</p>
+    <div class="fields">
+      <div class="field-block"><label class="field-label" for="modal-product-name">商品名称 <i>*</i></label><input id="modal-product-name" class="input" maxlength="60" placeholder="例如：轻量通勤鞋"></div>
+      <div class="field-block"><label class="field-label" for="modal-product-details">商品详情（含核心卖点） <i>*</i></label><textarea id="modal-product-details" class="textarea" placeholder="材质、规格、适用人群、核心卖点、使用方式及需要准确呈现的信息……"></textarea><span class="field-hint">核心卖点写在这里；视频想突出哪一点，在创作方向里填写。</span></div>
+      
+      <div class="field-block"><span class="field-label">商品图片 <i>*</i></span>
+        <div class="dropzone" id="product-media-drop" role="button" tabindex="0" aria-label="上传商品图片"><div><b>上传商品图片</b><small>支持 JPG、PNG、WEBP，可多选，也可以拖进来</small></div><span class="ghost">选择图片</span></div>
+        <div class="asset-thumbs" id="product-media-thumbs"></div>
+      </div>
+    </div>
+    <div class="modal-actions"><button type="button" class="ghost" id="product-modal-cancel">取消</button><button type="button" class="primary" id="product-modal-save">保存商品</button></div>
+  </div>
+</div>
+<input id="product-media-input" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+<div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="素材预览">
+  <div class="lightbox-head"><b id="lightbox-title"></b><button type="button" id="lightbox-close" aria-label="关闭预览">×</button></div>
+  <div class="lightbox-stage"><video id="lightbox-video" controls playsinline preload="metadata"></video><img id="lightbox-image" alt=""></div>
+  <div class="lightbox-foot"><span id="lightbox-meta"></span><div class="lightbox-note-row" id="lightbox-note-row"><input id="lightbox-note" maxlength="120" placeholder="给这条视频加个备注…" aria-label="视频备注"><button type="button" class="primary" id="lightbox-note-save">保存备注</button></div></div>
+</div>
+<div id="toast" class="toast hidden" role="status"></div>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const makeId = () => (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : `asset-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const API_BASE = '/api/v1';
+  const api = { enabled: false, mockAi: false, pollTimer: null };
+  async function apiFetch(path, options = {}) {
+    const res = await fetch(API_BASE + path, options);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error?.message || data?.detail || `请求失败 (${res.status})`;
+      throw new Error(msg);
+    }
+    return data;
+  }
+  async function uploadImageToServer(file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch(API_BASE + '/uploads', { method: 'POST', body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || `图片上传失败 (${res.status})`);
+    return { id: data.asset_id, asset_id: data.asset_id, url: data.url, name: data.name || file.name, type: 'image', date: new Date() };
+  }
+  function mapServerProduct(p) {
+    return {
+      id: p.id,
+      demo: false,
+      name: p.name,
+      details: p.detail || '',
+      images: (p.images || []).map(img => ({ id: img.asset_id, asset_id: img.asset_id, url: img.url, name: img.name || '商品图.jpg', type: 'image' })),
+      videos: (p.videos || []).map(v => ({ id: v.id, name: v.name, url: v.url, poster: v.poster || '', generatedAt: new Date(v.generated_at), note: v.note || '', demo: false, type: 'video' })),
+      createdAt: new Date(p.created_at),
+      updatedAt: new Date(p.updated_at)
+    };
+  }
+  function mapServerRun(r) {
+    const inp = r.inputs || {};
+    const snap = inp.product_snapshot || {};
+    const params = inp.params || {};
+    const notes = inp.notes || {};
+    const hostObj = inp.host || {};
+    const vid = r.video || {};
+    const vrec = vid.record || null;
+    const displayMode = r.mode === 'simple' ? 'simple' : 'host';
+    const videoObj = vrec ? { id: vrec.id, name: vrec.name, url: vrec.url, poster: vrec.poster || snap.cover_url || '', generatedAt: new Date(vrec.generated_at), note: vrec.note || '', demo: false, type: 'video' }
+      : (vid.url ? { id: vid.artifact_id || r.id, name: (snap.name || '成片') + ' · 成片', url: vid.url, poster: snap.cover_url || '', generatedAt: new Date(r.updated_at), note: '', demo: false, type: 'video' } : null);
+    const statusLabel = r.display_status === 'completed' ? '已完成' : r.display_status === 'cancelled' ? '已取消' : '排队生成中';
+    return {
+      id: r.id,
+      demo: false,
+      date: new Date(r.created_at),
+      mode: displayMode,
+      submode: null,
+      productId: r.product_id || inp.product_id || null,
+      name: snap.name || '未命名商品',
+      details: snap.detail || '',
+      cover: snap.cover_url || ((snap.image_asset_ids || [])[0] ? `${API_BASE}/assets/${snap.image_asset_ids[0]}/content` : ''),
+      images: (snap.image_asset_ids || []).map((aid, idx) => ({ id: aid, asset_id: aid, url: `${API_BASE}/assets/${aid}/content`, name: `商品图${idx + 1}`, type: 'image' })),
+      resolution: params.resolution || '720p',
+      videoProfile: vid.profile || 'seedance-2.5-yy',
+      ratio: params.ratio || '9:16',
+      duration: `${params.duration || 10} 秒`,
+      voiceLanguage: params.voice || '英文',
+      host: hostObj.presenter || 'auto',
+      scene: inp.location || 'auto',
+      matching: notes.matching || '',
+      matchingImages: (inp.matching_asset_ids || []).map((aid, idx) => ({ id: aid, asset_id: aid, url: `${API_BASE}/assets/${aid}/content`, name: `搭配图${idx + 1}`, type: 'image' })),
+      enhance: false,
+      feel: notes.feel || '交给 AI 推荐',
+      brief: displayMode === 'simple' ? (inp.prompt || '') : (notes.ideas || ''),
+      displayStatus: r.display_status || 'queued',
+      status: statusLabel,
+      progress: typeof r.progress === 'number' ? r.progress : 0,
+      stages: Array.isArray(r.stages) ? r.stages : [],
+      script: '',
+      reference: null,
+      video: videoObj,
+      view: 'overview'
+    };
+  }
+  const state = {page:'studio',mode:'simple',category:'simple',professionalMode:'host',simpleIntent:'original',simpleFeel:'交给 AI 推荐',referenceVideo:null,videoProfile:'seedance-2.5-yy',resolution:'720p',ratio:'9:16',duration:'10 秒',voiceLanguage:'英文',feel:'交给 AI 推荐',depth:'基础版',products:[],matching:[],assets:[],result:null,tasks:[],activeTaskId:null,created:[],productLibrary:[],productDraft:{name:'',details:'',images:[]},libraryDrafts:{},activeLibraryId:'',productTab:'new',searchQuery:'',activeProductId:null,editingProductId:null,productForm:{name:'',details:'',images:[]},lightbox:null};
+  state.tasks=[
+    {id:'demo-host',demo:true,date:new Date(),mode:'host',name:'轻量通勤鞋 · 主播种草',details:'演示商品：轻量通勤鞋。展示舒适、轻便与日常搭配。',cover:'assets/ui-previews/demo-shoes.jpg',images:[],resolution:'720p',ratio:'9:16',duration:'15 秒',host:'鹿鹿',scene:'美式客厅',matching:'搭配日常通勤穿搭',enhance:false,intent:'真人种草',feel:'真实生活感',brief:'开场呈现通勤场景，再展示鞋子的轻便感。',status:'示例 · 制作中',progress:45,script:'镜头 1：主播出门前拿起鞋子。\n镜头 2：穿着行走，展示鞋型与步态。\n镜头 3：近景呈现材质细节。',reference:null,video:null,view:'overview'},
+    {id:'demo-simple',demo:true,date:new Date(),mode:'simple',name:'日常单品 · 简易创作',details:'演示商品：日常穿搭单品。',cover:'assets/ui-previews/demo-pants.jpg',images:[],resolution:'720p',ratio:'9:16',duration:'10 秒',host:null,scene:null,matching:null,enhance:false,intent:'原创分镜',feel:null,brief:'镜头 1：商品整体展示。\n镜头 2：展示穿着细节。\n镜头 3：卖点收束。',status:'示例 · 制作中',progress:68,script:'',reference:null,video:null,view:'overview'}
+  ];
+  const now = Date.now();
+  const demoVideos = [
+    {id:'demo-video-shoes-a',name:'轻量通勤鞋 · 主播种草 v1',url:'assets/ui-previews/demo-shoes-clip-a.mp4',poster:'assets/ui-previews/demo-shoes.jpg',generatedAt:new Date(now-38*60*1000),note:'开场节奏偏慢，下次让主播在 2 秒内入镜，前三秒就露出鞋面。',demo:true,type:'video'},
+    {id:'demo-video-shoes-b',name:'轻量通勤鞋 · 卖点特写 v2',url:'assets/ui-previews/demo-shoes-clip-b.mp4',poster:'assets/ui-previews/demo-shoes.jpg',generatedAt:new Date(now-27*3600*1000),note:'',demo:true,type:'video'},
+    {id:'demo-video-pants-a',name:'日常休闲长裤 · 简易创作',url:'assets/ui-previews/demo-pants-clip.mp4',poster:'assets/ui-previews/demo-pants.jpg',generatedAt:new Date(now-2*24*3600*1000),note:'画面干净，结尾可以再补一个穿着细节。',demo:true,type:'video'}
+  ];
+  state.productLibrary = [
+    {id:'demo-product-shoes',demo:true,name:'轻量通勤鞋',details:'轻量通勤鞋，鞋面为织物材质，鞋底为轻质橡胶。适合日常通勤、短途出行与办公室穿搭。',images:[{id:'demo-shoes-img',url:'assets/ui-previews/demo-shoes.jpg',name:'轻量通勤鞋.jpg'}],videos:[demoVideos[0],demoVideos[1]],createdAt:new Date(now-4*24*3600*1000),updatedAt:new Date(now-38*60*1000)},
+    {id:'demo-product-pants',demo:true,name:'日常休闲长裤',details:'日常休闲长裤，直筒版型，适合通勤和周末出行。',images:[{id:'demo-pants-img',url:'assets/ui-previews/demo-pants.jpg',name:'日常休闲长裤.jpg'}],videos:[demoVideos[2]],createdAt:new Date(now-5*24*3600*1000),updatedAt:new Date(now-2*24*3600*1000)}
+  ];
+  state.tasks[0].productId = 'demo-product-shoes';
+  state.tasks[1].productId = 'demo-product-pants';
+  state.assets.push(...demoVideos);
+  const names = {studio:'开始创作',tasks:'任务管理',dashboard:'数据概况',assets:'商品资产库',publish:'发布中心'};
+  const toast = message => { const el=$('toast');el.textContent=message;el.classList.remove('hidden');clearTimeout(toast.timer);toast.timer=setTimeout(()=>el.classList.add('hidden'),3500); };
+  function closeModal(){$('modal-back').classList.add('hidden')}
+  function modal(title,message,options){const opts=options||{};$('modal-title').textContent=title;$('modal-message').textContent=message;const confirm=$('modal-close'),cancel=$('modal-cancel');confirm.textContent=opts.confirmText||'知道了';cancel.classList.toggle('hidden',!opts.onConfirm);cancel.textContent=opts.cancelText||'取消';confirm.onclick=()=>{closeModal();if(opts.onConfirm)opts.onConfirm()};cancel.onclick=closeModal;$('modal-back').classList.remove('hidden');confirm.focus()}
+  $('modal-back').onclick=e=>{if(e.target===$('modal-back'))closeModal()};
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();closeProductModal();closeLightbox()}});
+  function page(name){
+    state.page=name;
+    document.querySelectorAll('.page').forEach(el=>el.classList.toggle('active',el.id==='page-'+name));
+    document.querySelectorAll('.nav button').forEach(el=>el.setAttribute('aria-current',el.dataset.page===name?'page':'false'));
+    $('breadcrumb').textContent=names[name]+(name==='studio'?' / '+({simple:'简易模式',host:'专业模式 / 主播模式',remake:'专业模式 / 复刻模式',comic:'专业模式 / 漫剧模式'}[state.mode]):'');
+    if(name==='assets'||name==='publish')state.tasks.forEach(saveTaskVideoAsset);
+    if(name==='assets')openProductLibrary();
+    if(name==='dashboard')renderDashboard();
+    if(name==='tasks')renderTasks();
+    if(name==='publish')renderPublish();
+    window.scrollTo(0,0);
+  }
+  function syncVideoProfile(){
+    state.resolution='720p';
+    const buttons=document.querySelectorAll('[data-setting="resolution"] .choice');
+    buttons.forEach(button=>{
+      button.disabled=button.dataset.value!=='720p';
+      button.setAttribute('aria-pressed',String(button.dataset.value===state.resolution));
+    });
+    state.videoProfile='seedance-2.5-yy';
+  }
+  document.querySelectorAll('.nav button').forEach(el=>el.onclick=()=>page(el.dataset.page));
+  function mode(name){
+    state.mode=name;
+    document.querySelectorAll('.mode-card').forEach(el=>{const on=el.dataset.mode===name;el.classList.toggle('active',on);el.setAttribute('aria-pressed',String(on))});
+    $('comic-message').classList.toggle('hidden',name!=='comic');$('studio-content').classList.toggle('hidden',name==='comic');
+    $('simple-flow').classList.toggle('hidden',name!=='simple');$('host-flow').classList.toggle('hidden',name!=='host');
+    $('host-scene-panel').classList.toggle('hidden',name!=='host');
+    $('professional-reference-slot').classList.toggle('hidden',name!=='remake');
+    $('reference-step').textContent=name==='remake'?'02':'↳';
+    $('product-step').textContent=name==='remake'?'03':'02';
+    if(name==='remake')$('production-settings-panel').after($('professional-reference-slot'));else $('product-panel').after($('professional-reference-slot'));
+    $('create-step').textContent=name==='host'?'05':'04';
+    ['simple','host','remake','comic'].forEach(value=>$('roadmap-'+value).classList.toggle('hidden',value!==name));
+    updateReferenceVisibility();syncVideoProfile();updateVoiceField();
+    page('studio')
+  }
+  document.querySelectorAll('.mode-card').forEach(el=>el.onclick=()=>mode(el.dataset.mode));
+  document.querySelectorAll('[data-setting]').forEach(group=>group.onclick=e=>{const btn=e.target.closest('.choice');if(!btn||btn.disabled)return;group.querySelectorAll('.choice').forEach(el=>el.setAttribute('aria-pressed',String(el===btn)));state[group.dataset.setting]=btn.dataset.value;if(group.dataset.setting==='voiceLanguage')updateVoiceField();if(group.dataset.setting==='depth'||group.dataset.setting==='resolution')syncVideoProfile()});
+  function toggle(id,area){const el=$(id);el.onclick=()=>{const on=el.getAttribute('aria-pressed')!=='true';el.setAttribute('aria-pressed',String(on));if(area)$(area).classList.toggle('hidden',!on);}}
+  function updateVoiceField(){
+    const enhance=$('enhance-toggle').getAttribute('aria-pressed')==='true';
+    const show=state.mode==='host'||(state.mode==='simple'&&enhance);
+    $('voice-field').classList.toggle('hidden',!show);
+    $('voice-label').textContent=state.mode==='simple'?'语言':'语音';
+    $('voice-custom-choice').classList.toggle('hidden',state.mode!=='simple');
+    $('voice-custom').classList.toggle('hidden',state.voiceLanguage!=='自定义');
+  }
+  toggle('enhance-toggle','enhance-area');
+  function updateReferenceVisibility(){
+    const active=state.mode==='remake';
+    $('original-storyboard-field').classList.toggle('hidden',state.mode==='simple'&&state.simpleIntent==='remake');
+    const slot=state.mode==='simple'?$('simple-reference-slot'):state.mode==='remake'?$('professional-reference-slot'):$('host-reference-slot');
+    if($('reference-panel').parentElement!==slot)slot.append($('reference-panel'));
+    $('reference-panel').classList.toggle('hidden',!active);
+  }
+  $('choose-reference').onclick=()=>$('reference-input').click();
+  $('reference-input').onchange=()=>{const file=$('reference-input').files[0];if(!file)return;if(state.referenceVideo)URL.revokeObjectURL(state.referenceVideo.url);state.referenceVideo={file,url:URL.createObjectURL(file),name:file.name};$('reference-player').src=state.referenceVideo.url;$('reference-name').textContent=file.name;$('reference-preview').classList.remove('hidden');$('reference-input').value=''};
+
+  $('enhance-script').onclick=()=>{if(!$('storyboard').value.trim())return toast('请先填写视频提示词');modal('AI 剧本增强待接入','当前页面还没有连接剧本增强模型。原稿已保留在输入框中。')};
+  async function addFiles(input,target){
+    for(const file of input.files){
+      if(!['image/jpeg','image/png','image/webp'].includes(file.type))continue;
+      if(file.size>19*1024*1024){toast('单张图片不能超过 19MB');continue}
+      if(state.mode==='simple'&&state.products.length+state.matching.length>=8){toast('商品图和搭配图合计最多 8 张');break}
+      if(api.enabled){
+        try{
+          const uploaded=await uploadImageToServer(file);
+          state[target].push(uploaded);
+        }catch(err){
+          toast(err.message||'图片上传失败');
+        }
+      }else{
+        const item={id:makeId(),file,url:URL.createObjectURL(file),name:file.name,type:'image',date:new Date()};
+        state[target].push(item);
+      }
+    }
+    input.value='';renderThumbs(target);updateCounts()
+  }
+  function updatePromptCount(){
+    const value=$('storyboard').value;
+    $('storyboard-count').textContent=`${value.length} / 4000`;
+    $('storyboard-count').classList.toggle('over-limit',value.length>4000);
+  }
+  function renderThumbs(target){const box=$(target==='products'?'product-thumbs':'matching-thumbs');box.replaceChildren();state[target].forEach(item=>{const wrap=document.createElement('div');wrap.className='thumb';const img=document.createElement('img');img.src=item.url;img.alt=item.name;const remove=document.createElement('button');remove.type='button';remove.textContent='×';remove.setAttribute('aria-label','移除 '+item.name);remove.onclick=()=>{state[target]=state[target].filter(x=>x.id!==item.id);renderThumbs(target)};wrap.append(img,remove);box.append(wrap)})}
+  $('storyboard').oninput=updatePromptCount;
+  $('upload-product').onclick=()=>$('product-input').click();$('upload-matching').onclick=()=>$('matching-input').click();$('product-input').onchange=()=>addFiles($('product-input'),'products');$('matching-input').onchange=()=>addFiles($('matching-input'),'matching');
+  $('pick-product-assets').onclick=()=>{page('assets');toast('点击商品卡片查看资料，再点“用于创作”即可带入')};
+  function readProductForm(){return {name:$('product-name').value,details:$('product-details').value,images:[...state.products]}}
+  function writeProductForm(product){$('product-name').value=product?.name||'';$('product-details').value=product?.details||'';state.products=product?[...product.images]:[];renderThumbs('products')}
+  function captureProductForm(){
+    if(state.productTab==='new')state.productDraft=readProductForm();
+    if(state.productTab==='library'&&state.activeLibraryId)state.libraryDrafts[state.activeLibraryId]=readProductForm();
+  }
+  function showProductTab(tab){
+    captureProductForm();state.productTab=tab;
+    $('tab-library').setAttribute('aria-selected',String(tab==='library'));
+    $('tab-new').setAttribute('aria-selected',String(tab==='new'));
+    $('tab-matching').setAttribute('aria-selected',String(tab==='matching'));
+    $('product-library-panel').classList.toggle('hidden',tab!=='library');
+    $('product-new-panel').classList.toggle('hidden',tab!=='new');
+    $('product-matching-panel').classList.toggle('hidden',tab!=='matching');
+    if(tab==='new'){$('product-new-panel').append($('product-form'));$('product-form').classList.remove('hidden');$('save-product').textContent='保存到商品库';writeProductForm(state.productDraft)}
+    if(tab==='library'){
+      $('product-library-panel').append($('product-form'));
+      state.activeLibraryId=$('product-library').value;
+      const item=state.productLibrary.find(x=>x.id===state.activeLibraryId);
+      $('library-empty').classList.toggle('hidden',state.productLibrary.length>0);
+      $('product-form').classList.toggle('hidden',!item);
+      $('save-product').textContent='更新商品库';
+      writeProductForm(item?(state.libraryDrafts[item.id]||item):null);
+    }
+  }
+  $('tab-library').onclick=()=>showProductTab('library');
+  $('tab-new').onclick=()=>showProductTab('new');
+  $('tab-matching').onclick=()=>showProductTab('matching');
+  function updateCastPreviews(){
+    const host=$('host-select').value;
+    $('host-preview-image').src='assets/ui-previews/lulu-c002.jpg';
+    $('host-preview-title').textContent=host==='auto'?'鹿鹿 · 智能选择预览':'鹿鹿 · 主播形象';
+    $('host-preview-note').textContent=host==='auto'?'智能选择时默认使用鹿鹿（C002 穿搭）作为出镜主播。':'当前选择的主播形象参考（鹿鹿 · C002）。';
+    const scene=$('scene-select').value;
+    const selected=scene==='户外湖边木栈桥';
+    $('scene-preview-image').src=selected?'assets/ui-previews/lakeside-dock.jpg':'assets/ui-previews/living-room.jpg';
+    $('scene-preview-image').alt=selected?'户外湖边木栈桥场地预览':'美式客厅场地预览';
+    $('scene-preview-caption').textContent=scene==='auto'?'美式客厅 · 智能选择预览':scene;
+    $('scene-preview-note').textContent=scene==='auto'?'智能选择时展示一张场地示例图，实际场地会在创作时确定。':'当前选择的拍摄场地预览。';
+  }
+  $('host-select').onchange=updateCastPreviews;
+  $('scene-select').onchange=updateCastPreviews;
+
+  function el(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node}
+  function formatDate(value){const date=value instanceof Date?value:new Date(value||Date.now());return Number.isNaN(date.getTime())?'—':date.toLocaleDateString('zh-CN')}
+  function formatDateTime(value){const date=value instanceof Date?value:new Date(value||Date.now());return Number.isNaN(date.getTime())?'—':date.toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})}
+  function productById(id){return state.productLibrary.find(product=>product.id===id)}
+  function productValuesFromForm(){const values=readProductForm();values.name=values.name.trim();values.details=values.details.trim();values.images=[...state.products];return values}
+
+  function syncProductSelect(){
+    const sel=$('product-library');const current=sel.value;
+    sel.replaceChildren(new Option('请选择已保存商品',''));
+    state.productLibrary.forEach(product=>sel.add(new Option(product.name+(product.demo?'（示例）':''),product.id)));
+    if(state.productLibrary.some(product=>product.id===current))sel.value=current;
+    $('library-empty').classList.toggle('hidden',state.productLibrary.length>0);
+  }
+
+  function addProductToLibrary(values){
+    const product={id:makeId(),name:values.name,details:values.details,images:values.images||[],videos:[],createdAt:new Date(),updatedAt:new Date()};
+    state.productLibrary.unshift(product);
+    syncProductSelect();
+    updateCounts();
+    return product;
+  }
+
+  $('save-product').onclick=async ()=>{
+    const values=productValuesFromForm();
+    if(!values.name||!values.details)return toast('请先填写商品名称和详情');
+    if(!values.images.length)return toast('请先添加商品图片');
+    if(api.enabled){
+      const imageIds=values.images.map(img=>img.asset_id||img.id).filter(Boolean);
+      try{
+        if(state.productTab==='library'&&state.activeLibraryId&&!state.activeLibraryId.startsWith('demo-')){
+          const updated=mapServerProduct(await apiFetch(`/products/${state.activeLibraryId}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:values.name,detail:values.details,image_asset_ids:imageIds})}));
+          const idx=state.productLibrary.findIndex(p=>p.id===updated.id);
+          if(idx>=0)state.productLibrary[idx]=updated;else state.productLibrary.unshift(updated);
+          delete state.libraryDrafts[updated.id];
+          syncProductSelect();$('product-library').value=updated.id;
+          toast('商品资产库已更新');
+        }else{
+          const created=mapServerProduct(await apiFetch('/products',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:values.name,detail:values.details,image_asset_ids:imageIds})}));
+          const idx=state.productLibrary.findIndex(p=>p.id===created.id);
+          if(idx>=0)state.productLibrary[idx]=created;else state.productLibrary.unshift(created);
+          state.activeLibraryId=created.id;
+          syncProductSelect();$('product-library').value=created.id;
+          showProductTab('library');
+          state.productDraft={name:'',details:'',images:[]};
+          toast('商品已保存到商品资产库');
+        }
+        updateCounts();
+        return;
+      }catch(err){
+        return toast(err.message||'保存商品失败');
+      }
+    }
+    if(state.productTab==='library'){
+      const item=productById(state.activeLibraryId);
+      if(!item)return toast('请先从商品库选择商品');
+      Object.assign(item,{name:values.name,details:values.details,images:values.images,updatedAt:new Date()});
+      delete state.libraryDrafts[item.id];
+      syncProductSelect();$('product-library').value=item.id;
+      toast('商品资产库已更新');
+    }else{
+      const product=addProductToLibrary(values);
+      state.activeLibraryId=product.id;
+      $('product-library').value=product.id;
+      showProductTab('library');
+      state.productDraft={name:'',details:'',images:[]};
+      toast('商品已保存到商品资产库');
+    }
+    updateCounts();
+  };
+
+  $('product-library').onchange=()=>{
+    captureProductForm();
+    state.activeLibraryId=$('product-library').value;
+    const item=productById(state.activeLibraryId);
+    $('product-form').classList.toggle('hidden',!item);
+    writeProductForm(item?(state.libraryDrafts[item.id]||item):null);
+  };
+
+  function ensureProductForCreation(){
+    let product=state.productTab==='library'?productById(state.activeLibraryId):null;
+    if(!product){
+      const values=productValuesFromForm();
+      product=state.productLibrary.find(item=>item.name===values.name)||null;
+      if(product)Object.assign(product,{details:values.details,images:values.images,updatedAt:new Date()});
+      else product=addProductToLibrary(values);
+      state.activeLibraryId=product.id;
+      syncProductSelect();
+      $('product-library').value=product.id;
+    }
+    updateCounts();
+    return product;
+  }
+
+  function fuzzyMatch(text,query){
+    const hay=String(text||'').toLowerCase();
+    const needle=query.toLowerCase().replace(/\s+/g,'');
+    if(!needle)return true;
+    if(hay.includes(needle))return true;
+    let index=0;
+    for(const char of hay){if(char===needle[index])index+=1;if(index===needle.length)return true}
+    return false;
+  }
+
+  function queryProducts(){
+    const query=state.searchQuery.trim();
+    const rows=[...state.productLibrary].sort((a,b)=>new Date(b.updatedAt||0)-new Date(a.updatedAt||0));
+    if(!query)return rows;
+    return rows.filter(product=>fuzzyMatch(`${product.name} ${product.details||''}`,query));
+  }
+
+  function emptyBlock(icon,title,description,actionLabel,onAction){
+    const box=el('div','asset-empty');
+    box.append(el('span','asset-empty-icon',icon),el('strong','',title),el('p','',description));
+    if(actionLabel){const button=el('button','ghost',actionLabel);button.type='button';button.onclick=onAction;box.append(button)}
+    return box;
+  }
+
+  function renderProductGrid(){
+    const grid=$('product-grid');grid.replaceChildren();
+    const query=state.searchQuery.trim();
+    const total=state.productLibrary.length;
+    const rows=queryProducts();
+    $('product-total-count').textContent=total;
+    $('product-search-clear').classList.toggle('hidden',!query);
+    $('asset-context').textContent=query?`找到 ${rows.length} 个匹配“${query}”的商品。`:`共 ${total} 个商品。点击方块查看资料和生成视频，成片按生成时间从新到旧排列。`;
+    if(!rows.length){
+      grid.append(emptyBlock(query?'⌕':'▧',query?'没有匹配的商品':'还没有商品',query?'换一个关键词，或清空搜索查看全部商品。':'新建第一个商品，把商品资料和图片存进商品资产库，后续成片会自动归档到这里。',query?'清空搜索':'新建商品',query?()=>{$('product-search').value='';state.searchQuery='';renderProductGrid()}:()=>openProductModal(null)));
+      return;
+    }
+    rows.forEach(product=>{
+      const card=el('button','product-card');card.type='button';card.setAttribute('aria-label','查看商品 '+product.name);
+      const img=document.createElement('img');img.src=product.images[0]?.url||'';img.alt=product.name;img.loading='lazy';
+      const top=el('div','product-card-top');
+      if(product.demo)top.append(el('span','pill demo','界面示例'));
+      top.append(el('span','pill count',`${(product.videos||[]).length} 条成片`));
+      const body=el('div','product-card-body');
+      body.append(el('strong','',product.name),el('span','',`${product.images.length} 张图片 · 更新于 ${formatDate(product.updatedAt)}`));
+      card.append(img,top,body);
+      card.onclick=()=>openProductDetail(product.id);
+      grid.append(card);
+    });
+  }
+
+  function openProductLibrary(){
+    state.activeProductId=null;
+    $('product-detail-view').classList.add('hidden');
+    $('product-library-view').classList.remove('hidden');
+    $('page-assets').classList.remove('detail-open');
+    $('product-search').value=state.searchQuery;
+    renderProductGrid();
+    updateCounts();
+  }
+
+  function openProductDetail(id){
+    const product=productById(id);
+    if(!product)return;
+    state.activeProductId=id;
+    $('product-library-view').classList.add('hidden');
+    $('product-detail-view').classList.remove('hidden');
+    $('page-assets').classList.add('detail-open');
+    renderProductDetail();
+    window.scrollTo(0,0);
+  }
+
+  function backToProductLibrary(){
+    state.activeProductId=null;
+    $('product-detail-view').classList.add('hidden');
+    $('product-library-view').classList.remove('hidden');
+    $('page-assets').classList.remove('detail-open');
+    renderProductGrid();
+    window.scrollTo(0,0);
+  }
+
+  function useProductForCreation(product){
+    if(state.mode==='comic')mode('simple');
+    syncProductSelect();
+    state.activeLibraryId=product.id;
+    $('product-library').value=product.id;
+    showProductTab('library');
+    page('studio');
+    toast(`已带入「${product.name}」`);
+  }
+
+  function renderProductDetail(){
+    const product=productById(state.activeProductId);
+    if(!product)return backToProductLibrary();
+    const container=$('product-detail-view');container.replaceChildren();
+    const top=el('div','detail-top');
+    const back=el('button','detail-back','← 返回商品库');back.type='button';back.onclick=backToProductLibrary;
+    top.append(back,el('span','detail-hint',api.enabled?'资料已持久化保存在服务端':'资料仅保存在当前页面，刷新后会清空'));
+    const hero=el('div','product-hero');
+    const gallery=el('div','product-gallery');
+    if(product.images.length){
+      product.images.forEach((image,index)=>{
+        const button=el('button','gallery-item');button.type='button';button.setAttribute('aria-label','放大查看商品图片 '+(index+1));
+        const img=document.createElement('img');img.src=image.url;img.alt=product.name+' 商品图 '+(index+1);img.loading='lazy';button.append(img);
+        button.onclick=()=>openLightbox({kind:'image',url:image.url,title:product.name,meta:`商品图片 ${index+1} / ${product.images.length}`});
+        gallery.append(button);
+      });
+    }else gallery.append(el('div','gallery-empty','还没有商品图片'));
+    const info=el('div','product-info');
+    const eyebrow=el('div','product-eyebrow');
+    if(product.demo)eyebrow.append(el('span','pill demo','界面示例'));
+    eyebrow.append(el('span','',`创建于 ${formatDate(product.createdAt)}`));
+    const meta=el('div','product-meta');
+    [`${product.images.length} 张图片`,`${(product.videos||[]).length} 条生成视频`,`更新于 ${formatDate(product.updatedAt)}`].forEach(text=>meta.append(el('span','',text)));
+    const details=el('div','detail-section');details.append(el('h3','','商品详情'),el('p','',product.details||'未填写'));
+    const actions=el('div','inline-actions');
+    const use=el('button','primary','用于创作');use.type='button';use.onclick=()=>useProductForCreation(product);
+    const edit=el('button','secondary','编辑资料');edit.type='button';edit.onclick=()=>openProductModal(product);
+    const remove=el('button','ghost detail-delete','删除商品');remove.type='button';remove.onclick=()=>deleteProduct(product);
+    actions.append(use,edit,remove);
+    info.append(eyebrow,el('h2','',product.name),meta,details,actions);
+    hero.append(gallery,info);
+    const videos=el('section','product-videos');
+    const head=el('div','videos-head');head.append(el('h2','','生成的视频'),el('small','','按生成时间从新到旧排列'));
+    videos.append(head);
+    const grid=el('div','video-grid');
+    const rows=[...(product.videos||[])].sort((a,b)=>new Date(b.generatedAt||0)-new Date(a.generatedAt||0));
+    if(rows.length)rows.forEach(video=>grid.append(videoCard(video)));
+    else{const empty=el('div','video-empty');empty.append(el('strong','','还没有生成视频'),el('p','','用这个商品开始创作后，成片会自动归档到这里，并按生成时间排序。'));grid.append(empty)}
+    videos.append(grid);
+    container.append(top,hero,videos);
+  }
+
+  function videoCard(video){
+    const card=el('article','video-card');
+    const thumb=el('button','video-thumb');thumb.type='button';thumb.setAttribute('aria-label','放大查看 '+video.name);
+    const player=document.createElement('video');player.src=video.url;player.poster=video.poster||'';player.muted=true;player.playsInline=true;player.preload='metadata';
+    thumb.append(player,el('span','play-badge','▶'));
+    thumb.onmouseenter=()=>player.play().catch(()=>{});
+    thumb.onmouseleave=()=>{player.pause();player.currentTime=0};
+    thumb.onclick=()=>openLightbox({kind:'video',video,title:video.name,meta:`生成时间 ${formatDateTime(video.generatedAt)}`});
+    const body=el('div','video-card-body');
+    const titleRow=el('div','video-title');
+    titleRow.append(el('b','',video.name));
+    if(video.demo)titleRow.append(el('span','pill demo','示例'));
+    const noteSlot=el('div','video-note-slot');
+    const renderNote=()=>{noteSlot.replaceChildren(el('p','video-note'+(video.note?'':' is-empty'),video.note||'暂无备注'))};
+    renderNote();
+    const actionsRow=el('div','video-actions');
+    const zoom=el('button','link-btn','放大查看');zoom.type='button';zoom.onclick=()=>openLightbox({kind:'video',video,title:video.name,meta:`生成时间 ${formatDateTime(video.generatedAt)}`});
+    const noteButton=el('button','link-btn',video.note?'编辑备注':'添加备注');noteButton.type='button';
+    noteButton.onclick=()=>{
+      const editor=el('div','note-editor');
+      const input=el('input','input');input.type='text';input.maxLength=120;input.value=video.note||'';input.placeholder='例如：开场太慢，下次让主播更快入镜';
+      const buttons=el('div','inline-actions');
+      const save=el('button','primary','保存');save.type='button';
+      const cancel=el('button','ghost','取消');cancel.type='button';
+      save.onclick=async ()=>{
+        const nextNote=input.value.trim();
+        if(api.enabled&&!video.demo){
+          try{await apiFetch(`/videos/${video.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:nextNote})})}catch(err){return toast(err.message||'备注保存失败')}
+        }
+        video.note=nextNote;renderNote();noteButton.textContent=video.note?'编辑备注':'添加备注';toast('备注已保存')
+      };
+      cancel.onclick=renderNote;
+      input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();save.onclick()}if(event.key==='Escape'){event.stopPropagation();cancel.onclick()}};
+      buttons.append(save,cancel);editor.append(input,buttons);noteSlot.replaceChildren(editor);input.focus();
+    };
+    actionsRow.append(zoom,noteButton);
+    body.append(titleRow,el('small','video-date',formatDateTime(video.generatedAt)),noteSlot,actionsRow);
+    card.append(thumb,body);
+    return card;
+  }
+
+  function openProductModal(product){
+    state.editingProductId=product?product.id:null;
+    state.productForm=product?{name:product.name,details:product.details,images:[...product.images]}:{name:'',details:'',images:[]};
+    $('product-modal-title').textContent=product?'编辑商品资料':'新建商品';
+    $('modal-product-name').value=state.productForm.name;
+    $('modal-product-details').value=state.productForm.details;
+    renderProductFormThumbs();
+    $('product-modal-back').classList.remove('hidden');
+    document.body.style.overflow='hidden';
+    setTimeout(()=>$('modal-product-name').focus(),60);
+  }
+  function closeProductModal(){if($('product-modal-back').classList.contains('hidden'))return;$('product-modal-back').classList.add('hidden');document.body.style.overflow=''}
+  function renderProductFormThumbs(){
+    const box=$('product-media-thumbs');box.replaceChildren();
+    state.productForm.images.forEach(image=>{
+      const wrap=el('div','thumb');const img=document.createElement('img');img.src=image.url;img.alt=image.name;
+      const remove=el('button','','×');remove.type='button';remove.setAttribute('aria-label','移除 '+image.name);
+      remove.onclick=()=>{state.productForm.images=state.productForm.images.filter(item=>item.id!==image.id);renderProductFormThumbs()};
+      wrap.append(img,remove);box.append(wrap);
+    });
+  }
+  async function addProductFormFiles(files){
+    for(const file of Array.from(files)){
+      if(!['image/jpeg','image/png','image/webp'].includes(file.type)){toast('只支持 JPG、PNG、WEBP 图片');continue}
+      if(file.size>19*1024*1024){toast('单张图片不能超过 19MB');continue}
+      if(api.enabled){
+        try{
+          state.productForm.images.push(await uploadImageToServer(file));
+        }catch(err){
+          toast(err.message||'图片上传失败');
+        }
+      }else{
+        state.productForm.images.push({id:makeId(),url:URL.createObjectURL(file),name:file.name,type:'image'});
+      }
+    }
+    renderProductFormThumbs();
+  }
+  function deleteProduct(product){
+    modal('删除商品',`“${product.name}”和它的 ${(product.videos||[]).length} 条成片记录会从商品资产库移除，任务记录保留。`,{confirmText:'确认删除',onConfirm:async ()=>{
+      if(api.enabled&&!product.demo){
+        try{await apiFetch(`/products/${product.id}`,{method:'DELETE'})}catch(err){return toast(err.message||'删除商品失败')}
+      }
+      state.productLibrary=state.productLibrary.filter(item=>item.id!==product.id);
+      (product.videos||[]).forEach(video=>{state.assets=state.assets.filter(asset=>asset.id!==video.id)});
+      syncProductSelect();updateCounts();backToProductLibrary();toast('商品已删除');
+    }});
+  }
+  function openLightbox(item){
+    state.lightbox=item;
+    const video=$('lightbox-video'),image=$('lightbox-image'),noteRow=$('lightbox-note-row');
+    if(item.kind==='video'){
+      video.classList.remove('hidden');image.classList.add('hidden');
+      video.src=item.video.url;video.poster=item.video.poster||'';
+      video.play().catch(()=>{});
+      noteRow.classList.remove('hidden');$('lightbox-note').value=item.video.note||'';
+    }else{
+      video.pause();video.classList.add('hidden');video.removeAttribute('src');video.load();
+      image.classList.remove('hidden');image.src=item.url;image.alt=item.title;
+      noteRow.classList.add('hidden');
+    }
+    $('lightbox-title').textContent=item.title;
+    $('lightbox-meta').textContent=item.meta||'';
+    $('lightbox').classList.remove('hidden');
+    document.body.style.overflow='hidden';
+    $('lightbox-close').focus();
+  }
+  function closeLightbox(){
+    const box=$('lightbox');if(box.classList.contains('hidden'))return;
+    const video=$('lightbox-video');video.pause();video.currentTime=0;
+    box.classList.add('hidden');document.body.style.overflow='';state.lightbox=null;
+    if(!$('product-detail-view').classList.contains('hidden'))renderProductDetail();
+  }
+
+  $('create-product').onclick=()=>openProductModal(null);
+  $('product-modal-cancel').onclick=closeProductModal;
+  $('product-modal-back').onclick=event=>{if(event.target===$('product-modal-back'))closeProductModal()};
+  $('product-media-drop').onclick=()=>$('product-media-input').click();
+  $('product-media-drop').onkeydown=event=>{if(event.key==='Enter'||event.key===' '){event.preventDefault();$('product-media-input').click()}};
+  ['dragenter','dragover'].forEach(type=>$('product-media-drop').addEventListener(type,event=>{event.preventDefault();$('product-media-drop').classList.add('is-over')}));
+  ['dragleave','drop'].forEach(type=>$('product-media-drop').addEventListener(type,event=>{event.preventDefault();$('product-media-drop').classList.remove('is-over')}));
+  $('product-media-drop').addEventListener('drop',event=>{if(event.dataTransfer&&event.dataTransfer.files&&event.dataTransfer.files.length)addProductFormFiles(event.dataTransfer.files)});
+  $('product-media-input').onchange=()=>{addProductFormFiles($('product-media-input').files);$('product-media-input').value=''};
+  $('product-modal-save').onclick=async ()=>{
+    const name=$('modal-product-name').value.trim();
+    const details=$('modal-product-details').value.trim();
+    const images=[...state.productForm.images];
+    if(!name)return toast('请填写商品名称');
+    if(!details)return toast('请填写商品详情');
+    if(!images.length)return toast('请至少上传一张商品图片');
+    if(api.enabled){
+      const imageIds=images.map(img=>img.asset_id||img.id).filter(Boolean);
+      try{
+        if(state.editingProductId&&!state.editingProductId.startsWith('demo-')){
+          const updated=mapServerProduct(await apiFetch(`/products/${state.editingProductId}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,detail:details,image_asset_ids:imageIds})}));
+          const idx=state.productLibrary.findIndex(p=>p.id===updated.id);
+          if(idx>=0)state.productLibrary[idx]=updated;else state.productLibrary.unshift(updated);
+          toast('商品资料已更新');
+        }else{
+          const created=mapServerProduct(await apiFetch('/products',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,detail:details,image_asset_ids:imageIds})}));
+          const idx=state.productLibrary.findIndex(p=>p.id===created.id);
+          if(idx>=0)state.productLibrary[idx]=created;else state.productLibrary.unshift(created);
+          toast('商品已创建');
+        }
+        closeProductModal();syncProductSelect();updateCounts();
+        if(!$('product-detail-view').classList.contains('hidden'))renderProductDetail();else renderProductGrid();
+        return;
+      }catch(err){
+        return toast(err.message||'保存商品失败');
+      }
+    }
+    if(state.editingProductId){
+      const product=productById(state.editingProductId);
+      if(product)Object.assign(product,{name,details,images,updatedAt:new Date()});
+      toast('商品资料已更新');
+    }else{
+      state.productLibrary.unshift({id:makeId(),name,details,images,videos:[],createdAt:new Date(),updatedAt:new Date()});
+      toast('商品已创建');
+    }
+    closeProductModal();syncProductSelect();updateCounts();
+    if(!$('product-detail-view').classList.contains('hidden'))renderProductDetail();else renderProductGrid();
+  };
+  $('product-search').addEventListener('input',()=>{state.searchQuery=$('product-search').value;renderProductGrid()});
+  $('product-search-clear').onclick=()=>{state.searchQuery='';$('product-search').value='';renderProductGrid();$('product-search').focus()};
+  $('lightbox-close').onclick=closeLightbox;
+  $('lightbox').onclick=event=>{if(event.target===$('lightbox'))closeLightbox()};
+  $('lightbox-note-save').onclick=async ()=>{
+    if(!state.lightbox||state.lightbox.kind!=='video')return;
+    const nextNote=$('lightbox-note').value.trim();
+    if(api.enabled&&!state.lightbox.video.demo){
+      try{await apiFetch(`/videos/${state.lightbox.video.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:nextNote})})}catch(err){return toast(err.message||'备注保存失败')}
+    }
+    state.lightbox.video.note=nextNote;toast('备注已保存')
+  };
+
+  function updateCounts(){
+    const productCount=state.productLibrary.length;
+    const videoCount=state.productLibrary.reduce((sum,product)=>sum+(product.videos||[]).length,0);
+    if($('product-count'))$('product-count').textContent=productCount;
+    if($('video-count'))$('video-count').textContent=videoCount;
+    if($('product-total-count'))$('product-total-count').textContent=productCount;
+  }
+  function renderDashboard(){const now=new Date(),start=new Date(now);start.setDate(now.getDate()-((now.getDay()+6)%7));start.setHours(0,0,0,0);$('week-count').textContent=state.created.filter(x=>x.date>=start).length;$('month-count').textContent=state.created.filter(x=>x.date.getMonth()===now.getMonth()&&x.date.getFullYear()===now.getFullYear()).length;updateCounts();const recent=$('recent-list');recent.replaceChildren();if(!state.tasks.length){recent.textContent='本次还没有任务。开始一支视频后，这里会出现记录。'}else state.tasks.slice(0,5).forEach(task=>{const row=taskElement('div','recent-task-row');row.append(taskElement('span','',task.name),taskElement('b','',displayTaskStatus(task)));recent.append(row)})}
+  function renderPublish(){
+    const sel=$('publish-video'),old=sel.value;
+    sel.replaceChildren(new Option('请选择视频',''));
+    const seen=new Set();
+    state.productLibrary.forEach(product=>(product.videos||[]).forEach(video=>{if(seen.has(video.id))return;seen.add(video.id);sel.add(new Option(`${video.name} · ${product.name}`,video.id))}));
+    state.assets.filter(asset=>asset.type==='video'&&!seen.has(asset.id)).forEach(asset=>sel.add(new Option(asset.name,asset.id)));
+    if([...sel.options].some(option=>option.value===old))sel.value=old;
+  }
+  function saveTaskVideoAsset(task){
+    if(!task.video)return;
+    task.video.id ||= makeId();
+    task.video.name ||= task.name+' · 成片';
+    task.video.type='video';
+    task.video.generatedAt ||= task.date||new Date();
+    task.video.poster ||= task.cover||'';
+    if(!state.assets.some(asset=>asset.id===task.video.id))state.assets.push(task.video);
+    const product=productById(task.productId);
+    if(product&&!(product.videos||=[]).some(video=>video.id===task.video.id))product.videos.unshift(task.video);
+    updateCounts();
+  }
+  function restoreChoice(setting,value){const group=[...document.querySelectorAll('[data-setting]')].find(el=>el.dataset.setting===setting);const choices=[...(group?.querySelectorAll('.choice')||[])];const button=choices.find(el=>el.dataset.value===value&&!el.disabled);if(button)button.click();else if(group){const fallback=choices.find(el=>!el.disabled);if(fallback&&(setting==='resolution'||setting==='depth'))fallback.click();else{choices.forEach(el=>el.setAttribute('aria-pressed','false'));state[setting]=''}}}
+  function redoWithDetails(task){
+    mode(task.mode);
+    const product=productById(task.productId);
+    if(product){syncProductSelect();state.activeLibraryId=product.id;$('product-library').value=product.id;showProductTab('library')}
+    else{showProductTab('new');state.productDraft={name:task.name||'',details:task.details||'',images:[...(task.images||[])]};writeProductForm(state.productDraft)}
+    state.matching=[...(task.matchingImages||[])];renderThumbs('matching');$('matching-text').value=task.matching||'';
+    for(const [setting,value] of [['resolution',task.resolution],['ratio',task.ratio],['duration',task.duration],['voiceLanguage',task.voiceLanguage||'英文']])if(value)restoreChoice(setting,value);
+    if(task.mode==='simple'){restoreChoice('simpleFeel',task.feel||'交给 AI 推荐')}
+    if(task.mode==='host'){restoreChoice('feel',task.feel);$('host-select').value=task.host||'auto';$('scene-select').value=task.scene||'auto';$('creative-brief').value=task.brief||'';updateCastPreviews()}
+    $('storyboard').value=task.mode==='simple'?task.brief||'':'';updatePromptCount();$('simple-enhance-brief').value=task.enhanceBrief||'';
+    $('enhance-toggle').setAttribute('aria-pressed',String(!!task.enhance));$('enhance-area').classList.toggle('hidden',!task.enhance);
+
+    state.referenceVideo=task.referenceVideo||null;$('reference-preview').classList.toggle('hidden',!state.referenceVideo);$('reference-player').src=state.referenceVideo?.url||'';$('reference-name').textContent=state.referenceVideo?.name||'';
+    toast('已带入上次资料，可修改后重新创作');
+  }
+  document.querySelectorAll('.platform').forEach(el=>el.onclick=()=>el.setAttribute('aria-pressed',String(el.getAttribute('aria-pressed')!=='true')));
+  $('publish-button').onclick=()=>{if(!$('publish-video').value)return toast('请先从商品资产库选择视频');if(!document.querySelector('.platform[aria-pressed="true"]'))return toast('请至少选择一个发布平台');modal('平台发布待接入','视频和平台已选好。正式发布还需要连接平台账号、完成授权与内容审核；当前不会提交。')};
+  $('start-creation').onclick=async ()=>{
+    if(state.mode==='remake')return toast('复刻模式待开放，暂不能提交');
+    if(!state.products.length)return toast('请先上传或选择商品图片');
+    if(!$('product-details').value.trim())return toast('请先填写商品详情');
+    if(!$('product-name').value.trim())return toast('请先填写商品名称');
+    if(state.mode==='simple'&&!$('storyboard').value.trim())return toast('请先粘贴视频提示词');
+    if(state.mode==='simple'&&$('storyboard').value.length>4000)return toast('视频提示词超过 4000 字，请精简');if((state.mode==='remake')&&!state.referenceVideo)return toast('请先上传爆品参考视频');
+    if(api.enabled){
+      const btn=$('start-creation');
+      btn.disabled=true;
+      try{
+        const values=productValuesFromForm();
+        const imageIds=values.images.map(img=>img.asset_id||img.id).filter(Boolean);
+        let serverProduct;
+        if(state.productTab==='library'&&state.activeLibraryId&&!state.activeLibraryId.startsWith('demo-')){
+          serverProduct=mapServerProduct(await apiFetch(`/products/${state.activeLibraryId}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:values.name,detail:values.details,image_asset_ids:imageIds})}));
+        }else{
+          serverProduct=mapServerProduct(await apiFetch('/products',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:values.name,detail:values.details,image_asset_ids:imageIds})}));
+        }
+        const pidx=state.productLibrary.findIndex(p=>p.id===serverProduct.id);
+        if(pidx>=0)state.productLibrary[pidx]=serverProduct;else state.productLibrary.unshift(serverProduct);
+        state.activeLibraryId=serverProduct.id;
+        syncProductSelect();$('product-library').value=serverProduct.id;
+        const durationNum=parseInt(String(state.duration),10)||10;
+        const voiceVal=state.voiceLanguage==='自定义'?($('voice-custom').value.trim()||'英文'):state.voiceLanguage;
+        const payload={
+          mode:state.mode==='simple'?'simple':'host',
+          product_id:serverProduct.id,
+          host:{presenter:state.mode==='host'?$('host-select').value:'auto',outfit:'C002'},
+          location:state.mode==='host'?$('scene-select').value:'auto',
+          params:{resolution:state.resolution,ratio:state.ratio,duration:durationNum,voice:voiceVal},
+          notes:{
+            feel:state.mode==='host'?state.feel:'',
+            ideas:state.mode==='host'?$('creative-brief').value.trim():'',
+            matching:$('matching-text').value.trim()
+          },
+          prompt:state.mode==='simple'?$('storyboard').value.trim():'',
+          matching_asset_ids:state.matching.map(m=>m.asset_id||m.id).filter(Boolean),
+          enhance:false
+        };
+        const createdRun=mapServerRun(await apiFetch('/runs',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':makeId()},body:JSON.stringify(payload)}));
+        state.tasks.unshift(createdRun);
+        state.activeTaskId=createdRun.id;
+        page('tasks');
+        toast('任务已提交到服务器队列');
+      }catch(err){
+        toast(err.message||'创建任务失败');
+      }finally{
+        btn.disabled=false;
+      }
+      return;
+    }
+    const product=ensureProductForCreation();
+    const task={id:makeId(),productId:product.id,date:new Date(),mode:state.mode,submode:null,name:product.name,details:$('product-details').value.trim(),cover:state.products[0].url,images:[...state.products],resolution:state.resolution,videoProfile:state.videoProfile,ratio:state.ratio,duration:state.duration,voiceLanguage:state.voiceLanguage==='自定义'?($('voice-custom').value.trim()||'英文'):state.voiceLanguage,preview:false,depth:null,host:state.mode==='host'?$('host-select').value:null,scene:state.mode==='host'?$('scene-select').value:null,matching:state.mode==='simple'||state.mode==='host'?$('matching-text').value.trim():null,matchingImages:state.mode==='simple'||state.mode==='host'?[...state.matching]:[],enhance:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true',enhanceBrief:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true'?$('simple-enhance-brief').value.trim():null,feel:state.mode==='host'?state.feel:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true'?state.simpleFeel:null,brief:state.mode==='simple'?$('storyboard').value.trim():state.mode==='remake'?'':$('creative-brief').value.trim(),status:'排队生成中',progress:0,script:'',reference:state.mode==='remake'?state.referenceVideo?.name||null:null,referenceVideo:state.mode==='remake'?state.referenceVideo:null,video:null};
+    state.tasks.unshift(task);state.activeTaskId=task.id;page('tasks');toast('任务已进入生成队列');
+  };
+  const STAGE_LABELS = {step0:'资料整理',step1:'商品理解',step2:'编剧审修',step4:'导演分镜',step_final:'视频生成'};
+  function activeStageText(task){
+    if(task.video)return '已完成';
+    if(task.displayStatus==='cancelled')return '已取消';
+    const stages=task.stages||[];
+    const running=stages.find(s=>s.status==='running');
+    if(running)return '当前阶段：'+(STAGE_LABELS[running.name]||running.name);
+    if(stages.some(s=>s.status==='failed'))return '排队等待处理';
+    const doneCount=stages.filter(s=>s.status==='succeeded'||s.status==='skipped').length;
+    if(doneCount>0&&doneCount<stages.length){
+      const next=stages.find(s=>s.status==='pending');
+      if(next)return '准备进入：'+(STAGE_LABELS[next.name]||next.name);
+    }
+    return '';
+  }
+  function displayTaskStatus(task){if(task.video)return task.status||'已完成';if(task.displayStatus==='cancelled')return '已取消';if(task.demo)return task.status;const running=(task.stages||[]).find(s=>s.status==='running');return running?(STAGE_LABELS[running.name]||running.name)+'中':'排队生成中'}
+  function taskElement(tag,className,text){const el=document.createElement(tag);if(className)el.className=className;if(text!==undefined)el.textContent=text;return el}
+  function renderTasks(){
+    state.tasks.forEach(saveTaskVideoAsset);
+    const list=$('task-list');list.replaceChildren();
+    if(!state.tasks.length){list.append(taskElement('div','empty','还没有任务。在开始创作页填写资料后，点击“开始 AI 视频创作”即可在这里查看。'));return}
+    state.tasks.forEach(task=>{
+      const card=taskElement('article','task-card');const toggle=taskElement('button','task-toggle');toggle.type='button';toggle.setAttribute('aria-expanded',String(state.activeTaskId===task.id));
+      const cover=taskElement('span','task-cover'+(task.video?' has-video':''));const image=document.createElement('img');image.src=task.cover;image.alt=task.name+' 的首张商品图';cover.append(image);
+      if(task.video){const hover=document.createElement('video');hover.src=task.video.url;hover.muted=true;hover.playsInline=true;hover.loop=true;hover.preload='metadata';cover.append(hover);cover.onmouseenter=()=>hover.play().catch(()=>{});cover.onmouseleave=()=>{hover.pause();hover.currentTime=0}};
+      const summary=taskElement('span','task-summary');summary.append(taskElement('b','',task.name),taskElement('small','',`${task.mode==='simple'?'简易模式':task.mode==='remake'?'专业模式 / 爆品复刻':task.submode==='remake'?'专业模式 / 主播模式 / 爆品复刻':'专业模式 / 主播模式'} · ${task.demo?'界面示例':task.date.toLocaleString('zh-CN')}`));
+      const stateBox=taskElement('span','task-state');stateBox.append(taskElement('strong','',displayTaskStatus(task)),taskElement('span','',`进度 ${task.progress}% · ${state.activeTaskId===task.id?'收起详情':'查看详情'}`));toggle.append(cover,summary,stateBox);toggle.onclick=()=>{state.activeTaskId=state.activeTaskId===task.id?null:task.id;renderTasks()};card.append(toggle);
+      if(state.activeTaskId===task.id){
+        const detail=taskElement('div','task-detail');
+        if(task.demo)detail.append(taskElement('span','task-demo-mark','界面示例 · 非真实生成任务'));
+        const linkedProduct=productById(task.productId);
+        if(linkedProduct){const link=taskElement('button','link-btn',`商品资产：${linkedProduct.name} →`);link.type='button';link.onclick=()=>{page('assets');openProductDetail(linkedProduct.id)};const wrap=taskElement('div','task-product-link');wrap.append(link);detail.append(wrap)}
+        const meta=taskElement('div','task-meta');[task.videoProfile==='seedance-2.5-yy'?'Seedance 2.5 · YY':task.videoProfile==='magi-2-libtv'?'MAGI-2 · LibTV':task.videoProfile==='seedance-fast-ark'?'Seedance Fast · Ark':null,task.resolution,task.ratio,task.duration,'语音：'+(task.voiceLanguage||'英文')].filter(Boolean).forEach(value=>meta.append(taskElement('span','',value)));detail.append(meta);
+        const stageHint=activeStageText(task);
+        detail.append(taskElement('strong','',`任务进度 ${task.progress}%${stageHint?' · '+stageHint:''}`));const bar=taskElement('div','task-progress');bar.setAttribute('role','progressbar');bar.setAttribute('aria-valuenow',String(task.progress));bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.append(taskElement('span'));bar.firstChild.style.width=task.progress+'%';detail.append(bar);
+        if((task.stages||[]).length){
+          const pills=taskElement('div','task-meta');
+          pills.style.marginTop='10px';
+          task.stages.forEach(st=>{
+            const label=STAGE_LABELS[st.name]||st.name;
+            const icon=st.status==='succeeded'?'✓ ':st.status==='running'?'⏳ ':'○ ';
+            const chip=taskElement('span','',icon+label);
+            if(st.status==='succeeded'){chip.style.background='#e6f4ee';chip.style.color='#216854'}
+            else if(st.status==='running'){chip.style.background='#eef0ff';chip.style.color='#31459e';chip.style.fontWeight='650'}
+            pills.append(chip);
+          });
+          detail.append(pills);
+        }
+        detail.append(taskElement('p','',task.demo?'此进度和状态仅示范任务界面，不代表已经调用生成服务。':'任务已进入生成队列，结果出来后会显示在这里。'));
+
+          detail.append(taskElement('h3','', '商品详情'));const detailsInput=taskElement('textarea','textarea',task.details);detailsInput.setAttribute('aria-label','编辑任务商品详情');detailsInput.oninput=()=>{task.details=detailsInput.value};detail.append(detailsInput);
+          if(task.mode==='simple'&&task.enhance)detail.append(taskElement('p','',`AI 剧本增强 · 希望视频的感觉：${task.feel||'交给 AI 推荐'}`));
+          if(task.enhanceBrief)detail.append(taskElement('p','',`特别想法：${task.enhanceBrief}`));
+          if(task.mode!=='simple'&&task.feel)detail.append(taskElement('p','',`视频感觉：${task.feel||'交给 AI 推荐'}`));
+          if(task.reference)detail.append(taskElement('p','',`参考视频：${task.reference}`));
+          detail.append(taskElement('h3','',task.mode==='simple'?'视频提示词':'创作要求与方向'));
+          const briefInput=taskElement('textarea','textarea',task.brief);briefInput.setAttribute('aria-label',task.mode==='simple'?'编辑任务视频提示词':'编辑任务创作要求');briefInput.oninput=()=>{task.brief=briefInput.value};detail.append(briefInput);
+          if(task.mode==='host')detail.append(taskElement('h3','', '主播与拍摄场景'),taskElement('p','',`主播：${task.host==='auto'?'智能选择':task.host}；场景：${task.scene==='auto'?'智能选择':task.scene}`));
+          if(task.matching||task.matchingImages?.length)detail.append(taskElement('h3','', '搭配参考'),taskElement('p','', [task.matching,task.matchingImages?.length?`${task.matchingImages.length} 张参考图`:''].filter(Boolean).join('；')));
+          if(task.video){detail.append(taskElement('h3','', '关联视频'));const player=document.createElement('video');player.className='task-video';player.src=task.video.url;player.controls=true;detail.append(player)}
+        if(!task.demo&&!task.video&&task.displayStatus!=='cancelled'&&api.enabled){
+          const actions=taskElement('div','task-actions');
+          const cancelBtn=taskElement('button','ghost','取消任务');cancelBtn.type='button';
+          cancelBtn.onclick=()=>modal('取消任务','取消将停止尚未执行的阶段；若已提交视频生成，远端任务不会退款。',{confirmText:'确认取消',onConfirm:async ()=>{
+            try{
+              const updated=mapServerRun(await apiFetch(`/runs/${task.id}/cancel`,{method:'POST'}));
+              const idx=state.tasks.findIndex(t=>t.id===task.id);
+              if(idx>=0)state.tasks[idx]=updated;
+              renderTasks();toast('任务已取消');
+            }catch(err){toast(err.message||'取消任务失败')}
+          }});
+          actions.append(cancelBtn);detail.append(actions);
+        }
+        if(task.video){
+          const actions=taskElement('div','task-actions');
+          const publish=taskElement('button','primary','一键发布');publish.type='button';publish.onclick=()=>{task.videoAssetDismissed=false;saveTaskVideoAsset(task);page('publish');$('publish-video').value=task.video.id};
+          const redo=taskElement('button','secondary','视频重做');redo.type='button';redo.onclick=()=>redoWithDetails(task);
+          const use=taskElement('button','ghost',task.videoChoice==='preview'?'已选当前视频':'使用当前视频');use.type='button';use.onclick=()=>{task.videoChoice='preview';renderTasks();toast('已选择当前视频')};
+          const strengthen=taskElement('button','ghost','AI 加强');strengthen.type='button';strengthen.onclick=()=>modal('AI 加强待接入','当前视频已关联任务；AI 加强服务尚未接入。');
+          actions.append(publish,redo,use,strengthen);detail.append(actions);
+        }
+        card.append(detail)
+      }
+      list.append(card)
+    })
+  }
+  async function syncFromServer(){
+    const [prodRes,runRes]=await Promise.all([apiFetch('/products'),apiFetch('/runs')]);
+    const realProducts=(prodRes.items||[]).map(mapServerProduct);
+    const realRuns=(runRes.items||[]).map(mapServerRun);
+    const demoProducts=state.productLibrary.filter(p=>p.demo);
+    const demoTasks=state.tasks.filter(t=>t.demo);
+    state.productLibrary=[...realProducts,...(realProducts.length?[]:demoProducts)];
+    state.tasks=[...realRuns,...(realRuns.length?[]:demoTasks)];
+    state.created=realRuns.filter(r=>r.video).map(r=>({date:r.video.generatedAt||r.date}));
+    syncProductSelect();updateCounts();
+    if(state.page==='tasks')renderTasks();
+    if(state.page==='assets'&&!state.activeProductId)renderProductGrid();
+    if(state.page==='assets'&&state.activeProductId)renderProductDetail();
+    if(state.page==='dashboard')renderDashboard();
+  }
+  async function pollActiveRuns(){
+    if(!api.enabled)return;
+    const active=state.tasks.filter(t=>!t.demo&&t.displayStatus==='queued');
+    if(!active.length)return;
+    let completedAny=false;
+    for(const task of active){
+      try{
+        const fresh=mapServerRun(await apiFetch(`/runs/${task.id}`));
+        const idx=state.tasks.findIndex(t=>t.id===task.id);
+        if(idx>=0)state.tasks[idx]=fresh;
+        if(fresh.displayStatus==='completed')completedAny=true;
+      }catch(_err){}
+    }
+    if(completedAny){
+      try{await syncFromServer()}catch(_err){}
+    }else if(state.page==='tasks'){
+      renderTasks();
+    }
+  }
+  async function initBackend(){
+    try{
+      const meta=await apiFetch('/meta');
+      api.enabled=true;
+      api.mockAi=!!meta.mock_ai;
+      if($('service-badge'))$('service-badge').textContent=api.mockAi?'演练模式 (MOCK_AI)':'服务已连接';
+      if($('sidebar-foot'))$('sidebar-foot').textContent=api.mockAi?'当前为演练模式（MOCK_AI=true），不会调用真实付费模型。':'已连接后端服务，商品资料与任务自动持久化保存。';
+      if($('creation-notice')){
+        $('creation-notice').className='notice';
+        $('creation-notice').textContent=api.mockAi?'当前为演练模式（MOCK_AI=true）：提交后会模拟完整流程并返回示例视频，不产生费用。':'已连接云端生成服务：提交后将进入后台队列自动完成剧本与视频生成，成片自动归档到商品资产库。';
+      }
+      await syncFromServer();
+      api.pollTimer=setInterval(pollActiveRuns,5000);
+    }catch(_err){
+      api.enabled=false;
+    }
+  }
+  updatePromptCount();updateVoiceField();syncProductSelect();updateCounts();renderProductGrid();renderDashboard();
+  initBackend();
+})();
+</script>
+</body>
+</html>

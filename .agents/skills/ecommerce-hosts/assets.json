@@ -1,0 +1,59 @@
+{
+  "schema_version": 2,
+  "defaults": {
+    "host": "Z001",
+    "outfit": "C002",
+    "image_asset": "Z001-C002-original-image"
+  },
+  "assets": {
+    "Z001-C001-look-image": {
+      "file": "references/lulu/outfits/c001/主播定妆照_4K_线稿.jpg",
+      "sha256": "58766d3e94665e7a7531f9bfa1a597ca7e9972698e4403155693a19801a8e7a3",
+      "bytes": 4256323,
+      "kind": "lineart",
+      "tos_key": "ai-for-ads/assets/58766d3e94665e7a7531f9bfa1a597ca7e9972698e4403155693a19801a8e7a3/host.jpg"
+    },
+    "Z001-C002-look-image": {
+      "file": "references/lulu/outfits/c002/主播定妆照2_4K_遮脸.jpg",
+      "sha256": "86745480ced2828b5eb5da2f69ebddd1d884e77cdf0693c340aff29dd9a86a65",
+      "bytes": 3873386,
+      "kind": "masked_photo",
+      "tos_key": "ai-for-ads/assets/86745480ced2828b5eb5da2f69ebddd1d884e77cdf0693c340aff29dd9a86a65/host.jpg"
+    },
+    "Z001-C003-look-image": {
+      "file": "references/lulu/outfits/c003/主播定妆照3_4K_遮脸.jpg",
+      "sha256": "28a91c82487a4aa177f850e80fe5b65beef783077e7fe1612a636f35edecd616",
+      "bytes": 4293511,
+      "kind": "masked_photo",
+      "tos_key": "ai-for-ads/assets/28a91c82487a4aa177f850e80fe5b65beef783077e7fe1612a636f35edecd616/host.jpg"
+    },
+    "Z001-C002-original-image": {
+      "file": "references/lulu/outfits/c002/主播定妆照2_4K.jpg",
+      "sha256": "d62baf80addf59b1b5169ed3a03ef7a0c833b5e791db899106b88fbd12ab5704",
+      "bytes": 2537592,
+      "kind": "original",
+      "tos_key": "ai-for-ads/assets/d62baf80addf59b1b5169ed3a03ef7a0c833b5e791db899106b88fbd12ab5704/_2_4K.jpg"
+    },
+    "Z001-voice-audio": {
+      "file": "references/lulu/鹿鹿音色.wav",
+      "sha256": "0572915c44d04c06ce7a15e2077904819c5a473c238f0c9d89bdb2732c31173a",
+      "bytes": 372042,
+      "kind": "audio",
+      "tos_key": "ai-for-ads/assets/0572915c44d04c06ce7a15e2077904819c5a473c238f0c9d89bdb2732c31173a/02.wav"
+    },
+    "Z001-C001-original-image": {
+      "file": "references/lulu/outfits/c001/主播定妆照_4K.jpg",
+      "sha256": "89c74bc561041fcb982cc2f66554badb8651d117d5ff9719e9905fff654be890",
+      "bytes": 1424191,
+      "kind": "original",
+      "tos_key": "ai-for-ads/assets/89c74bc561041fcb982cc2f66554badb8651d117d5ff9719e9905fff654be890/host.jpg"
+    },
+    "Z001-C003-original-image": {
+      "file": "references/lulu/outfits/c003/主播定妆照3_4K.jpg",
+      "sha256": "7cba90d58a940b35aec0a81353d02158a08b6a8d206f2645336a89dcaa83c4ef",
+      "bytes": 5821256,
+      "kind": "original",
+      "tos_key": "ai-for-ads/assets/7cba90d58a940b35aec0a81353d02158a08b6a8d206f2645336a89dcaa83c4ef/host.jpg"
+    }
+  }
+}

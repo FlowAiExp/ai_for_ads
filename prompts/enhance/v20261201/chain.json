@@ -1,0 +1,9 @@
+{
+  "mode": "enhance",
+  "stages": ["step0", "step1", "step2", "step4"],
+  "review": ["step2"],
+  "prompts": {
+    "step0": "anchor/lean/v20261201/step0_客户资料整理.md",
+    "step1": "anchor/lean/v20261201/step1_商品理解.md"
+  }
+}
