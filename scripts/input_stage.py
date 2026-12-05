@@ -180,7 +180,7 @@ def best_effort_faces(text, product_count, matching_ids):
     return {"images": images, "matching_images": matching}
 
 
-def materialize_images(client, run_dir: Path, state: dict, attempt: Path, value, text: str, save_json):
+def materialize_images(client, run_dir: Path, state: dict, attempt: Path, value, text: str, save_json, mask_faces=False):
     from video_stage import _upload_product
 
     issues = []
@@ -193,7 +193,7 @@ def materialize_images(client, run_dir: Path, state: dict, attempt: Path, value,
     checked_matching_files(run_dir, state)
     originals = state.get("matching_images", [])
     faces = best_effort_faces(text, len(state["images"]), [x["id"] for x in originals])
-    if isinstance(value, dict):
+    if mask_faces and isinstance(value, dict):
         if isinstance(value.get("images"), list):
             for row in value["images"]:
                 if isinstance(row, dict) and type(row.get("index")) is int and 1 <= row["index"] <= len(state["images"]):
@@ -216,7 +216,7 @@ def materialize_images(client, run_dir: Path, state: dict, attempt: Path, value,
         faces_for_item = item["faces"]
         chosen = source
         asset_id = item["id"]
-        if faces_for_item and os.environ.get("ADS_SKIP_FACE_MASK") != "1":
+        if mask_faces and faces_for_item and os.environ.get("ADS_SKIP_FACE_MASK") != "1":
             try:
                 _upload_product(client, state["run_id"], state["session_id"], attempt.name, asset_id, source,
                                 str(source.relative_to(run_dir)), expected_hash=original_hash)

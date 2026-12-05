@@ -175,14 +175,21 @@ def signed_request(
         raise SyncError(f"TOS {method} failed: HTTP {error.code} {code}{': ' + message[:160] if message else ''}")
 
 
-def head(ak: str, sk: str, bucket: str, key: str) -> int | None:
+def head_meta(ak: str, sk: str, bucket: str, key: str) -> dict | None:
+    """HEAD one object and return its length and stored media type."""
     try:
         with signed_request(ak, sk, "HEAD", bucket, key, None, None) as response:
-            return int(response.headers.get("Content-Length") or 0)
+            return {"bytes": int(response.headers.get("Content-Length") or 0),
+                    "content_type": response.headers.get("Content-Type")}
     except SyncError as error:
         if "404" in str(error):
             return None
         raise
+
+
+def head(ak: str, sk: str, bucket: str, key: str) -> int | None:
+    meta = head_meta(ak, sk, bucket, key)
+    return None if meta is None else meta["bytes"]
 
 
 def download_sha256(ak: str, sk: str, bucket: str, key: str) -> str:
@@ -201,7 +208,7 @@ def download(ak: str, sk: str, bucket: str, key: str) -> bytes:
 def label_of(asset_id: str) -> str:
     # Mirrors the `inputs/<label><ext>` names the ads-video plugin uses, so a
     # future upload triggered through stage step_final lands on the same object key.
-    for suffix in ("-look-image", "-lineart-image", "-original-image"):
+    for suffix in ("-look-image", "-original-image"):
         if asset_id.endswith(suffix):
             return "host"
     if asset_id.endswith("-voice-audio"):

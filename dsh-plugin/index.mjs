@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { VideoTasks } from './video-tasks.mjs';
-import { LibtvTasks } from './libtv-tasks.mjs';
 
 export const name = 'ads-video-stage';
 export const inject = ['connection', 'sessionController', 'credentials', 'configEditor'];
@@ -16,7 +15,6 @@ export function stageText(stage, prompt) {
 
 export function apply(ctx, config = {}) {
   const video = new VideoTasks(ctx, config);
-  const libtv = new LibtvTasks(ctx, { ...config, ...(config.libtv || {}) });
   const registrations = new Map();
   ctx.effect(() => () => {
     for (const item of registrations.values()) item.dispose();
@@ -32,10 +30,6 @@ export function apply(ctx, config = {}) {
     if (method.startsWith('video/')) {
       try { return { ok: true, value: await video.handle(method, payload?.args) }; }
       catch (error) { return fail(error.code || 'ads-video/video-failed', String(error.message || 'Video task failed')); }
-    }
-    if (method.startsWith('libtv/')) {
-      try { return { ok: true, value: await libtv.handle(method, payload?.args) }; }
-      catch (error) { return fail(error.code || 'ads-video/libtv-failed', String(error.message || 'LibTV task failed')); }
     }
     if (!['stage', 'model'].includes(method)) return fail('ads-video/not-found', 'Unknown ads-video method');
     try {

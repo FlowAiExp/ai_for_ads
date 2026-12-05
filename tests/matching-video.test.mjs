@@ -9,7 +9,7 @@ import { VideoTasks } from '../dsh-plugin/video-tasks.mjs';
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
-test('C003 and outdoor P002 load their registered PNG assets without deployment or network', async () => {
+test('C003 and P001 load their registered image assets without deployment or network', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'creative-skill-assets-'));
   const skillRoot = fileURLToPath(new URL('../.agents/skills/', import.meta.url));
   const tasks = new VideoTasks({}, { runsRoot: root, skillRoot }, {
@@ -18,17 +18,19 @@ test('C003 and outdoor P002 load their registered PNG assets without deployment 
   });
   try {
     for (const [skill, assetId, label] of [
-      ['ecommerce-hosts', 'Z001-C003-look-image', 'host'],
-      ['ecommerce-locations', 'P002-room-image', 'room']
+      ['ecommerce-hosts', 'Z001-C003-original-image', 'host'],
+      ['ecommerce-locations', 'P001-room-image', 'room']
     ]) {
       const manifest = JSON.parse(await fs.readFile(path.join(skillRoot, skill, 'assets.json'), 'utf8'));
       const asset = await tasks.skillAsset(skill, assetId, root, label, 'reference_image');
-      assert.equal(asset.mediaType, 'image/png');
+      const source = manifest.assets[assetId].file.toLowerCase();
+      const png = source.endsWith('.png');
+      assert.equal(asset.mediaType, png ? 'image/png' : 'image/jpeg');
       assert.equal(asset.bytes, manifest.assets[assetId].bytes);
       assert.equal(asset.sha256, manifest.assets[assetId].sha256);
-      assert.equal(asset.kind, label === 'host' ? 'masked_photo' : undefined);
+      assert.equal(asset.kind, label === 'host' ? 'original' : undefined);
       const saved = await fs.readFile(path.join(root, asset.file));
-      assert.equal(saved.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+      assert.equal(saved.subarray(0, png ? 8 : 3).toString('hex'), png ? '89504e470d0a1a0a' : 'ffd8ff');
       assert.equal(hash(saved), manifest.assets[assetId].sha256);
     }
   } finally { await fs.rm(root, { recursive: true, force: true }); }
@@ -78,7 +80,7 @@ test('matching references survive upload, prepare and actual provider request as
   try {
     await f.upload('product-01'); await f.upload('matching-01');
     const state = await f.tasks.prepare(f.request);
-    assert.deepEqual(state.assets.map(x => x.assetId), ['P001-room-image', 'product-01', 'matching-01']);
+    assert.deepEqual(state.assets.map(x => x.assetId), ['product-01', 'P001-room-image', 'matching-01']);
     assert.equal(state.assets[2].description, f.request.matching[0].说明);
     assert.equal(state.assets[2].label, 'matching');
     assert.equal((await f.tasks.prepare(f.request)).requestHash, state.requestHash);
@@ -89,7 +91,7 @@ test('matching references survive upload, prepare and actual provider request as
       submitted++;
       assert.equal(method, 'POST');
       assert.deepEqual(body.content.filter(x => x.type === 'image_url').map(x => x.image_url.url),
-        ['P001-room-image', 'product-01', 'matching-01'].map(id => `https://invalid.example/${id}`));
+        ['product-01', 'P001-room-image', 'matching-01'].map(id => `https://invalid.example/${id}`));
       assert.match(body.content.at(-1).text, /Image 3 is the matching object/);
       return { id: 'test-task' };
     };

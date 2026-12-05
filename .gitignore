@@ -14,3 +14,6 @@ cases/*
 .agents/skills/**/*.mp3
 
 dsh-plugin/node_modules/
+connectors/*/node_modules/
+
+converted-jpg/

@@ -43,7 +43,6 @@ class LabelTests(unittest.TestCase):
     def test_every_declared_asset_kind_maps_to_a_stable_media_name(self):
         cases = {
             'Z001-C001-look-image': 'host',
-            'Z001-C002-lineart-image': 'host',
             'Z001-C002-original-image': 'host',
             'Z001-voice-audio': 'voice',
             'P002-room-image': 'room',

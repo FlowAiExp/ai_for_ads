@@ -10,56 +10,39 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class VideoModelsTests(unittest.TestCase):
-    def test_profiles_fix_magi_resolution_and_keep_seedance_range(self):
-        magi = profile_for(ROOT, "magi-2-libtv")
-        self.assertEqual(magi.provider, "libtv")
-        self.assertEqual(magi.settings({"ratio": "16:9", "duration": 5, "resolution": "720p"})["resolution"], "1080p")
-        with self.assertRaises(DshError):
-            magi.settings({"ratio": "16:9", "duration": 3, "resolution": "1080p"})
+    def test_profiles_keep_seedance_range_and_yy_profile(self):
         seed = profile_for(ROOT, "seedance-fast-ark")
         self.assertEqual(seed.settings({"ratio": "16:9", "duration": 5, "resolution": "480p"})["resolution"], "480p")
+        yy = profile_for(ROOT, "seedance-2.5-yy")
+        self.assertEqual(yy.provider, "yy")
+        self.assertEqual(yy.settings({"ratio": "9:16", "duration": 15, "resolution": "720p"})["resolution"], "720p")
+        with self.assertRaises(DshError):
+            yy.settings({"ratio": "3:4", "duration": 15, "resolution": "720p"})
 
     def test_profile_can_resolve_from_provider_and_model(self):
-        profile = resolve_profile(ROOT, {"provider": "libtv", "model": "magi-2"})
-        self.assertEqual(profile.name, "magi-2-libtv")
+        profile = resolve_profile(ROOT, {"provider": "yy", "model": "seedance-2.5"})
+        self.assertEqual(profile.name, "seedance-2.5-yy")
         self.assertEqual(resolve_profile(ROOT, {}).name, "seedance-fast-ark")
 
-    def test_reference_tokens_are_provider_specific(self):
-        seed = profile_for(ROOT, "seedance-fast-ark")
-        magi = profile_for(ROOT, "magi-2-libtv")
+    def test_reference_tokens_are_numbered(self):
         item = {"assetId": "product-01", "medium": "图片", "number": 1}
-        self.assertEqual(reference_token(seed, item), "图片1")
-        self.assertEqual(reference_token(magi, item, {"product-01": "i-abc"}), "{{Node i-abc}}")
-        with self.assertRaises(DshError):
-            reference_token(magi, item, {})
+        self.assertEqual(reference_token(None, item), "图片1")
 
     def test_common_04_is_outside_prompt_sets(self):
         import run_pipeline as pipeline
         self.assertTrue(pipeline.COMMON_FINAL_PROMPT.is_file())
-        for name in ("vip_20261201", "lean_20261201"):
+        text = pipeline.COMMON_FINAL_PROMPT.read_text(encoding="utf-8")
+        self.assertNotIn("# 生成任务", text)
+        self.assertIn("# 本次参考素材", text)
+        self.assertIn("{参考素材清单}", text)
+        for heading in ("# 影片执行", "# 主播", "# 声音", "# 场地", "# 商品"):
+            self.assertNotIn(heading, text)
+        for name in ("vip/v20261201", "lean/v20261201"):
             directory = pipeline.resolve_prompt_set(name)
             self.assertFalse((directory / "04_视频生成用户提示词.md").exists())
 
 
 
-    def test_node_style_renders_placeholders_instead_of_image_numbers(self):
-        from video_stage import render_user_prompt
-        from video_models import profile_for
-        template = "# 本次参考素材\n\n{参考素材清单}\n\n主播参考：{主播参考说明}"
-        assets = [
-            {"assetId": "host-1", "label": "host", "role": "reference_image"},
-            {"assetId": "room-1", "label": "room", "role": "reference_image"},
-        ]
-        prompt, references = render_user_prompt(
-            template, assets, ["product-01"], profile=profile_for(ROOT, "magi-2-libtv"),
-            node_ids={"host-1": "i-host", "room-1": "i-room", "product-01": "i-product"})
-        self.assertIn("- {{Node i-host}}：主播身份与基础造型参考", prompt)
-        self.assertIn("- {{Node i-product}}：商品参考", prompt)
-        self.assertIn("主播参考为{{Node i-host}}", prompt)
-        self.assertNotIn("图片1", prompt)
-        self.assertEqual([item["assetId"] for item in references], ["host-1", "room-1", "product-01"])
-        with self.assertRaises(DshError):
-            render_user_prompt(template, assets, ["product-01"], profile=profile_for(ROOT, "magi-2-libtv"))
 
 
 if __name__ == "__main__":

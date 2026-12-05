@@ -1,0 +1,24 @@
+# Playwright MCP — configuration-only bundle.
+#
+# Inserts the built-in MCP client with a stdio server. The server itself is
+# @playwright/mcp 0.0.86 installed in this directory (Node >= 20 required, so
+# it runs on the Desktop app's bundled Node 24 by starting the Electron binary
+# with ELECTRON_RUN_AS_NODE=1).
+#
+# Change the flags in `args` to taste: --headless (default: headed),
+# --isolated (in-memory browser profile), --browser chrome (use your Chrome
+# install instead of the bundled Chromium), --caps vision,pdf,devtools.
+- insert:
+    - id: playwright-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: playwright
+        transport: stdio
+        command: '/Applications/DeepSeek Harness.app/Contents/MacOS/DeepSeek Harness'
+        args:
+          - '/Users/montxiao/ai_for_ads/connectors/playwright-mcp/node_modules/@playwright/mcp/cli.js'
+          - '--headless'
+          - '--isolated'
+        env:
+          ELECTRON_RUN_AS_NODE: '1'
+        failOnStartupError: true

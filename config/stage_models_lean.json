@@ -7,7 +7,7 @@
   "step1": {
     "provider": "volcengine-ark",
     "model": "doubao-seed-2-1-pro-260915",
-    "reasoning_effort": "high"
+    "reasoning_effort": "medium"
   },
   "step2": {
     "provider": "volcengine-ark",
@@ -17,7 +17,7 @@
   "review": {
     "provider": "volcengine-ark",
     "model": "deepseek-v4-1-flash-261017",
-    "reasoning_effort": "low"
+    "reasoning_effort": "off"
   },
   "step4": {
     "provider": "volcengine-ark",

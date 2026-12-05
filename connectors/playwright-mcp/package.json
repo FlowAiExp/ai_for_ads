@@ -1,0 +1,14 @@
+{
+  "name": "@local/playwright-mcp",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "@playwright/mcp": "0.0.86"
+  }
+}

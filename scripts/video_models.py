@@ -96,10 +96,5 @@ def resolve_profile(root: Path, config: dict) -> VideoProfile:
 
 
 def reference_token(profile: VideoProfile | None, item: dict, node_ids: dict[str, str] | None = None) -> str:
-    """Return the provider's reference token for one abstract reference."""
-    if profile is not None and profile.reference_style == "node":
-        node_id = (node_ids or {}).get(item.get("assetId"))
-        if not node_id:
-            raise DshError(f"LibTV profile needs a node id for {item.get('assetId')}")
-        return "{{Node " + node_id + "}}"
+    """Return the provider's reference token; current routes use 图片N/音频N."""
     return f"{item['medium']}{item['number']}"

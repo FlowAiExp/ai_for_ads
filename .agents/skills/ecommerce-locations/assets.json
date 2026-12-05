@@ -2,16 +2,16 @@
   "schema_version": 2,
   "assets": {
     "P001-room-image": {
-      "file": "references/home/wood-courtyard-living-room/美式大客厅-2K.png",
-      "sha256": "9200a4929716a0c17eb40046442ffe588ab6d8d74d003d2b2404c0b05f904178",
-      "bytes": 19181258,
-      "tos_key": "ai-for-ads/assets/9200a4929716a0c17eb40046442ffe588ab6d8d74d003d2b2404c0b05f904178/03.png"
+      "file": "references/home/wood-courtyard-living-room/美式大客厅-2K.jpg",
+      "sha256": "ef0bffdea389e7c9de760624a045107e8c3e28744ea90227a82c156b15f41ba3",
+      "bytes": 2730885,
+      "tos_key": "ai-for-ads/assets/ef0bffdea389e7c9de760624a045107e8c3e28744ea90227a82c156b15f41ba3/_-2K.jpg"
     },
     "P002-room-image": {
-      "file": "references/outdoor/lakeside-wooden-dock/湖边木栈桥_2K.png",
-      "sha256": "78fdb07623c5fe28967ac9f2ce2570ec1577aa2f33b488fdbd4ea8a07e575426",
-      "bytes": 8248890,
-      "tos_key": "ai-for-ads/assets/78fdb07623c5fe28967ac9f2ce2570ec1577aa2f33b488fdbd4ea8a07e575426/room.png"
+      "file": "references/outdoor/lakeside-wooden-dock/湖边木栈桥_4K.jpg",
+      "sha256": "01ba6366413a43a688bf5db4b9d418ee1ac5010793e7aee2eeab4c6ebb4fd706",
+      "bytes": 5827550,
+      "tos_key": "ai-for-ads/assets/01ba6366413a43a688bf5db4b9d418ee1ac5010793e7aee2eeab4c6ebb4fd706/room.jpg"
     }
   }
 }

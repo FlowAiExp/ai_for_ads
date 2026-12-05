@@ -1,0 +1,26 @@
+{
+  "name": "@local/file-menu",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "File-tree context actions: copy a file name and rename a file in place",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

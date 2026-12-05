@@ -1,0 +1,3 @@
+- insert:
+    - id: file-menu
+      name: '@local/file-menu'

@@ -1,0 +1,15 @@
+{
+  "primary_family": "seedance-2.5",
+  "fallback_families": [
+    "magi-2",
+    "seedance-2.0"
+  ],
+  "price_min": 1.0,
+  "price_max": 5.0,
+  "primary_min_prompt_chars": 10000,
+  "fallback_min_prompt_chars": 10000,
+  "min_images": 1,
+  "min_videos": 1,
+  "min_audios": 1,
+  "max_errors": 3
+}

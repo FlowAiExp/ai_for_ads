@@ -17,8 +17,7 @@
     "index.mjs",
     "cordis.patch.yml",
     "video-tasks.mjs",
-    "mask-faces.py",
-    "libtv-tasks.mjs"
+    "mask-faces.py"
   ],
   "dependencies": {
     "@modelcontextprotocol/client": "2.2.0"

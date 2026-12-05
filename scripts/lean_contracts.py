@@ -10,7 +10,7 @@ from production import effective_production
 
 
 WRITER_KEYS = {"状态", "制作参数调整", "本片设定", "本片展示搭配", "镜头", "创作资产补充建议"}
-SETTING_KEYS = {"商品与版本", "人物与造型", "场地与光线", "全片保持", "客户要求落点"}
+SETTING_KEYS = {"商品与版本", "人物与造型", "场地与光线", "全片保持", "客户要求落点", "配时预算"}
 SHOT_KEYS = {"镜号", "开始秒", "结束秒", "作用", "画面", "口播", "其他声画", "拍摄", "接续"}
 SPEECH_KEYS = {"文本", "开始秒", "结束秒", "声画方式"}
 SUGGESTION_KEYS = {"补充编号", "类别", "名称", "内容要求", "沿用依据与限制", "关联镜号"}
@@ -112,6 +112,16 @@ def validate_lean_step2(value, production):
     ordered_shots(shots, effective["视频时长"])
     if effective["剪辑方式"] == "一镜到底" and len(shots) != 1:
         raise DshError("一镜到底只能有一镜")
+    budget = setting["配时预算"]
+    fields(budget, {"准备步骤镜号", "客户结果窗口"}, "本片设定.配时预算")
+    prep = budget["准备步骤镜号"]
+    references(prep, len(shots), "本片设定.配时预算.准备步骤镜号")
+    prep_seconds = sum(shots[number - 1]["结束秒"] - shots[number - 1]["开始秒"] for number in prep)
+    if prep_seconds > effective["视频时长"] * 0.25 + 1e-8:
+        raise DshError("Lean 准备步骤累计超过片长四分之一")
+    windows = budget["客户结果窗口"]
+    if not isinstance(windows, list):
+        raise DshError("本片设定.配时预算.客户结果窗口须为数组")
     requirements = setting["客户要求落点"]
     if not isinstance(requirements, list):
         raise DshError("客户要求落点须为数组")
@@ -121,6 +131,19 @@ def validate_lean_step2(value, production):
         references(item["镜号"], len(shots), "客户要求落点.镜号")
         if not item["镜号"]:
             raise DshError("客户要求必须指向至少一个镜头")
+    requirement_texts = {item["要求"] for item in requirements}
+    if requirements and not windows:
+        raise DshError("Lean 客户结果窗口不能为空")
+    for number, window in enumerate(windows, 1):
+        fields(window, {"要求", "镜号", "开始秒", "结束秒"}, f"客户结果窗口{number}")
+        nonempty(window["要求"], f"客户结果窗口{number}.要求")
+        if window["要求"] not in requirement_texts:
+            raise DshError(f"客户结果窗口{number}须对应客户要求落点")
+        references([window["镜号"]], len(shots), f"客户结果窗口{number}.镜号")
+        shot = shots[window["镜号"] - 1]
+        interval(window, f"客户结果窗口{number}", shot["开始秒"], shot["结束秒"])
+        if window["镜号"] in prep:
+            raise DshError(f"客户结果窗口{number}不能落在准备步骤镜头")
     suggestions(value["创作资产补充建议"], len(shots))
 
     spoken = []

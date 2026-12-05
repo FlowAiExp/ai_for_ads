@@ -73,7 +73,7 @@ def load_chain(path: Path, name: str = "") -> dict:
             data = json.loads(file.read_text(encoding="utf-8"))
         except ValueError as exc:
             raise DshError(f"Prompt set {name or path.name} has an unreadable {CHAIN_FILE}: {exc}")
-    if not isinstance(data, dict) or set(data) - {"stages", "review"}:
+    if not isinstance(data, dict) or set(data) - {"stages", "review", "mode"}:
         raise DshError(f"{CHAIN_FILE} accepts only stages and review")
     stages, review = data.get("stages"), data.get("review", [])
     if (not isinstance(stages, list) or not stages or any(not isinstance(item, str) for item in stages)
@@ -91,10 +91,17 @@ def load_chain(path: Path, name: str = "") -> dict:
 
 
 def resolve_prompt_set(name: str) -> Path:
-    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", name):
         raise DshError("Invalid prompt set name")
-    path = (PROMPT_ROOT / name).resolve()
-    if path.parent != PROMPT_ROOT.resolve() or not path.is_dir():
+    aliases = {"vip_20261201": "vip/v20261201", "lean_20261201": "lean/v20261201"}
+    name = aliases.get(name, name)
+    path = None
+    for base in (PROMPT_ROOT, PROMPT_ROOT / "anchor"):
+        candidate = (base / name).resolve()
+        if base.resolve() in candidate.parents and candidate.is_dir():
+            path = candidate
+            break
+    if path is None:
         raise DshError("Unknown prompt set: " + name)
     chain = load_chain(path, name)
     required = [PE_NAMES[stage] for stage in chain["stages"]]
@@ -893,6 +900,7 @@ def main(argv=None):
     prepare.add_argument("--user-prompt-file", type=Path, default=None, help="Override step_final user prompt; default uses prompts/common")
     prepare.add_argument("--matching-assets", type=Path, help="Optional JSON manifest of supplemental matching images linked to step4 suggestions")
     prepare.add_argument("--reselect", action="store_true", help="Explicitly replace a prepared step_final selection that has not been submitted")
+    prepare.add_argument("--model", help="Explicit YY model id; overrides the default-model policy")
     reconcile = commands.add_parser("reconcile", help="Explicitly bind an already-created video task after console verification; never generate")
     reconcile.add_argument("run_id")
     reconcile.add_argument("stage", choices=["step_final"])
@@ -1028,7 +1036,8 @@ def main(argv=None):
             require_previous(state, "step_final")
             prompt_file = args.user_prompt_file or COMMON_FINAL_PROMPT
             prepare_video(client, ROOT, run_dir, state, args.product_index,
-                          prompt_file.resolve(strict=True), save_json, args.matching_assets, reselect=args.reselect)
+                          prompt_file.resolve(strict=True), save_json, args.matching_assets,
+                          reselect=args.reselect, model_id=args.model)
             return
         if args.command == "reconcile":
             require_previous(state, "step_final")

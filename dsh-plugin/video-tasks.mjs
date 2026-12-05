@@ -285,17 +285,20 @@ export class VideoTasks {
         const state = await readJSON(stateFile); requireValue(state.requestHash === requestHash, 'Attempt already prepared with different inputs');
         return this.view(state);
       }
-      const assets = [];
-      for (const item of args.creativeAssets) assets.push(await this.skillAsset(item.skill, item.assetId, dir, item.label, item.role));
+      const creative = [];
+      for (const item of args.creativeAssets) creative.push({ ...(await this.skillAsset(item.skill, item.assetId, dir, item.label, item.role)), label: item.label, role: item.role });
+      const assets = creative.filter(x => x.label === 'host');
       for (const id of args.products) {
         const asset = await readJSON(path.join(dir, 'inputs', `${id}.json`));
         requireValue(sha(await fs.readFile(path.join(dir, asset.file))) === asset.sha256, 'Product snapshot checksum mismatch'); assets.push(asset);
       }
+      assets.push(...creative.filter(x => x.label === 'room'));
       for (const item of matching) {
         const asset = await readJSON(path.join(dir, 'inputs', `${item.assetId}.json`));
         requireValue(sha(await fs.readFile(path.join(dir, asset.file))) === asset.sha256, 'Matching snapshot checksum mismatch');
         assets.push({ ...asset, label: 'matching', description: item.说明 });
       }
+      assets.push(...creative.filter(x => x.role !== 'reference_image'));
       const text = `【完整导演稿；本片创作依据】\n\n${args.director}\n\n【本次用户生成要求】\n\n${args.userPrompt}`;
       await fs.writeFile(path.join(dir, 'system.md'), args.director, { mode: 0o600 });
       await fs.writeFile(path.join(dir, 'user-prompt.txt'), args.userPrompt, { mode: 0o600 });
