@@ -1,6 +1,6 @@
 # 阿里云 ECS 部署指南（DSH 本机常驻 + FastAPI Web 服务）
 
-本文档说明如何将 `ai_for_ads` 部署到 Linux 阿里云 ECS 服务器。
+本文档说明如何将 `ai_for_ads` 部署到 Linux 阿里云 ECS 服务器。当前线上机器的 IP、密钥和已占用端口见 [服务器与 SSH 连接信息](server.md)。
 
 ## 整体架构
 
@@ -53,7 +53,7 @@ TOS_SECRET_ACCESS_KEY=你的TOS_SK
 YINGYUE_API_KEY=你的影跃YY_Key
 ```
 
-配置 DSH 的 `volcengine-ark` provider（若首次安装，可通过 `dsh` 配置文件或临时 SSH 端口转发 `ssh -L 63646:127.0.0.1:63646 root@你的ECS_IP` 打开本机浏览器配置 provider 并获取 Remote Connection 登录 token）。
+配置 DSH 的 `volcengine-ark` provider（若首次安装，可通过 `dsh` 配置文件或临时 SSH 端口转发 `ssh -L 63646:127.0.0.1:63646 root@8.138.40.105` 打开本机浏览器配置 provider 并获取 Remote Connection 登录 token；登录方式见 [服务器与 SSH 连接信息](server.md)）。
 
 注册并启动 `systemd` 服务：
 

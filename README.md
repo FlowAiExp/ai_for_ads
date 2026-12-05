@@ -52,4 +52,4 @@ python3 -B scripts/easy_video.py collect --run-id <easy-run-id>
 - `scripts/contracts.py` 与 `scripts/lean_contracts.py` 只做离线检查。PE 返回“不正常”、非 JSON 或缺字段时保留原文，继续交给下游；同一 run 的每个文本阶段只提交一次，`--retry` 也不能重提，重做须新建 run。step3 只审修一次，超时用 `collect` 查询。搭配内容问题记入 `reports/content-issues.log`，可识别的部分继续使用。文件、会话、参数快照和视频素材仍做运行检查，故障不会触发 PE 重跑。
 - 主播模式锁定页面选定的时长、清晰度、画幅、语音语言；音频和主播出镜固定为“是”。其余设置缺省时补默认值，客户要求修改且编剧采用后写入 `制作参数调整`。新 run 记录 `production_rules=anchor-four-v1`，没有该标记的旧 run 仍按十项规则校验。
 
-更多细节见 [架构](docs/architecture.md)、[运行指南](docs/runbook.md)、[展示搭配](docs/matching.md)、[网页服务契约草案](docs/web-service-contract.md) 和 [项目文件盘点](docs/project-inventory.md)。
+更多细节见 [架构](docs/architecture.md)、[运行指南](docs/runbook.md)、[展示搭配](docs/matching.md)、[网页服务契约草案](docs/web-service-contract.md)、[项目文件盘点](docs/project-inventory.md) 和 [服务器与 SSH 连接信息](docs/server.md)。
