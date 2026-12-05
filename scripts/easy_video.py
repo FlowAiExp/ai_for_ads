@@ -13,6 +13,7 @@ import json
 import re
 import shutil
 import uuid
+from functools import wraps
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -41,8 +42,7 @@ def _read_json(path: Path):
 
 
 def _write_json(path: Path, value) -> None:
-    Path(path).parent.mkdir(parents=True, exist_ok=True)
-    Path(path).write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    yy_video._write_json(Path(path), value)
 
 
 def _image_format(path: Path) -> str:
@@ -155,7 +155,7 @@ def render_easy_prompt(user_prompt: str, product_count: int, matching) -> str:
 def init_run(input_path: Path, images, matching=(), run_id=None, runs_root=RUNS_ROOT) -> Path:
     original = validate_input(_read_json(input_path))
     product_paths, matching_rows = validate_images(images, matching)
-    run_id = run_id or "easy-" + uuid.uuid4().hex[:16]
+    run_id = yy_video._safe_name(run_id or "easy-" + uuid.uuid4().hex[:16], "run id")
     run_dir = Path(runs_root) / run_id
     if run_dir.exists():
         raise EasyError("Run already exists: " + str(run_dir))
@@ -195,12 +195,24 @@ def _settings(original: dict) -> dict:
     return {"duration": params["视频时长"], "ratio": params["画幅"], "resolution": params["清晰度"]}
 
 
+def _locked_run(function):
+    @wraps(function)
+    def locked(run_dir, *args, **kwargs):
+        with yy_video.file_lock(Path(run_dir) / ".lock"):
+            return function(run_dir, *args, **kwargs)
+    return locked
+
+
+@_locked_run
 def prepare(run_dir: Path, root: Path = ROOT) -> dict:
     run_dir = Path(run_dir)
     state = _state(run_dir)
     original = _read_json(run_dir / "input.json")
-    if state.get("steps", {}).get("step_final", {}).get("status") == "prepared":
-        return state["steps"]["step_final"]
+    previous = state.get("steps", {}).get("step_final")
+    if previous:
+        if previous.get("status") == "prepared":
+            return previous
+        raise EasyError("已有视频任务，使用 status/collect 查询；重做请新建 run")
     config = yy_video.load_config(Path(root))
     spec = yy_video.resolve_model(config, "seedance-2.5")
     settings = _settings(original)
@@ -213,7 +225,7 @@ def prepare(run_dir: Path, root: Path = ROOT) -> dict:
     body = yy_video.build_body(spec, prompt, settings["duration"], settings["ratio"],
                                settings["resolution"], images=image_paths, tos=tos)
     attempt_id = "step_final-yy-" + uuid.uuid4().hex[:12]
-    yy_video.prepare_attempt(Path(root), state["run_id"], attempt_id, spec, prompt, body)
+    yy_video.prepare_attempt(Path(root), state["run_id"], attempt_id, spec, prompt, body, runs_root=run_dir.parent)
     step = {"status": "prepared", "attempt": f"attempts/{attempt_id}", "provider": "yy",
             "model_key": spec.key, "model_id": spec.model_id, "quoted_cost_yuan": spec.price_yuan}
     state.setdefault("steps", {})["step_final"] = step
@@ -228,6 +240,7 @@ def _client(root: Path = ROOT):
     return yy_video.YYClient(config["base_url"], key)
 
 
+@_locked_run
 def submit(run_dir: Path, root: Path = ROOT) -> dict:
     run_dir = Path(run_dir)
     state = _state(run_dir)
@@ -235,7 +248,11 @@ def submit(run_dir: Path, root: Path = ROOT) -> dict:
     if step.get("status") != "prepared":
         raise EasyError("先运行 prepare，再提交")
     attempt_id = Path(step["attempt"]).name
-    task = yy_video.submit_attempt(_client(Path(root)), Path(root), state["run_id"], attempt_id)
+    client = _client(Path(root))
+    step["status"] = "submission-unknown"
+    state["status"] = "submission-unknown"
+    _write_json(run_dir / "state.json", state)
+    task = yy_video.submit_attempt(client, Path(root), state["run_id"], attempt_id, runs_root=run_dir.parent)
     step["status"] = task.get("status", "queued")
     step["task_id"] = task.get("id")
     state["status"] = "submitted"
@@ -243,24 +260,26 @@ def submit(run_dir: Path, root: Path = ROOT) -> dict:
     return task
 
 
+@_locked_run
 def status(run_dir: Path, root: Path = ROOT) -> dict:
     run_dir = Path(run_dir)
     state = _state(run_dir)
     step = state["steps"]["step_final"]
     attempt_id = Path(step["attempt"]).name
-    current = yy_video.status_attempt(_client(Path(root)), Path(root), state["run_id"], attempt_id)
+    current = yy_video.status_attempt(_client(Path(root)), Path(root), state["run_id"], attempt_id, runs_root=run_dir.parent)
     step["status"] = current.get("status", step.get("status"))
     step["task_id"] = current.get("id", step.get("task_id"))
     _write_json(run_dir / "state.json", state)
     return current
 
 
+@_locked_run
 def collect(run_dir: Path, root: Path = ROOT) -> dict:
     run_dir = Path(run_dir)
     state = _state(run_dir)
     step = state["steps"]["step_final"]
     attempt_id = Path(step["attempt"]).name
-    result = yy_video.collect_attempt(_client(Path(root)), Path(root), state["run_id"], attempt_id)
+    result = yy_video.collect_attempt(_client(Path(root)), Path(root), state["run_id"], attempt_id, runs_root=run_dir.parent)
     step["status"] = "completed"
     step["task_id"] = result.get("task_id", step.get("task_id"))
     step["result"] = str((run_dir / step["attempt"] / "yy" / "result.json").relative_to(run_dir))
@@ -270,7 +289,7 @@ def collect(run_dir: Path, root: Path = ROOT) -> dict:
 
 
 def _run_dir(runs_root: Path, run_id: str) -> Path:
-    return Path(runs_root) / run_id
+    return Path(runs_root) / yy_video._safe_name(run_id, "run id")
 
 
 def main(argv=None) -> int:

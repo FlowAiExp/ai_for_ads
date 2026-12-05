@@ -16,6 +16,8 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import fcntl
+from contextlib import contextmanager
 import io
 import json
 import mimetypes
@@ -546,13 +548,29 @@ def _safe_name(value: str, label: str) -> str:
     return value
 
 
-def attempt_dir(root: Path, run_id: str, attempt_id: str) -> Path:
-    return root / "runs" / _safe_name(run_id, "run id") / "attempts" / _safe_name(attempt_id, "attempt id") / "yy"
+def attempt_dir(root: Path, run_id: str, attempt_id: str, runs_root=None) -> Path:
+    base = Path(runs_root) if runs_root is not None else Path(root) / "runs"
+    return base / _safe_name(run_id, "run id") / "attempts" / _safe_name(attempt_id, "attempt id") / "yy"
+
+
+@contextmanager
+def file_lock(path: Path):
+    with path.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise YYError("任务正由其他进程处理，请稍后查询") from None
+        try:
+            yield
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
 
 
 def _write_json(path: Path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temp = path.with_name(path.name + ".tmp-" + uuid.uuid4().hex)
+    temp.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temp, path)
 
 
 def request_hash(body: dict) -> str:
@@ -561,8 +579,8 @@ def request_hash(body: dict) -> str:
 
 
 def prepare_attempt(root: Path, run_id: str, attempt_id: str, spec: ModelSpec,
-                    prompt: str, body: dict):
-    directory = attempt_dir(root, run_id, attempt_id)
+                    prompt: str, body: dict, runs_root=None):
+    directory = attempt_dir(root, run_id, attempt_id, runs_root)
     directory.mkdir(parents=True, exist_ok=True)
     request_path = directory / "request.json"
     if request_path.is_file():
@@ -710,38 +728,50 @@ class YYClient:
         return {"file": str(target), "bytes": total, "sha256": digest.hexdigest()}
 
 
-def load_attempt(root: Path, run_id: str, attempt_id: str):
-    directory = attempt_dir(root, run_id, attempt_id)
+def load_attempt(root: Path, run_id: str, attempt_id: str, runs_root=None):
+    directory = attempt_dir(root, run_id, attempt_id, runs_root)
     path = directory / "request.json"
     if not path.is_file():
         raise YYError("No YY request for this run/attempt; run prepare first")
     return _read_json(path)
 
 
-def submit_attempt(client: YYClient, root: Path, run_id: str, attempt_id: str):
-    directory = attempt_dir(root, run_id, attempt_id)
-    request_value = load_attempt(root, run_id, attempt_id)
-    task_path = directory / "task.json"
-    if task_path.is_file():
-        task = _read_json(task_path)
-        if task.get("id"):
-            return task
-    try:
-        reply = client.create(request_value["request"], request_value["idempotency_key"])
-    except YYError as exc:
-        _write_json(directory / "submit-error.json", {"status": "submission-unknown", "error": str(exc),
-                                                       "idempotency_key": request_value["idempotency_key"]})
-        raise
-    if not isinstance(reply, dict) or not reply.get("id"):
-        raise YYError("YY create response has no task id")
-    task = {**reply, "status": reply.get("status", "queued"), "submitted_at": int(time.time())}
-    _write_json(task_path, task)
-    (directory / "submit-result.json").write_text(json.dumps(reply, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return task
+def definite_submit_rejection(exc: YYError) -> bool:
+    # A timeout or conflict may refer to a request the provider already accepted.
+    return exc.status is not None and 400 <= exc.status < 500 and exc.status not in {408, 409}
 
 
-def status_attempt(client: YYClient, root: Path, run_id: str, attempt_id: str):
-    directory = attempt_dir(root, run_id, attempt_id)
+def submit_attempt(client: YYClient, root: Path, run_id: str, attempt_id: str, runs_root=None):
+    directory = attempt_dir(root, run_id, attempt_id, runs_root)
+    request_value = load_attempt(root, run_id, attempt_id, runs_root)
+    with file_lock(directory / ".submit.lock"):
+        task_path = directory / "task.json"
+        if task_path.is_file():
+            task = _read_json(task_path)
+            if task.get("id"):
+                return task
+        marker = directory / "submission.json"
+        if marker.is_file() or (directory / "submit-error.json").is_file():
+            raise YYError("本次请求已有提交记录；结果不明时先核对原任务，不能重新提交")
+        _write_json(marker, {"status": "submission-unknown",
+                             "idempotency_key": request_value["idempotency_key"]})
+        try:
+            reply = client.create(request_value["request"], request_value["idempotency_key"])
+        except YYError as exc:
+            definite = definite_submit_rejection(exc)
+            _write_json(directory / "submit-error.json", {"status": "failed" if definite else "submission-unknown",
+                "error": str(exc), "idempotency_key": request_value["idempotency_key"]})
+            raise
+        if not isinstance(reply, dict) or not reply.get("id"):
+            raise YYError("YY create response has no task id; inspect this submission before continuing")
+        task = {**reply, "status": reply.get("status", "queued"), "submitted_at": int(time.time())}
+        _write_json(task_path, task)
+        _write_json(directory / "submit-result.json", reply)
+        return task
+
+
+def status_attempt(client: YYClient, root: Path, run_id: str, attempt_id: str, runs_root=None):
+    directory = attempt_dir(root, run_id, attempt_id, runs_root)
     task_path = directory / "task.json"
     if not task_path.is_file():
         raise YYError("No YY task for this run/attempt; submit first")
@@ -754,14 +784,14 @@ def status_attempt(client: YYClient, root: Path, run_id: str, attempt_id: str):
     return current
 
 
-def collect_attempt(client: YYClient, root: Path, run_id: str, attempt_id: str):
-    directory = attempt_dir(root, run_id, attempt_id)
+def collect_attempt(client: YYClient, root: Path, run_id: str, attempt_id: str, runs_root=None):
+    directory = attempt_dir(root, run_id, attempt_id, runs_root)
     result_path = directory / "result.json"
     if result_path.is_file():
         result = _read_json(result_path)
         if result.get("status") == "completed":
             return result
-    current = status_attempt(client, root, run_id, attempt_id)
+    current = status_attempt(client, root, run_id, attempt_id, runs_root)
     if current.get("status") not in {"completed", "succeeded"}:
         raise YYError("YY task is not complete; use status and try collect later")
     target = directory / "video.mp4"

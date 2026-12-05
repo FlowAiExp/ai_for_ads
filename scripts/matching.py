@@ -68,6 +68,60 @@ def used_matching_ids(writer):
     return result
 
 
+def runtime_matching_rows(writer, available_ids):
+    """Read usable reference metadata without imposing the offline PE schema."""
+    rows = writer.get("本片展示搭配", []) if isinstance(writer, dict) else []
+    issues, result = [], []
+    if not isinstance(rows, list):
+        return [], ["搭配交接不是列表，未采用其中的参考图；完整导演稿仍保留"]
+    for number, source in enumerate(rows, 1):
+        label = f"搭配交接第{number}项"
+        if not isinstance(source, dict):
+            issues.append(label + "不是对象，已跳过")
+            continue
+        row = {}
+        for key in ("对象", "使用关系", "初始状态", "变化安排"):
+            if key not in source:
+                issues.append(label + "缺少" + key + "，未补写该字段")
+            value = source.get(key, "")
+            if not isinstance(value, str):
+                issues.append(label + "的" + key + "不是文本，未采用该字段")
+                value = ""
+            row[key] = value
+        for key in ("参考素材", "保持要求"):
+            value = source.get(key, [])
+            if isinstance(value, str):
+                value = [value] if value.strip() else []
+                issues.append(label + "的" + key + "已按一条文本读取")
+            if not isinstance(value, list):
+                issues.append(label + "的" + key + "无法读取，已跳过")
+                value = []
+            row[key] = []
+            for item in value:
+                if not isinstance(item, str) or not item.strip():
+                    issues.append(label + "的" + key + "有非文本条目，已跳过")
+                    continue
+                if key == "参考素材" and item not in available_ids:
+                    issues.append(label + "引用了本次未提供的素材 " + item + "，已跳过")
+                    continue
+                row[key].append(item)
+        result.append(row)
+    return result, issues
+
+
+def record_content_issues(run_dir, state, issues):
+    if not issues:
+        return
+    existing = state.setdefault("content_issues", [])
+    new = [issue for issue in dict.fromkeys(issues) if issue not in existing]
+    if new:
+        existing.extend(new)
+        report = run_dir / "reports" / "content-issues.log"
+        report.parent.mkdir(parents=True, exist_ok=True)
+        with report.open("a", encoding="utf-8") as stream:
+            stream.write("\n".join(new) + "\n")
+
+
 def checked_matching_files(run_dir, state):
     """Verify run-owned content and the adopted stage-step0 matching mapping."""
     root = run_dir.resolve(strict=True)

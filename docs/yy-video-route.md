@@ -1,6 +1,6 @@
 # YY（影跃）视频生成路线
 
-本文记录 `scripts/yy_video.py` 的正确调用方式，以及本次实际跑通的素材、提示词和恢复规则。目标不是描述某次临时测试，而是让下一次从正式 run 的正常路径直接复现。
+本文记录 `scripts/yy_video.py` 的调用方式、素材、提示词和恢复规则。下方价格、状态与默认 variant 是仓库同步时的快照；实际选择以当前 `config/yy/models.json` 和 `config/yy/policy.json` 为准。
 
 ## 1. 适用范围
 
@@ -55,7 +55,7 @@ python3 -B scripts/sync_yy_models.py --dry-run
 
 切换顺序：Seedance 2.5 可选模型（按价格升序）→ MAGI 2 最便宜可选模型 → Seedance 2.0 最便宜可选模型。每个回退家族只取最便宜的一个，因此 3 个候选与 3 次错误预算对齐。所有候选的提示词上限都要求 ≥10,000，实际提交仍按各模型自己的上限校验。显式指定模型时只使用该模型，不自动切换。
 
-`scripts/yy_router.py` 从已 prepared 的 step_final 读取 prompt 和参考 URL，逐个模型建新 attempt、提交、轮询；最多 3 次错误。达到上限后写 `reports/model-errors.log` 并暂停请求，`state.json` 保持 `generation_status=queued`，任务管理不展示错误日志，只显示“排队生成中”。
+`scripts/yy_router.py` 从已 prepared 的 step_final 读取 prompt 和参考 URL，逐个模型建新 attempt、提交、轮询；仅在明确失败后切换，最多 3 次错误。提交结果不明或轮询失败时保留原任务，用 `collect` 恢复，不创建下一次生成。达到上限后写 `reports/model-errors.log` 并暂停请求，`state.json` 保持 `generation_status=queued`，任务管理不展示错误日志，只显示“排队生成中”。
 
 ## 2. 正式素材路径
 
@@ -166,8 +166,8 @@ python3 -B scripts/yy_video.py collect --run-id "$RUN" --attempt-id "$ATTEMPT"
 ## 6. 幂等与恢复
 
 - 一个 `attempt_id` 只对应一个 prompt + 模型 + 素材组合；改动任何一项就换新的 `attempt_id`。
-- `submit` 会把 `task.json` 落盘；同一 attempt 重复 submit 会直接返回原 task，不会新建。
-- 网络中断后先 `status`；`task.json` 有 id 就用原 id 查，不要换 attempt 重发。
+- `submit` 先写 `submission.json`，成功后保存 `task.json`；同一 attempt 有 task_id 时直接返回原任务，有提交记录但无 task_id 时拒绝重发。
+- 网络中断后先 `status`／`collect`；`task.json` 有 id 就查原任务，没有 id 时先核对 provider 记录，不要换 attempt 重发。router 在提交前保存主状态，拿到 id 后立即写回，并与流水线共用 run 锁，防止并发提交。
 - 任务失败（`GENERATION_FAILED`）由 YY 按规则退积分；不要把失败重试当成参数校验。
 - `INVALID_REFERENCE` 先检查参考数量、文件大小和格式是否超限；不要靠反复提交试探。
 - YY 没有公开的取消 API；不要依赖 `/cancel` 路由。

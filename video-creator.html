@@ -210,9 +210,9 @@
   </div>
   <button type="button" class="secondary" id="enhance-script">生成增强版剧本</button><div class="notice" style="margin-top:12px">AI 增强服务接入后，润色稿会显示在这里，并可选择采用原稿或增强稿。</div>
 </div></div></section></div>
-<div id="host-flow" class="flow hidden"><section class="panel"><div class="panel-head"><span class="step-number">03</span><h2>创作方向</h2></div><div id="host-direction-panel"><div class="fields"><div class="field-block"><span class="field-label">希望视频的感觉</span><div class="choice-row" data-setting="feel"><button type="button" class="choice" aria-pressed="false" data-value="真实生活感">真实生活感</button><button type="button" class="choice" aria-pressed="false" data-value="高级广告感">高级广告感</button><button type="button" class="choice" aria-pressed="false" data-value="轻松有趣">轻松有趣</button><button type="button" class="choice" aria-pressed="false" data-value="专业测评">专业测评</button><button type="button" class="choice" aria-pressed="true" data-value="交给 AI 推荐">交给 AI 推荐</button></div></div><div class="field-block"><label class="field-label" for="creative-brief">还有什么特别想法？（选填）</label><textarea id="creative-brief" class="textarea" placeholder="例如：突出轻便卖点，整体像真实用户拍摄。"></textarea><span class="field-hint">商品的核心卖点写在商品详情；这里写视频想突出哪一点。</span></div></div></div><div id="host-remake-panel" role="tabpanel" aria-labelledby="host-remake-tab" class="hidden"><div id="host-reference-slot"></div><div class="field-block" style="margin-top:16px"><label class="field-label" for="host-remake-brief">还有什么特别想法？（选填）</label><textarea id="host-remake-brief" class="textarea" placeholder="例如：保留参考视频的开场节奏，但重点展示这款商品的轻便特点。"></textarea></div></div></section>
-<section class="panel" id="host-scene-panel"><div class="panel-head"><span class="step-number">04</span><h2>主播与拍摄场景</h2></div><div class="field-grid host-people-grid"><div class="field-block"><label class="field-label" for="host-select">主播</label><select class="input" id="host-select"><option value="auto">智能选择</option><option value="鹿鹿">鹿鹿</option></select><div class="reference-preview"><div class="preview-placeholder" aria-hidden="true"><span>主播照片预览</span></div><div class="preview-caption"><b id="host-preview-title">鹿鹿 · 形象参考</b><span id="host-preview-note">选定主播后，照片将在这里显示。</span></div></div></div><div class="field-block"><label class="field-label" for="scene-select">拍摄场景</label><select class="input" id="scene-select"><option value="auto">智能选择</option><option value="美式客厅">美式客厅</option><option value="户外湖边木栈桥">户外湖边木栈桥</option></select><div class="scene-previews" id="scene-previews"><figure><img id="scene-preview-image" src="assets/ui-previews/living-room.jpg" alt="美式客厅场地预览"><figcaption id="scene-preview-caption">美式客厅 · 智能选择预览</figcaption></figure></div><span class="field-hint" id="scene-preview-note">智能选择时展示一张场地示例图，实际场地会在创作时确定。</span></div></div></section></div>
-<section class="panel"><div class="panel-head"><span class="step-number" id="create-step">04</span><h2>开始创作</h2></div><div class="inline-actions" style="margin-top:17px"><button type="button" class="primary" id="start-creation">开始 AI 视频创作</button><span class="help">提交前会检查必填资料。</span></div><div class="notice warn" style="margin-top:16px">当前页面尚未连接生成服务。点击开始只会建立本页任务记录，不会产生费用或视频。</div></section></div>
+<div id="host-flow" class="flow hidden"><section class="panel"><div class="panel-head"><span class="step-number">03</span><h2>创作方向</h2></div><div id="host-direction-panel"><div class="fields"><div class="field-block"><span class="field-label">希望视频的感觉</span><div class="choice-row" data-setting="feel"><button type="button" class="choice" aria-pressed="false" data-value="真实生活感">真实生活感</button><button type="button" class="choice" aria-pressed="false" data-value="高级广告感">高级广告感</button><button type="button" class="choice" aria-pressed="false" data-value="轻松有趣">轻松有趣</button><button type="button" class="choice" aria-pressed="false" data-value="专业测评">专业测评</button><button type="button" class="choice" aria-pressed="true" data-value="交给 AI 推荐">交给 AI 推荐</button></div></div><div class="field-block"><label class="field-label" for="creative-brief">还有什么特别想法？（选填）</label><textarea id="creative-brief" class="textarea" placeholder="例如：突出轻便卖点，整体像真实用户拍摄。"></textarea><span class="field-hint">商品的核心卖点写在商品详情；这里写视频想突出哪一点。主播会出镜，出镜范围和口播要求也可以写在这里。</span></div></div></div><div id="host-remake-panel" role="tabpanel" aria-labelledby="host-remake-tab" class="hidden"><div id="host-reference-slot"></div><div class="field-block" style="margin-top:16px"><label class="field-label" for="host-remake-brief">还有什么特别想法？（选填）</label><textarea id="host-remake-brief" class="textarea" placeholder="例如：保留参考视频的开场节奏，但重点展示这款商品的轻便特点。"></textarea></div></div></section>
+<section class="panel" id="host-scene-panel"><div class="panel-head"><span class="step-number">04</span><h2>主播与拍摄场景</h2></div><div class="field-grid host-people-grid"><div class="field-block"><label class="field-label" for="host-select">主播</label><select class="input" id="host-select"><option value="auto">默认主播 · 鹿鹿</option><option value="Z001">鹿鹿</option></select><div class="reference-preview"><div class="preview-placeholder" aria-hidden="true"><span>主播照片预览</span></div><div class="preview-caption"><b id="host-preview-title">鹿鹿 · 形象参考</b><span id="host-preview-note">选定主播后，照片将在这里显示。</span></div></div></div><div class="field-block"><label class="field-label" for="scene-select">拍摄场景</label><select class="input" id="scene-select"><option value="auto">默认场地 · 湖边木栈桥</option><option value="P001">美式客厅</option><option value="P002">户外湖边木栈桥</option></select><div class="scene-previews" id="scene-previews"><figure><img id="scene-preview-image" src="assets/ui-previews/lakeside-dock.jpg" alt="户外湖边木栈桥场地预览"><figcaption id="scene-preview-caption">户外湖边木栈桥</figcaption></figure></div><span class="field-hint" id="scene-preview-note">未指定时使用湖边木栈桥。</span></div></div></section></div>
+<section class="panel"><div class="panel-head"><span class="step-number" id="create-step">04</span><h2>开始创作</h2></div><div id="redo-panel" class="field-block hidden" style="margin-top:16px"><label class="field-label" id="redo-source" for="redo-feedback">重做反馈</label><textarea id="redo-feedback" class="textarea" placeholder="例如：安装过程再短一点，结尾多留两秒看使用效果。"></textarea><span class="field-hint">反馈单独保留，主播模式会交给编剧和审修；简易模式请直接修改视频提示词。</span><button type="button" id="cancel-redo" class="ghost">取消重做</button></div><div class="inline-actions" style="margin-top:17px"><button type="button" class="primary" id="start-creation">开始 AI 视频创作</button><span class="help">提交前会检查必填资料。</span></div><div class="notice warn" style="margin-top:16px">当前页面尚未连接生成服务。点击开始只会建立本页任务记录，不会产生费用或视频。</div></section></div>
 </div></section>
 <section class="page" id="page-tasks"><div class="page-head"><h1>任务管理</h1><p>查看任务状态、剧本和成片，按需重做。下方预置两条界面示例；实际创建的任务会排在前面。</p></div><div id="task-list" class="task-list"></div></section>
 <section class="page" id="page-dashboard"><div class="page-head"><h1>数据概况</h1><p>查看本机这次使用中的创作与商品概况。接入账号和任务记录后，可汇总完整的周、月数据。</p></div><div class="stat-grid"><div class="stat"><strong id="week-count">0</strong><span>本周成片</span></div><div class="stat"><strong id="month-count">0</strong><span>本月成片</span></div><div class="stat"><strong id="product-count">0</strong><span>商品资产</span></div><div class="stat"><strong id="video-count">0</strong><span>生成视频</span></div></div><div class="dashboard-grid"><div class="panel"><div class="panel-head"><h2>近期创作</h2></div><div id="recent-list" class="empty">本次还没有创作记录。开始一支视频后，这里会出现进度。</div></div><div class="panel"><div class="panel-head"><h2>品类分布</h2></div><div class="empty">需要接入商品分类和历史任务后统计品类。</div></div></div></section>
@@ -259,7 +259,36 @@
 (() => {
   const $ = id => document.getElementById(id);
   const makeId = () => (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : `asset-${Date.now()}-${Math.random().toString(36).slice(2)}`);
-  const state = {page:'studio',mode:'simple',category:'simple',professionalMode:'host',simpleIntent:'original',simpleFeel:'交给 AI 推荐',referenceVideo:null,videoProfile:'seedance-2.5-yy',resolution:'720p',ratio:'9:16',duration:'10 秒',voiceLanguage:'英文',feel:'交给 AI 推荐',depth:'基础版',products:[],matching:[],assets:[],result:null,tasks:[],activeTaskId:null,created:[],productLibrary:[],productDraft:{name:'',details:'',images:[]},libraryDrafts:{},activeLibraryId:'',productTab:'new',searchQuery:'',activeProductId:null,editingProductId:null,productForm:{name:'',details:'',images:[]},lightbox:null};
+
+  // Shared form rules: pure functions, also exercised by offline tests.
+  const CAST = {host:{auto:'Z001',Z001:'Z001','鹿鹿':'Z001'},scene:{auto:'P002',P001:'P001',P002:'P002','美式客厅':'P001','户外湖边木栈桥':'P002'}};
+  function castId(kind,value){return CAST[kind][value||'auto']||''}
+  function castName(kind,value){const id=castId(kind,value);return kind==='host'?(id==='Z001'?'鹿鹿':'未选择'):(id==='P001'?'美式客厅':id==='P002'?'户外湖边木栈桥':'未选择')}
+  function creationImageError(products,matching,mode){
+    if(mode==='simple'&&products.length+matching.length>8)return '商品图和搭配图合计最多 8 张';
+    if([...products,...matching].some(image=>(image.file?.size??image.size??0)>19*1024*1024))return '单张图片不能超过 19MB';
+    return '';
+  }
+  function creationInput(task){
+    const input={'商品详情':`商品名称：${task.name}\n${task.details}`,'搭配要求':task.matching||'',
+      '制作参数':{'视频时长':parseInt(task.duration,10),'清晰度':task.resolution,'画幅':task.ratio}};
+    if(task.mode==='simple'){input['视频提示词']=task.brief;return input}
+    input['创作要求']=[task.feel&&task.feel!=='交给 AI 推荐'?`视频感觉：${task.feel}`:'',task.brief].filter(Boolean).join('\n');
+    input['客户指定主播']=castId('host',task.host);
+    input['客户指定主播基础穿搭']=task.outfit||'C002';
+    input['场地名字']=castId('scene',task.scene);
+    Object.assign(input['制作参数'],{'语音语言':task.voiceLanguage,'是否生成音频':'是','主播是否出镜':'是'});
+    if(task.redoFeedback)input['重做反馈']=task.redoFeedback;
+    return input;
+  }
+  function completedCounts(videos,now){
+    const week=new Date(now);week.setDate(now.getDate()-((now.getDay()+6)%7));week.setHours(0,0,0,0);
+    const rows=[...new Map(videos.filter(video=>video.type==='video'&&!video.demo&&video.generatedAt).map(video=>[video.id,video])).values()];
+    return {week:rows.filter(video=>new Date(video.generatedAt)>=week&&new Date(video.generatedAt)<=now).length,
+      month:rows.filter(video=>{const date=new Date(video.generatedAt);return date.getMonth()===now.getMonth()&&date.getFullYear()===now.getFullYear()&&date<=now}).length};
+  }
+  // End shared form rules.
+  const state = {page:'studio',mode:'simple',category:'simple',professionalMode:'host',simpleIntent:'original',simpleFeel:'交给 AI 推荐',referenceVideo:null,videoProfile:'seedance-2.5-yy',resolution:'720p',ratio:'9:16',duration:'10 秒',voiceLanguage:'英文',feel:'交给 AI 推荐',depth:'基础版',redoSourceId:null,products:[],matching:[],assets:[],result:null,tasks:[],activeTaskId:null,productLibrary:[],productDraft:{name:'',details:'',images:[]},libraryDrafts:{},activeLibraryId:'',productTab:'new',searchQuery:'',activeProductId:null,editingProductId:null,productForm:{name:'',details:'',images:[]},lightbox:null};
   state.tasks=[
     {id:'demo-host',demo:true,date:new Date(),mode:'host',name:'轻量通勤鞋 · 主播种草',details:'演示商品：轻量通勤鞋。展示舒适、轻便与日常搭配。',cover:'assets/ui-previews/demo-shoes.jpg',images:[],resolution:'720p',ratio:'9:16',duration:'15 秒',host:'鹿鹿',scene:'美式客厅',matching:'搭配日常通勤穿搭',enhance:false,intent:'真人种草',feel:'真实生活感',brief:'开场呈现通勤场景，再展示鞋子的轻便感。',status:'示例 · 制作中',progress:45,script:'镜头 1：主播出门前拿起鞋子。\n镜头 2：穿着行走，展示鞋型与步态。\n镜头 3：近景呈现材质细节。',reference:null,video:null,view:'overview'},
     {id:'demo-simple',demo:true,date:new Date(),mode:'simple',name:'日常单品 · 简易创作',details:'演示商品：日常穿搭单品。',cover:'assets/ui-previews/demo-pants.jpg',images:[],resolution:'720p',ratio:'9:16',duration:'10 秒',host:null,scene:null,matching:null,enhance:false,intent:'原创分镜',feel:null,brief:'镜头 1：商品整体展示。\n镜头 2：展示穿着细节。\n镜头 3：卖点收束。',status:'示例 · 制作中',progress:68,script:'',reference:null,video:null,view:'overview'}
@@ -391,13 +420,13 @@
   $('tab-new').onclick=()=>showProductTab('new');
   $('tab-matching').onclick=()=>showProductTab('matching');
   function updateCastPreviews(){
-    $('host-preview-title').textContent=$('host-select').value==='auto'?'智能选择 · 主播形象':'鹿鹿 · 主播形象';$('host-preview-note').textContent='照片暂未加载，选定后的形象将在这里预览。';
-    const scene=$('scene-select').value;
-    const selected=scene==='户外湖边木栈桥';
-    $('scene-preview-image').src=selected?'assets/ui-previews/lakeside-dock.jpg':'assets/ui-previews/living-room.jpg';
-    $('scene-preview-image').alt=selected?'户外湖边木栈桥场地预览':'美式客厅场地预览';
-    $('scene-preview-caption').textContent=scene==='auto'?'美式客厅 · 智能选择预览':scene;
-    $('scene-preview-note').textContent=scene==='auto'?'智能选择时展示一张场地示例图，实际场地会在创作时确定。':'当前选择的拍摄场地预览。';
+    $('host-preview-title').textContent=castName('host',$('host-select').value)+' · 主播形象';
+    $('host-preview-note').textContent='主播照片预览待补充。';
+    const scene=castId('scene',$('scene-select').value),lake=scene==='P002';
+    $('scene-preview-image').src=lake?'assets/ui-previews/lakeside-dock.jpg':'assets/ui-previews/living-room.jpg';
+    $('scene-preview-image').alt=castName('scene',scene)+'场地预览';
+    $('scene-preview-caption').textContent=castName('scene',scene);
+    $('scene-preview-note').textContent=$('scene-select').value==='auto'?'未指定时使用湖边木栈桥。':'当前选择的拍摄场地预览。';
   }
   $('host-select').onchange=updateCastPreviews;
   $('scene-select').onchange=updateCastPreviews;
@@ -660,7 +689,8 @@
   function addProductFormFiles(files){
     Array.from(files).forEach(file=>{
       if(!['image/jpeg','image/png','image/webp'].includes(file.type)){toast('只支持 JPG、PNG、WEBP 图片');return}
-      state.productForm.images.push({id:makeId(),url:URL.createObjectURL(file),name:file.name,type:'image'});
+      if(file.size>19*1024*1024){toast('单张图片不能超过 19MB');return}
+      state.productForm.images.push({id:makeId(),file,size:file.size,url:URL.createObjectURL(file),name:file.name,type:'image'});
     });
     renderProductFormThumbs();
   }
@@ -737,7 +767,7 @@
     if($('video-count'))$('video-count').textContent=videoCount;
     if($('product-total-count'))$('product-total-count').textContent=productCount;
   }
-  function renderDashboard(){const now=new Date(),start=new Date(now);start.setDate(now.getDate()-((now.getDay()+6)%7));start.setHours(0,0,0,0);$('week-count').textContent=state.created.filter(x=>x.date>=start).length;$('month-count').textContent=state.created.filter(x=>x.date.getMonth()===now.getMonth()&&x.date.getFullYear()===now.getFullYear()).length;updateCounts();const recent=$('recent-list');recent.replaceChildren();if(!state.tasks.length){recent.textContent='本次还没有任务。开始一支视频后，这里会出现记录。'}else state.tasks.slice(0,5).forEach(task=>{const row=taskElement('div','recent-task-row');row.append(taskElement('span','',task.name),taskElement('b','',displayTaskStatus(task)));recent.append(row)})}
+  function renderDashboard(){const now=new Date();state.tasks.forEach(saveTaskVideoAsset);const counts=completedCounts(state.assets,now);$('week-count').textContent=counts.week;$('month-count').textContent=counts.month;updateCounts();const recent=$('recent-list');recent.replaceChildren();if(!state.tasks.length){recent.textContent='本次还没有任务。开始一支视频后，这里会出现记录。'}else state.tasks.slice(0,5).forEach(task=>{const row=taskElement('div','recent-task-row');row.append(taskElement('span','',task.name),taskElement('b','',displayTaskStatus(task)));recent.append(row)})}
   function renderPublish(){
     const sel=$('publish-video'),old=sel.value;
     sel.replaceChildren(new Option('请选择视频',''));
@@ -767,27 +797,32 @@
     state.matching=[...(task.matchingImages||[])];renderThumbs('matching');$('matching-text').value=task.matching||'';
     for(const [setting,value] of [['resolution',task.resolution],['ratio',task.ratio],['duration',task.duration],['voiceLanguage',task.voiceLanguage||'英文']])if(value)restoreChoice(setting,value);
     if(task.mode==='simple'){restoreChoice('simpleFeel',task.feel||'交给 AI 推荐')}
-    if(task.mode==='host'){restoreChoice('feel',task.feel);$('host-select').value=task.host||'auto';$('scene-select').value=task.scene||'auto';$('creative-brief').value=task.brief||'';updateCastPreviews()}
+    if(task.mode==='host'){restoreChoice('feel',task.feel);$('host-select').value=castId('host',task.host);$('scene-select').value=castId('scene',task.scene);$('creative-brief').value=task.brief||'';updateCastPreviews()}
     $('storyboard').value=task.mode==='simple'?task.brief||'':'';updatePromptCount();$('simple-enhance-brief').value=task.enhanceBrief||'';
     $('enhance-toggle').setAttribute('aria-pressed',String(!!task.enhance));$('enhance-area').classList.toggle('hidden',!task.enhance);
 
     state.referenceVideo=task.referenceVideo||null;$('reference-preview').classList.toggle('hidden',!state.referenceVideo);$('reference-player').src=state.referenceVideo?.url||'';$('reference-name').textContent=state.referenceVideo?.name||'';
-    toast('已带入上次资料，可修改后重新创作');
+    state.redoSourceId=task.id;$('redo-panel').classList.remove('hidden');$('redo-source').textContent='正在重做：'+task.name;$('redo-feedback').value=task.redoFeedback||'';
+    toast('已带入上次资料，请写下这次想改什么');
   }
   document.querySelectorAll('.platform').forEach(el=>el.onclick=()=>el.setAttribute('aria-pressed',String(el.getAttribute('aria-pressed')!=='true')));
   $('publish-button').onclick=()=>{if(!$('publish-video').value)return toast('请先从商品资产库选择视频');if(!document.querySelector('.platform[aria-pressed="true"]'))return toast('请至少选择一个发布平台');modal('平台发布待接入','视频和平台已选好。正式发布还需要连接平台账号、完成授权与内容审核；当前不会提交。')};
+  $('cancel-redo').onclick=()=>{state.redoSourceId=null;$('redo-feedback').value='';$('redo-panel').classList.add('hidden')};
   $('start-creation').onclick=()=>{
     if(state.mode==='remake')return toast('复刻模式待开放，暂不能提交');
     if(!state.products.length)return toast('请先上传或选择商品图片');
+    const imageError=creationImageError(state.products,state.matching,state.mode);if(imageError)return toast(imageError);
+    if(state.mode==='host'&&(!castId('host',$('host-select').value)||!castId('scene',$('scene-select').value)))return toast('请重新选择主播和场地');
     if(!$('product-details').value.trim())return toast('请先填写商品详情');
     if(!$('product-name').value.trim())return toast('请先填写商品名称');
     if(state.mode==='simple'&&!$('storyboard').value.trim())return toast('请先粘贴视频提示词');
     if(state.mode==='simple'&&$('storyboard').value.length>4000)return toast('视频提示词超过 4000 字，请精简');if((state.mode==='remake')&&!state.referenceVideo)return toast('请先上传爆品参考视频');
     const product=ensureProductForCreation();
-    const task={id:makeId(),productId:product.id,date:new Date(),mode:state.mode,submode:null,name:product.name,details:$('product-details').value.trim(),cover:state.products[0].url,images:[...state.products],resolution:state.resolution,videoProfile:state.videoProfile,ratio:state.ratio,duration:state.duration,voiceLanguage:state.voiceLanguage==='自定义'?($('voice-custom').value.trim()||'英文'):state.voiceLanguage,preview:false,depth:null,host:state.mode==='host'?$('host-select').value:null,scene:state.mode==='host'?$('scene-select').value:null,matching:state.mode==='simple'||state.mode==='host'?$('matching-text').value.trim():null,matchingImages:state.mode==='simple'||state.mode==='host'?[...state.matching]:[],enhance:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true',enhanceBrief:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true'?$('simple-enhance-brief').value.trim():null,feel:state.mode==='host'?state.feel:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true'?state.simpleFeel:null,brief:state.mode==='simple'?$('storyboard').value.trim():state.mode==='remake'?'':$('creative-brief').value.trim(),status:'排队生成中',progress:0,script:'',reference:state.mode==='remake'?state.referenceVideo?.name||null:null,referenceVideo:state.mode==='remake'?state.referenceVideo:null,video:null};
-    state.tasks.unshift(task);state.activeTaskId=task.id;page('tasks');toast('任务已进入生成队列');
+    const task={id:makeId(),productId:product.id,date:new Date(),mode:state.mode,submode:null,name:product.name,details:$('product-details').value.trim(),cover:state.products[0].url,images:[...state.products],resolution:state.resolution,videoProfile:state.videoProfile,ratio:state.ratio,duration:state.duration,voiceLanguage:state.voiceLanguage==='自定义'?($('voice-custom').value.trim()||'英文'):state.voiceLanguage,preview:false,depth:null,host:state.mode==='host'?$('host-select').value:null,scene:state.mode==='host'?$('scene-select').value:null,matching:state.mode==='simple'||state.mode==='host'?$('matching-text').value.trim():null,matchingImages:state.mode==='simple'||state.mode==='host'?[...state.matching]:[],enhance:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true',enhanceBrief:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true'?$('simple-enhance-brief').value.trim():null,feel:state.mode==='host'?state.feel:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true'?state.simpleFeel:null,brief:state.mode==='simple'?$('storyboard').value.trim():state.mode==='remake'?'':$('creative-brief').value.trim(),redoSourceId:state.redoSourceId,redoFeedback:state.redoSourceId?$('redo-feedback').value.trim():'',status:'未提交 · 本页记录',progress:0,script:'',reference:state.mode==='remake'?state.referenceVideo?.name||null:null,referenceVideo:state.mode==='remake'?state.referenceVideo:null,video:null};
+    task.input=creationInput(task);
+    state.tasks.unshift(task);state.activeTaskId=task.id;state.redoSourceId=null;$('redo-panel').classList.add('hidden');$('redo-feedback').value='';page('tasks');toast('已保存本页任务；生成服务尚未连接');
   };
-  function displayTaskStatus(task){if(task.video)return task.status||'已完成';if(task.demo)return task.status;return '排队生成中'}
+  function displayTaskStatus(task){if(task.video)return task.status||'已完成';if(task.demo)return task.status;return task.backendTaskId?'排队生成中':'未提交 · 本页记录'}
   function taskElement(tag,className,text){const el=document.createElement(tag);if(className)el.className=className;if(text!==undefined)el.textContent=text;return el}
   function renderTasks(){
     state.tasks.forEach(saveTaskVideoAsset);
@@ -806,16 +841,17 @@
         if(linkedProduct){const link=taskElement('button','link-btn',`商品资产：${linkedProduct.name} →`);link.type='button';link.onclick=()=>{page('assets');openProductDetail(linkedProduct.id)};const wrap=taskElement('div','task-product-link');wrap.append(link);detail.append(wrap)}
         const meta=taskElement('div','task-meta');[task.videoProfile==='seedance-2.5-yy'?'Seedance 2.5 · YY':task.videoProfile==='magi-2-libtv'?'MAGI-2 · LibTV':task.videoProfile==='seedance-fast-ark'?'Seedance Fast · Ark':null,task.resolution,task.ratio,task.duration,'语音：'+(task.voiceLanguage||'英文')].filter(Boolean).forEach(value=>meta.append(taskElement('span','',value)));detail.append(meta);
         detail.append(taskElement('strong','',`任务进度 ${task.progress}%`));const bar=taskElement('div','task-progress');bar.setAttribute('role','progressbar');bar.setAttribute('aria-valuenow',String(task.progress));bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.append(taskElement('span'));bar.firstChild.style.width=task.progress+'%';detail.append(bar);
-        detail.append(taskElement('p','',task.demo?'此进度和状态仅示范任务界面，不代表已经调用生成服务。':'任务已进入生成队列，结果出来后会显示在这里。'));
+        detail.append(taskElement('p','',task.demo?'此进度和状态仅示范任务界面，不代表已经调用生成服务。':'资料已保存在本页，尚未提交生成；刷新后会清空。'));
 
           detail.append(taskElement('h3','', '商品详情'));const detailsInput=taskElement('textarea','textarea',task.details);detailsInput.setAttribute('aria-label','编辑任务商品详情');detailsInput.oninput=()=>{task.details=detailsInput.value};detail.append(detailsInput);
           if(task.mode==='simple'&&task.enhance)detail.append(taskElement('p','',`AI 剧本增强 · 希望视频的感觉：${task.feel||'交给 AI 推荐'}`));
+          if(task.redoFeedback)detail.append(taskElement('p','',`重做反馈：${task.redoFeedback}`));
           if(task.enhanceBrief)detail.append(taskElement('p','',`特别想法：${task.enhanceBrief}`));
           if(task.mode!=='simple'&&task.feel)detail.append(taskElement('p','',`视频感觉：${task.feel||'交给 AI 推荐'}`));
           if(task.reference)detail.append(taskElement('p','',`参考视频：${task.reference}`));
           detail.append(taskElement('h3','',task.mode==='simple'?'视频提示词':'创作要求与方向'));
           const briefInput=taskElement('textarea','textarea',task.brief);briefInput.setAttribute('aria-label',task.mode==='simple'?'编辑任务视频提示词':'编辑任务创作要求');briefInput.oninput=()=>{task.brief=briefInput.value};detail.append(briefInput);
-          if(task.mode==='host')detail.append(taskElement('h3','', '主播与拍摄场景'),taskElement('p','',`主播：${task.host==='auto'?'智能选择':task.host}；场景：${task.scene==='auto'?'智能选择':task.scene}`));
+          if(task.mode==='host')detail.append(taskElement('h3','', '主播与拍摄场景'),taskElement('p','',`主播：${castName('host',task.host)}；场景：${castName('scene',task.scene)}`));
           if(task.matching||task.matchingImages?.length)detail.append(taskElement('h3','', '搭配参考'),taskElement('p','', [task.matching,task.matchingImages?.length?`${task.matchingImages.length} 张参考图`:''].filter(Boolean).join('；')));
           if(task.video){detail.append(taskElement('h3','', '关联视频'));const player=document.createElement('video');player.className='task-video';player.src=task.video.url;player.controls=true;detail.append(player)}
         if(task.video){
@@ -831,7 +867,7 @@
       list.append(card)
     })
   }
-  updatePromptCount();updateVoiceField();syncProductSelect();updateCounts();renderProductGrid();renderDashboard();
+  updatePromptCount();updateVoiceField();updateCastPreviews();syncProductSelect();updateCounts();renderProductGrid();renderDashboard();
 })();
 </script>
 </body>

@@ -86,6 +86,50 @@ class EasyPromptTests(unittest.TestCase):
 
 
 class EasyRunTests(unittest.TestCase):
+    def test_run_lock_prevents_concurrent_preparation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            run = Path(directory)
+            with easy_video.yy_video.file_lock(run / ".lock"):
+                with self.assertRaises(easy_video.yy_video.YYError):
+                    easy_video.prepare(run)
+
+    def test_custom_runs_root_keeps_prepare_submit_status_and_result_together(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "input.json"
+            source.write_text(json.dumps(input_fixture()))
+            image = root / "product.png"
+            image.write_bytes(png_bytes())
+            run = easy_video.init_run(source, [image], [], "easy-custom", root / "separate-runs")
+            config = easy_video.yy_video.load_config(easy_video.ROOT)
+            class FakeTos:
+                def url(self, value, kind, tos_key=None):
+                    return "https://example.invalid/product.png"
+            class Client:
+                calls = 0
+                def create(self, body, key):
+                    self.calls += 1
+                    return {"id": "task-custom", "status": "queued"}
+                def status(self, task_id):
+                    return {"id": task_id, "status": "completed"}
+                def download(self, task_id, target):
+                    target.write_bytes(b"test-video")
+                    return {"file": str(target), "bytes": 10, "sha256": "abc"}
+            client = Client()
+            with mock.patch.object(easy_video.yy_video, "load_config", return_value=config), \
+                 mock.patch.object(easy_video.yy_video, "_tos_for", return_value=FakeTos()), \
+                 mock.patch.object(easy_video, "_client", return_value=client):
+                step = easy_video.prepare(run, root)
+                easy_video.submit(run, root)
+                easy_video.status(run, root)
+                result = easy_video.collect(run, root)
+                with self.assertRaises(EasyError):
+                    easy_video.prepare(run, root)
+            self.assertEqual(client.calls, 1)
+            self.assertTrue((run / step["attempt"] / "yy/request.json").is_file())
+            self.assertTrue(Path(result["file"]).is_relative_to(run))
+            self.assertFalse((root / "runs/easy-custom").exists())
+
     def test_init_writes_minimal_snapshot_and_copies_images(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

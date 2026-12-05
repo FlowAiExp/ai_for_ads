@@ -1,5 +1,6 @@
 """Offline checks for reference purpose, snapshots and actual 04 request assembly."""
 import base64
+from functools import partial
 import contextlib
 import copy
 import hashlib
@@ -18,6 +19,9 @@ from dsh_web import DshError
 from input_stage import checked_product_files, materialize_images, validate_face_result
 from matching import matching_sources, checked_matching_files, validate_matching_knowledge, used_matching_ids
 from production import locked_production, video_settings
+
+# These fixtures represent existing runs created under the ten-field rules.
+locked_production = partial(locked_production, rules="legacy-ten")
 from test_pipeline import director_fixture, product_fixture, writer_fixture
 from video_stage import _director, collect_video, prepare_video, matching_for_video, reconcile_video, render_user_prompt, selected_creative_assets, submit_video
 
@@ -60,8 +64,10 @@ class PreparedVideoClient:
             if self.drop_prepare_once:
                 self.drop_prepare_once = False
                 raise DshError('Connection timed out before prepare reached the server')
-            assets = [{'assetId': 'P001-room-image', 'sha256': DIGEST, 'bytes': len(IMAGE), 'source': 'dsh-installed-skill'}]
+            assets = [{'assetId': row['assetId'], 'sha256': 'a' * 64, 'bytes': 1, 'source': 'dsh-installed-skill'}
+                      for row in args['creativeAssets'] if row.get('label') == 'host']
             assets += [self.uploads[attempt][asset_id] for asset_id in args['products']]
+            assets += [{'assetId': 'P001-room-image', 'sha256': DIGEST, 'bytes': len(IMAGE), 'source': 'dsh-installed-skill'}]
             assets += [self.uploads[attempt][row['assetId']] for row in args.get('matching', [])]
             reply = {**self.config, 'status': 'prepared', **{key: args[key] for key in ('runId', 'sessionId', 'attemptId')},
                      'settings': args['settings'], 'assets': assets}
@@ -90,9 +96,9 @@ class MatchingTests(unittest.TestCase):
         skills = PROJECT / '.agents/skills'
         hosts = pipeline.read_json(skills / 'ecommerce-hosts/assets.json')
         locations = pipeline.read_json(skills / 'ecommerce-locations/assets.json')
-        self.assertEqual(hosts['defaults'], {'host': 'Z001', 'outfit': 'C002', 'image_asset': 'Z001-C002-look-image'})
+        self.assertEqual(hosts['defaults'], {'host': 'Z001', 'outfit': 'C002', 'image_asset': 'Z001-C002-original-image'})
         for skill, manifest, asset_id in (
-                ('ecommerce-hosts', hosts, 'Z001-C003-look-image'),
+                ('ecommerce-hosts', hosts, 'Z001-C003-original-image'),
                 ('ecommerce-locations', locations, 'P002-room-image')):
             with self.subTest(asset_id=asset_id):
                 row = manifest['assets'][asset_id]
@@ -101,29 +107,29 @@ class MatchingTests(unittest.TestCase):
                 # Media bytes are not committed; a clone resolves them through the
                 # content-addressed TOS object recorded in the manifest.
                 self.assertEqual(row['tos_key'], f'ai-for-ads/assets/{row["sha256"]}/{row["tos_key"].rsplit("/", 1)[-1]}')
-                self.assertRegex(row['tos_key'].rsplit('/', 1)[-1], r'\.(png|wav)$')
+                self.assertRegex(row['tos_key'].rsplit('/', 1)[-1], r'\.(png|jpg|jpeg|wav)$')
                 file = (skills / skill / row['file']).resolve()
                 self.assertIn((skills / skill).resolve(), file.parents)
-                self.assertEqual(file.suffix, '.png')
+                self.assertIn(file.suffix.lower(), {'.png', '.jpg', '.jpeg'})
                 if file.is_file():
                     data = file.read_bytes()
-                    self.assertTrue(data.startswith(b'\x89PNG\r\n\x1a\n'))
+                    self.assertTrue(data.startswith((b'\x89PNG\r\n\x1a\n', b'\xff\xd8\xff')))
                     self.assertEqual(len(data), row['bytes'])
                     self.assertEqual(hashlib.sha256(data).hexdigest(), row['sha256'])
         writer = writer_fixture(spoken=False)
         self.assertEqual([x['assetId'] for x in selected_creative_assets(hosts, locations, {"主播是否口播": "否"}, {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"})],
-                         ['Z001-C002-look-image', 'P001-room-image'])
+                         ['Z001-C002-original-image', 'P001-room-image'])
         base = writer['本片创作基础']
         base['基础穿搭']['编号'] = 'C003'
         base['场地']['编号'] = 'P002'
         assets = selected_creative_assets(hosts, locations, {"主播是否口播": "否"}, {"主播": "Z001", "穿搭": "C003", "场地": "P002", "出镜": "是"})
-        self.assertEqual([x['assetId'] for x in assets], ['Z001-C003-look-image', 'P002-room-image'])
+        self.assertEqual([x['assetId'] for x in assets], ['Z001-C003-original-image', 'P002-room-image'])
         template = (PROJECT / 'prompts/common/step_final_视频生成.md').read_text(encoding='utf-8')
         prompt, refs = render_user_prompt(template, assets, ['product-01'],
-                                         host_kind=hosts['assets']['Z001-C003-look-image']['kind'])
+                                         host_kind=hosts['assets']['Z001-C003-original-image']['kind'])
         self.assertEqual([(x['assetId'], x['number']) for x in refs],
-                         [('Z001-C003-look-image', 1), ('P002-room-image', 2), ('product-01', 3)])
-        self.assertIn('遮脸标记不带入成片', prompt)
+                         [('Z001-C003-original-image', 1), ('product-01', 2), ('P002-room-image', 3)])
+        self.assertNotIn('遮脸标记', prompt)
         base['基础穿搭']['归属主播编号'] = 'Z002'
         with self.assertRaises(DshError):
             selected_creative_assets(hosts, locations, {"主播是否口播": "否"}, {"主播": "", "穿搭": "C003", "场地": "P002", "出镜": "是"})
@@ -166,10 +172,10 @@ class MatchingTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder); (root / 'config').mkdir()
             shutil.copyfile(PROJECT / 'config/stage_models.json', root / 'config/stage_models.json')
+            shutil.copyfile(PROJECT / 'config/video_stage.json', root / 'config/video_stage.json')
             case = root / 'cases/demo'; (case / 'matching').mkdir(parents=True)
             (case / 'product.png').write_bytes(IMAGE); (case / 'matching/ref.png').write_bytes(IMAGE)
-            production = {'视频时长': 15, '画幅': '9:16', '清晰度': '720p', '是否生成音频': '否',
-                          '主播是否穿戴': '否', '主播是否口播': '否', '语音语言': '英文', '画风': '真人感', '全片听感': '现场听感'}
+            production = {'视频时长': 15, '画幅': '9:16', '清晰度': '720p', '语音语言': '英文'}
             pipeline.save_json(case / 'input.json', {'制作参数': production, '搭配要求': '开场已有搭配'})
             pipeline.save_json(case / 'case.json', {'input': 'input.json', 'images': ['product.png'], 'matching_images': [
                 {'id': 'matching-01', 'file': 'matching/ref.png', '说明': '只用指定物件'}]})
@@ -195,8 +201,9 @@ class MatchingTests(unittest.TestCase):
                 pipeline.main(['init', '--case', str(case / 'case.json')])
             run = next((root / 'runs').iterdir()); state = pipeline.read_json(run / 'state.json')
             self.assertEqual(state['matching_images'][0]['说明'], '只用指定物件')
-            self.assertEqual(state['locked_production']['是否生成音频'], '否')
-            self.assertIs(state['video_settings']['generate_audio'], False)
+            self.assertEqual(state['locked_production'], production)
+            self.assertEqual(state['production_rules'], 'anchor-four-v1')
+            self.assertIs(state['video_settings']['generate_audio'], True)
             self.assertEqual((run / state['matching_images'][0]['file']).read_bytes(), IMAGE)
             (case / 'matching/ref.png').write_bytes(b'changed')
             checked_matching_files(run, state)
@@ -220,7 +227,7 @@ class MatchingTests(unittest.TestCase):
                     if method == 'video/read-mask': return {'data': base64.b64encode(processed).decode(), 'offset': 0, 'sha256': digest}
                     raise AssertionError(method)
             materialize_images(Client(), run, state, run / 'attempts/step0-test',
-                               {'images': [{'index': 1, 'faces': []}], 'matching_images': [{'id': 'matching-01', 'faces': [[1, 1, 100, 100]]}]}, '', pipeline.save_json)
+                               {'images': [{'index': 1, 'faces': []}], 'matching_images': [{'id': 'matching-01', 'faces': [[1, 1, 100, 100]]}]}, '', pipeline.save_json, mask_faces=True)
             self.assertEqual(state['effective_images'], ['inputs/p.png'])
             chosen = state['effective_matching_images'][0]
             self.assertEqual(chosen['id'], 'matching-01'); self.assertEqual(chosen['说明'], '指定物件')
@@ -270,7 +277,7 @@ class MatchingTests(unittest.TestCase):
             with self.assertRaisesRegex(DshError, 'Matching image differs'):
                 materialize_images(Client(), run, state, attempt,
                                    {'images': [{'index': 1, 'faces': [[1, 1, 100, 100]]}],
-                                    'matching_images': [{'id': 'matching-01', 'faces': []}]}, '', pipeline.save_json)
+                                    'matching_images': [{'id': 'matching-01', 'faces': []}]}, '', pipeline.save_json, mask_faces=True)
             self.assertFalse((attempt / 'image-manifest.json').exists())
 
     def test_matching_sources_and_knowledge_reach_every_text_stage(self):
@@ -282,7 +289,7 @@ class MatchingTests(unittest.TestCase):
         results = {'step0': {'客户信息整理': b}, 'step1': {'搭配参考': knowledge}, 'step2': {'本片展示搭配': [arrangement()]}}
         pipeline.validate_customer_provenance(b, original, 1, ['matching-01'])
         for stage in ('step0', 'step1', 'step2', 'step4'):
-            value = pipeline.stage_input(stage, original, results, refs)
+            value = pipeline.stage_input(stage, original, results, refs, rules="legacy-ten")
             self.assertEqual(value['搭配参考图'], refs)
             if stage in ('step0', 'step1'): self.assertEqual(value['搭配要求'], original['搭配要求'])
             if stage in ('step2', 'step4'): self.assertEqual(value['商品理解']['搭配参考'], knowledge)
@@ -293,7 +300,9 @@ class MatchingTests(unittest.TestCase):
         with self.assertRaises(DshError): pipeline.validate_customer_provenance(b, original, 1, ['matching-01'])
 
     def make_video_fixture(self, root):
-        (root / 'config').mkdir(); shutil.copyfile(PROJECT / 'config/video_stage.json', root / 'config/video_stage.json')
+        (root / 'config').mkdir()
+        pipeline.save_json(root / 'config/video_stage.json', {'provider': 'volcengine-ark',
+            'model': 'seedance-test', 'video_profile': 'seedance-fast-ark', 'tosBucket': 'test-bucket'})
         for name in ('ecommerce-hosts', 'ecommerce-locations'):
             pipeline.save_json(root / '.agents/skills' / name / 'assets.json', {'assets': {'P001-room-image': {'sha256': DIGEST, 'bytes': len(IMAGE)}}} if name.endswith('locations') else {'assets': {}})
         run = root / 'runs/ads-aaaaaaaaaaaaaaaa'; (run / 'inputs').mkdir(parents=True)
@@ -316,7 +325,7 @@ class MatchingTests(unittest.TestCase):
                             '媒体类型': '图片', '参考用途': '搭配物外观', '保持内容': '同一对象',
                             '使用限制': '仅作参考', '核验状态': '未绑定'}]})
         pipeline.save_json(run / 'input.json', {'制作参数': production, '补充素材生图提示词': '是'})
-        pipeline.save_json(run / 'step2/result.json', writer); pipeline.save_json(run / 'step2/effective.json', pipeline.effective_production(production, {}))
+        pipeline.save_json(run / 'step2/result.json', writer); pipeline.save_json(run / 'step2/effective.json', pipeline.effective_production(production, {}, rules="legacy-ten"))
         pipeline.save_json(run / 'step4/result.json', director)
         (run / 'step4/director.md').write_text(director['详细分镜剧本'])
         ref = {'id': 'matching-01', 'file': 'inputs/m.png', '说明': '只取指定对象', 'sha256': DIGEST}
@@ -376,8 +385,8 @@ class MatchingTests(unittest.TestCase):
             template = (PROJECT / 'prompts/common/step_final_视频生成.md').read_text()
             prompt, references = render_user_prompt(template, creative, ['product-01'], matching)
             self.assertEqual([(row['assetId'], row['number']) for row in references],
-                             [('P001-room-image', 1), ('product-01', 2), ('matching-02', 3), ('matching-01', 4)])
-            self.assertIn('图片4：参考对象：阿迪朗克椅', prompt)
+                             [('product-01', 1), ('P001-room-image', 2), ('matching-02', 3), ('matching-01', 4)])
+            self.assertIn('@图片4 ：参考对象：阿迪朗克椅', prompt)
             self.assertNotIn('matching-01', prompt)
 
     def test_empty_matching_requirements_do_not_invent_a_constraint(self):
@@ -416,7 +425,7 @@ class MatchingTests(unittest.TestCase):
                     matching, adopted = matching_for_video(run, state, writer)
                     self.assertEqual((matching, adopted), ([], []))
                     prompt, references = render_user_prompt(template, creative, ['product-01'], matching)
-                    self.assertEqual([row['assetId'] for row in references], ['P001-room-image', 'product-01'])
+                    self.assertEqual([row['assetId'] for row in references], ['product-01', 'P001-room-image'])
                     self.assertNotIn('参考对象：', prompt)
                     self.assertNotIn('没有参考图', prompt)
 
@@ -438,8 +447,9 @@ class MatchingTests(unittest.TestCase):
                         return {'complete': True, 'received': args['total']}
                     if method == 'video/prepare': return {**config, 'status': 'prepared',
                         **{key: args[key] for key in ('runId', 'sessionId', 'attemptId')}, 'settings': args['settings'], 'assets': [
+                        uploaded['product-01'],
                         {'assetId': 'P001-room-image', 'sha256': DIGEST, 'bytes': len(IMAGE), 'source': 'dsh-installed-skill'},
-                        *uploaded.values()]}
+                        *[row for key, row in uploaded.items() if key != 'product-01']]}
                     raise AssertionError(method)
             with contextlib.redirect_stdout(io.StringIO()):
                 prepare_video(Client(), root, run, state, [1], PROJECT / 'prompts/common/step_final_视频生成.md', pipeline.save_json, supplemental)
@@ -448,7 +458,7 @@ class MatchingTests(unittest.TestCase):
             self.assertIs(request['settings']['generate_audio'], False)
             self.assertEqual(request['matching'][0]['assetId'], 'matching-01')
             self.assertIn('开场已经组合好', request['matching'][0]['说明'])
-            self.assertIn('图片3：参考对象：搭配物', request['userPrompt'])
+            self.assertIn('@图片3 ：参考对象：搭配物', request['userPrompt'])
             self.assertNotIn(request['matching'][0]['说明'], request['userPrompt'])
             self.assertNotIn('matching-01', request['userPrompt'])
             self.assertNotIn('浅色织物表面', request['userPrompt'])
@@ -458,11 +468,11 @@ class MatchingTests(unittest.TestCase):
             self.assertIn('保持指定对象外观', request['userPrompt'])
             self.assertNotIn('制作一张静态参考图', request['userPrompt'])
             self.assertNotIn('private-generation-reference.png', request['userPrompt'])
-            self.assertIn('图片4：', request['userPrompt'])
+            self.assertIn('@图片4 ：', request['userPrompt'])
             snapshots = pipeline.read_json(attempt / 'matching-selection.json')['supplemental']
             self.assertEqual((run / snapshots[0]['file']).read_bytes(), IMAGE)
             mapping = pipeline.read_json(attempt / 'media-map.json')['references']
-            self.assertEqual([(x['label'], x['number']) for x in mapping], [('room', 1), ('product', 2), ('matching', 3), ('matching', 4)])
+            self.assertEqual([(x['label'], x['number']) for x in mapping], [('product', 1), ('room', 2), ('matching', 3), ('matching', 4)])
             self.assertFalse(any(method == 'video/submit' for method, _ in requests))
 
     def test_supplemental_image_links_existing_suggestion_and_does_not_replace_input(self):
@@ -480,7 +490,9 @@ class MatchingTests(unittest.TestCase):
             pipeline.save_json(file, [{**row, '说明': None}])
             with self.assertRaises(DshError): matching_for_video(run, state, writer, file)
             pipeline.save_json(file, [{**row, '补充编号': 'B02'}])
-            with self.assertRaises(DshError): matching_for_video(run, state, writer, file)
+            matching, _ = matching_for_video(run, state, writer, file)
+            self.assertNotIn('generated-01', [item['id'] for item in matching])
+            self.assertTrue(any('B02' in issue for issue in state['content_issues']))
 
     def test_image_budget_fails_before_upload(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -619,8 +631,9 @@ class MatchingTests(unittest.TestCase):
             director['创作资产补充建议'][0]['类别'] = '场地'
             pipeline.save_json(run / state['steps']['step4']['result'], director)
             pipeline.save_json(file, [row])
-            with self.assertRaisesRegex(DshError, 'scene skill'):
-                matching_for_video(run, state, writer, file)
+            matching, _ = matching_for_video(run, state, writer, file)
+            self.assertNotIn('generated-01', [item['id'] for item in matching])
+            self.assertIn('标为场地', (run / 'reports/content-issues.log').read_text())
 
     def test_director_snapshot_drift_is_accepted_before_upload(self):
         with tempfile.TemporaryDirectory() as folder:

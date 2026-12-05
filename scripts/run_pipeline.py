@@ -20,7 +20,8 @@ from pathlib import Path
 
 from dsh_web import DEFAULT_URL, DshError, DshWeb
 from input_stage import materialize_images, checked_product_files
-from production import LOCKED_FIELDS, effective_production, locked_production, normalize_production, selection_of, video_settings
+from production import (PRODUCTION_RULES, FIXED_FIELDS, LOCKED_FIELDS, effective_production, enhance_production, locked_production,
+                        normalize_production, selection_of, video_settings)
 from contracts import validate_stage_output
 from lean_contracts import validate_lean_stage_output
 from video_stage import collect_video, prepare_video, reconcile_video, submit_video, required_creative_asset_ids
@@ -28,7 +29,7 @@ from matching import matching_sources, matching_input, checked_matching_files
 
 ROOT = Path(__file__).resolve().parents[1]
 PROMPT_ROOT = ROOT / "prompts"
-DEFAULT_PROMPT_SET = "vip_20261201"
+DEFAULT_PROMPT_SET = "anchor/vip/v20261201"
 COMMON_PROMPT_DIR = PROMPT_ROOT / "common"
 COMMON_FINAL_PROMPT = COMMON_PROMPT_DIR / "step_final_视频生成.md"
 PE_NAMES = {"step0": "step0_客户资料整理.md", "step1": "step1_商品理解.md", "step2": "step2_编剧.md", "step4": "step4_导演.md"}
@@ -56,15 +57,28 @@ def require_installed_assets(health: dict, selection: dict, effective: dict):
 
 CHAIN_FILE = "chain.json"
 CHAIN_STAGES = ("step0", "step1", "step2", "step4")
-DEFAULT_CHAIN = {"stages": list(CHAIN_STAGES), "review": ["step2"]}
+DEFAULT_CHAIN = {"stages": list(CHAIN_STAGES), "review": ["step2"], "prompts": {}, "mode": "anchor"}
+
+
+def normalize_prompt_set(name: str) -> str:
+    """Resolve old preset names while storing one canonical path in new runs."""
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", name):
+        raise DshError("Invalid prompt set name")
+    aliases = {"vip_20261201": "anchor/vip/v20261201", "lean_20261201": "anchor/lean/v20261201",
+               "vip/v20261201": "anchor/vip/v20261201", "lean/v20261201": "anchor/lean/v20261201"}
+    return aliases.get(name, name)
+
+
+def prompt_family(name: str) -> str:
+    parts = normalize_prompt_set(name).split("/")
+    return parts[1] if parts[0] == "anchor" and len(parts) == 3 else parts[0]
 
 
 def load_chain(path: Path, name: str = "") -> dict:
     """Read the stage chain a prompt set declares; absent file means the full chain.
 
-    A set may drop stages (for example skip step1 商品理解 in the lean preset). The
-    chain is data, not code: editing chain.json changes the run without touching
-    the pipeline, and each run snapshots it into state.json for reproducibility.
+    A set may declare its stage subset and reuse another preset's stage PE.
+    Each run snapshots the chain into state.json for reproducibility.
     """
     file = path / CHAIN_FILE
     data = dict(DEFAULT_CHAIN)
@@ -73,38 +87,46 @@ def load_chain(path: Path, name: str = "") -> dict:
             data = json.loads(file.read_text(encoding="utf-8"))
         except ValueError as exc:
             raise DshError(f"Prompt set {name or path.name} has an unreadable {CHAIN_FILE}: {exc}")
-    if not isinstance(data, dict) or set(data) - {"stages", "review", "mode"}:
-        raise DshError(f"{CHAIN_FILE} accepts only stages and review")
+    if not isinstance(data, dict) or set(data) - {"stages", "review", "mode", "prompts"}:
+        raise DshError(f"{CHAIN_FILE} accepts only stages, review, mode and prompts")
     stages, review = data.get("stages"), data.get("review", [])
-    if (not isinstance(stages, list) or not stages or any(not isinstance(item, str) for item in stages)
+    mode = data.get("mode", "easy" if name.startswith("easy/") else "enhance" if name.startswith("enhance/") else "anchor")
+    if mode not in {"anchor", "easy", "enhance"}:
+        raise DshError(f"{CHAIN_FILE} has an unknown mode")
+    if (not isinstance(stages, list) or (not stages and mode != "easy") or any(not isinstance(item, str) for item in stages)
             or any(item not in CHAIN_STAGES for item in stages) or len(set(stages)) != len(stages)
             or stages != sorted(stages)):
-        raise DshError(f"{CHAIN_FILE} stages must be a non-empty ascending subset of {', '.join(CHAIN_STAGES)}")
-    for required in ("step0", "step4"):
-        if required not in stages:
-            raise DshError(f"{CHAIN_FILE} must keep stage {required}; it feeds every later stage")
+        raise DshError(f"{CHAIN_FILE} stages must be an ascending subset of {', '.join(CHAIN_STAGES)}")
+    if mode == "easy" and stages:
+        raise DshError(f"{CHAIN_FILE} easy mode has no text stages")
+    if mode != "easy":
+        for required in ("step0", "step4"):
+            if required not in stages:
+                raise DshError(f"{CHAIN_FILE} must keep stage {required}; it feeds every later stage")
     if not isinstance(review, list) or any(not isinstance(item, str) for item in review):
         raise DshError(f"{CHAIN_FILE} review must be a list")
-    if set(review) - set(stages) - {"step2", "step4"}:
-        raise DshError(f"{CHAIN_FILE} review must be a subset of the declared step2/step4 stages")
-    return {"stages": stages, "review": review}
+    if set(review) - ({"step2"} & set(stages)) or len(set(review)) != len(review):
+        raise DshError(f"{CHAIN_FILE} review may only contain step2")
+    prompts = data.get("prompts", {})
+    if not isinstance(prompts, dict) or set(prompts) - set(stages):
+        raise DshError(f"{CHAIN_FILE} prompts must map declared stages")
+    for stage, source in prompts.items():
+        if not isinstance(source, str) or Path(source).is_absolute() or ".." in Path(source).parts:
+            raise DshError(f"{CHAIN_FILE} has an invalid prompt path for {stage}")
+        target = (PROMPT_ROOT / source).resolve()
+        if (PROMPT_ROOT.resolve() not in target.parents or Path(source).name != PE_NAMES[stage]
+                or not target.is_file()):
+            raise DshError(f"{CHAIN_FILE} cannot resolve prompt for {stage}: {source}")
+    return {"stages": stages, "review": review, "prompts": prompts, "mode": mode}
 
 
 def resolve_prompt_set(name: str) -> Path:
-    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+(?:/[A-Za-z0-9_-]+)*", name):
-        raise DshError("Invalid prompt set name")
-    aliases = {"vip_20261201": "vip/v20261201", "lean_20261201": "lean/v20261201"}
-    name = aliases.get(name, name)
-    path = None
-    for base in (PROMPT_ROOT, PROMPT_ROOT / "anchor"):
-        candidate = (base / name).resolve()
-        if base.resolve() in candidate.parents and candidate.is_dir():
-            path = candidate
-            break
-    if path is None:
+    name = normalize_prompt_set(name)
+    path = (PROMPT_ROOT / name).resolve()
+    if PROMPT_ROOT.resolve() not in path.parents or not path.is_dir():
         raise DshError("Unknown prompt set: " + name)
     chain = load_chain(path, name)
-    required = [PE_NAMES[stage] for stage in chain["stages"]]
+    required = [PE_NAMES[stage] for stage in chain["stages"] if stage not in chain["prompts"]]
     if chain["review"]:
         required.append("step3_一次审修.md")
     missing = [item for item in required if not (path / item).is_file()]
@@ -119,12 +141,48 @@ def prompt_dir_for(state: dict) -> Path:
     return resolve_prompt_set(state.get("prompt_set") or DEFAULT_PROMPT_SET)
 
 
+def stage_prompt_file(state: dict, stage: str) -> Path:
+    chain = state.get("stage_chain") or load_chain(prompt_dir_for(state), state.get("prompt_set") or DEFAULT_PROMPT_SET)
+    if stage not in chain["stages"]:
+        raise DshError("Stage is not part of this prompt chain: " + stage)
+    source = chain.get("prompts", {}).get(stage)
+    if source:
+        if (not isinstance(source, str) or Path(source).is_absolute() or ".." in Path(source).parts
+                or Path(source).name != PE_NAMES[stage]):
+            raise DshError("Run snapshot has an invalid prompt path for " + stage)
+        path = (PROMPT_ROOT / source).resolve()
+        if PROMPT_ROOT.resolve() not in path.parents:
+            raise DshError("Run snapshot prompt leaves the prompt directory: " + stage)
+    else:
+        path = prompt_dir_for(state) / PE_NAMES[stage]
+    if not path.is_file():
+        raise DshError("Stage prompt is missing: " + str(path))
+    return path
+
+
 def stage_chain(state: dict):
     """Stage order for this run; snapshotted at init, full chain for older runs."""
     recorded = state.get("stage_chain")
     if isinstance(recorded, dict) and isinstance(recorded.get("stages"), list) and recorded["stages"]:
         return list(recorded["stages"])
     return list(load_chain(prompt_dir_for(state))["stages"])
+
+
+def run_mode(state: dict) -> str:
+    chain = state.get("stage_chain")
+    return chain.get("mode", "anchor") if isinstance(chain, dict) else "anchor"
+
+
+def normalized_for_mode(production: dict, mode: str, rules=PRODUCTION_RULES) -> dict:
+    return enhance_production(production) if mode == "enhance" else normalize_production(production, rules)
+
+
+def locked_for_mode(production: dict, mode: str, rules=PRODUCTION_RULES) -> dict:
+    return enhance_production(production) if mode == "enhance" else locked_production(production, rules)
+
+
+def effective_for_mode(production: dict, changes: dict, mode: str, rules=PRODUCTION_RULES) -> dict:
+    return enhance_production(production, changes) if mode == "enhance" else effective_production(production, changes, rules)
 SKILLS = ("ecommerce-hosts", "ecommerce-locations", "overseas-ecommerce-writer", "overseas-ecommerce-director")
 
 
@@ -190,14 +248,15 @@ def collection_production(production):
 
 
 def ensure_locked_snapshot(state, original, readonly_legacy=False):
-    """Keep original fingerprints and all ten raw locked values unchanged."""
+    """Keep original fingerprints and this run's locked values unchanged."""
     if state.get("input_sha256") is not None and input_fingerprint(original) != state["input_sha256"]:
         raise DshError("Run input differs from the initialized snapshot; initialize a new run")
     fixed = state.get("locked_production")
     if fixed is not None:
         production = original["制作参数"]
-        validated = locked_production(collection_production(production) if readonly_legacy else production)
-        current = ({key: production[key] if key in production else fixed.get(key) for key in LOCKED_FIELDS}
+        mode = run_mode(state)
+        validated = locked_for_mode(collection_production(production) if readonly_legacy else production, mode, state.get("production_rules", "legacy-ten"))
+        current = ({key: production[key] if key in production else fixed.get(key) for key in fixed}
                    if readonly_legacy else validated)
         if current != fixed or any(type(current[key]) is not type(fixed.get(key)) for key in current):
             raise DshError("Locked production settings differ from the initialized run")
@@ -394,9 +453,9 @@ def reject_null(value):
 
 def validate_output(stage, value, image_prompts_enabled=False, production=None, product=None, writer=None,
                     prompt_set=DEFAULT_PROMPT_SET):
-    """Validate the literal stage contract, optionally against upstream context."""
+    """Offline contract check; the pipeline does not call this for stage gating."""
     reject_null(value)
-    if prompt_set == "lean_20261201" and stage in {"step2", "step4"}:
+    if prompt_family(prompt_set) == "lean" and stage in {"step2", "step4"}:
         return validate_lean_stage_output(stage, value, production, writer, image_prompts_enabled)
     return validate_stage_output(stage, value, image_prompts_enabled, production, product, writer)
 
@@ -408,35 +467,54 @@ def image_prompt_setting(original):
     return value == "是"
 
 
-def stage_input(stage, original, results, matching_refs=None):
+def stage_input(stage, original, results, matching_refs=None, mode="anchor", rules=PRODUCTION_RULES):
     sources = customer_sources(original) if stage in {"step0", "step1"} else None
     refs = {"搭配参考图": matching_refs} if matching_refs else {}
     if stage == "step0":
-        return {**sources, **refs, "制作参数": locked_production(original["制作参数"])}
+        settings = locked_for_mode(original["制作参数"], mode, rules)
+        if mode == "anchor" and rules == PRODUCTION_RULES:
+            settings.update(FIXED_FIELDS)
+        return {**sources, **refs, "制作参数": settings,
+                "创作模式": "增强模式" if mode == "enhance" else "主播模式",
+                "是否人脸遮盖": original.get("是否人脸遮盖", "否")}
     if stage == "step1":
         return {**sources, **refs, "客户信息整理": customer_brief(results["step0"])}
     if stage == "step2":
+        if mode == "enhance":
+            storyboard = original.get("分镜剧本")
+            if not isinstance(storyboard, str) or not storyboard.strip():
+                raise DshError("增强模式需要非空的 分镜剧本")
+            value = {"分镜剧本": storyboard, "制作参数": enhance_production(original["制作参数"]),
+                     "编剧 skill": original.get("编剧 skill", "overseas-ecommerce-writer"), **refs}
+            if results.get("step1") is not None:
+                value["商品理解"] = results["step1"]
+            for key in ("搭配要求", "重做反馈"):
+                if isinstance(original.get(key), str) and original[key].strip():
+                    value[key] = original[key].strip()
+            return value
         allowed = ["制作参数", "编剧名字", "剧情构想数量", "主播 skill", "场地 skill", "编剧 skill"]
         value = {key: original[key] for key in allowed if key in original}
-        selection = selection_of(original)
+        selection = selection_of(original, rules)
         value["客户指定主播"] = selection["主播"]
         value["客户指定主播基础穿搭"] = selection["穿搭"]
         value["场地名字"] = selection["场地"]
-        value["制作参数"] = normalize_production(original["制作参数"])
+        value["制作参数"] = normalize_production(original["制作参数"], rules)
+        value["创作模式"] = "主播模式"
         value["客户信息整理"] = customer_brief(results["step0"])
         if results.get("step1") is not None:
             value["商品理解"] = results["step1"]
+        if isinstance(original.get("重做反馈"), str) and original["重做反馈"].strip():
+            value["重做反馈"] = original["重做反馈"].strip()
         value.update(refs)
         return value
     value = {"制作参数": results.get("有效制作参数", original["制作参数"]), "编剧稿": results["step2"],
-             "主播 skill": original.get("主播 skill", "ecommerce-hosts"),
-             "场地 skill": original.get("场地 skill", "ecommerce-locations"),
              "导演 skill": original.get("导演 skill", "overseas-ecommerce-director"),
              "补充素材生图提示词": "是" if image_prompt_setting(original) else "否"}
-    selection = selection_of(original)
-    value["主播编号"] = selection["主播"]
-    value["穿搭编号"] = selection["穿搭"]
-    value["场地编号"] = selection["场地"]
+    if mode == "anchor":
+        selection = selection_of(original, rules)
+        value.update({"主播 skill": original.get("主播 skill", "ecommerce-hosts"),
+                      "场地 skill": original.get("场地 skill", "ecommerce-locations"),
+                      "主播编号": selection["主播"], "穿搭编号": selection["穿搭"], "场地编号": selection["场地"]})
     if results.get("step1") is not None:
         value["商品理解"] = results["step1"]
     if results.get("编剧稿问题"):
@@ -480,10 +558,9 @@ def get_history(client, session_id, after_seq):
 
 
 def review_enabled(state, stage):
-    if state.get("workflow_mode") != "review-once":
+    if stage != "step2" or state.get("workflow_mode") != "review-once":
         return False
-    # Legacy runs created before the chain existed reviewed both step2 and step4.
-    stages = state.get("review_stages", ["step2", "step4"])
+    stages = state.get("review_stages", ["step2"])
     return stage in stages
 
 
@@ -504,19 +581,8 @@ def inspect_text(run_dir, state, stage, text):
         return None, [str(exc)]
     if not isinstance(value, dict):
         return None, ["阶段回复不是 JSON 对象；原文仍会交给下游模型"]
-    if state.get("prompt_set") == "lean_20261201" and stage in {"step2", "step4"}:
-        try:
-            original = read_json(run_dir / "input.json")
-            if stage == "step2":
-                production, writer = original["制作参数"], None
-            else:
-                upstream = state["steps"]["step2"]
-                production = read_json(run_dir / upstream["effective_production"])
-                writer = load_result(run_dir, upstream)
-            validate_output(stage, value, image_prompts_enabled=image_prompt_setting(original),
-                            production=production, writer=writer, prompt_set="lean_20261201")
-        except (DshError, KeyError, TypeError, ValueError) as exc:
-            return value, ["Lean 契约：" + str(exc)]
+    # Contract checkers are offline tools. Model output, including an abnormal
+    # envelope, is archived and handed downstream for later log inspection.
     return value, []
 
 
@@ -544,6 +610,10 @@ def adopt_text(run_dir, state, stage, text, extra_issues=()):
     (attempt / "adopted.txt").write_text(text, encoding="utf-8")
     value, issues = inspect_text(run_dir, state, stage, text)
     step["issues"] = list(dict.fromkeys([*issues, *extra_issues]))
+    if value is None and stage == "step4" and text.strip():
+        previous = load_result(run_dir, step) if step.get("result") else {}
+        value = {**(previous if isinstance(previous, dict) else {}),
+                 "详细分镜剧本": unescape_text(text)}
     if value is not None:
         path = attempt / "adopted-result.json"
         save_json(path, value)
@@ -552,10 +622,11 @@ def adopt_text(run_dir, state, stage, text, extra_issues=()):
         step.pop("result", None)
     if stage == "step2":
         original = read_json(run_dir / "input.json")["制作参数"]
-        effective = normalize_production(original)
+        mode = run_mode(state)
+        effective = normalized_for_mode(original, mode, state.get("production_rules", "legacy-ten"))
         try:
             if value is not None and isinstance(value.get("制作参数调整"), dict):
-                candidate = effective_production(original, value["制作参数调整"])
+                candidate = effective_for_mode(original, value["制作参数调整"], mode, state.get("production_rules", "legacy-ten"))
                 if video_settings(candidate) != state.get("video_settings", video_settings(original)):
                     raise DshError("制作参数调整改变锁定视频设置")
                 effective = candidate
@@ -585,12 +656,27 @@ def review_input(run_dir, state, stage):
     payload = {"阶段": stage, "稿件文本": document,
                "客户要求": {key: original.get(key, "") for key in ("创作要求", "商品详情", "搭配要求")},
                "操作依据": brief.get("商品操作流程", []) if isinstance(brief, dict) else brief,
-               "商品理解": product.get("商品", {}) if isinstance(product, dict) else product,
+               "商品理解": product,
                "机器检查提示": step.get("issues", [])}
-    if state.get("prompt_set") == "lean_20261201" and isinstance(brief, dict):
+    if prompt_family(state.get("prompt_set") or DEFAULT_PROMPT_SET) == "lean" and isinstance(brief, dict):
         payload["客户要求"] = {key: brief.get(key, []) for key in
                            ("创作要求", "客户表达重点", "搭配要求", "创作参考")}
-        payload["制作参数"] = normalize_production(original["制作参数"])
+    if run_mode(state) == "enhance":
+        payload["分镜剧本"] = original.get("分镜剧本", "")
+        payload["商品理解"] = product
+    effective_path = step.get("effective_production")
+    payload["制作参数"] = (read_json(run_dir / effective_path) if effective_path else
+                           normalized_for_mode(original["制作参数"], run_mode(state),
+                                               state.get("production_rules", "legacy-ten")))
+    if run_mode(state) == "anchor":
+        payload["创作模式"] = "主播模式"
+    if isinstance(original.get("重做反馈"), str) and original["重做反馈"].strip():
+        payload["重做反馈"] = original["重做反馈"].strip()
+    refs = matching_input(state)
+    if refs:
+        payload["搭配参考图"] = refs
+    if isinstance(product, dict) and product.get("搭配参考") is not None:
+        payload["搭配参考"] = product["搭配参考"]
     if step.get("review_focus"):
         payload["已知疑点"] = step["review_focus"]
     parallel = [line.strip() for line in document.splitlines() if
@@ -600,12 +686,15 @@ def review_input(run_dir, state, stage):
         payload["并行操作核对片段"] = parallel[:6]
     if stage == "step4":
         upstream = state["steps"]["step2"]
-        if state.get("prompt_set") == "lean_20261201" and upstream.get("effective_production"):
-            payload["制作参数"] = read_json(run_dir / upstream["effective_production"])
+        if run_mode(state) == "enhance" or prompt_family(state.get("prompt_set") or DEFAULT_PROMPT_SET) == "lean":
+            if upstream.get("effective_production"):
+                payload["制作参数"] = read_json(run_dir / upstream["effective_production"])
         writer = (read_json(run_dir / upstream["result"]) if upstream.get("result") else
                   (run_dir / upstream["attempt"] / "adopted.txt").read_text(encoding="utf-8"))
         keys = (("本片设定", "本片展示搭配", "镜头", "创作资产补充建议")
-                if state.get("prompt_set") == "lean_20261201" else ("剧情设计", "口播字幕与配时"))
+                if prompt_family(state.get("prompt_set") or DEFAULT_PROMPT_SET) == "lean" else
+                ("本片设定", "参考分镜处理", "本片展示搭配", "镜头", "创作资产补充建议")
+                if run_mode(state) == "enhance" else ("剧情设计", "口播字幕与配时"))
         payload["编剧稿"] = ({key: writer[key] for key in keys if key in writer}
                            if isinstance(writer, dict) else writer)
         payload["遗留问题"] = upstream.get("issues", [])
@@ -614,6 +703,8 @@ def review_input(run_dir, state, stage):
 
 def submit_review(client, run_dir, state, stage):
     step = state["steps"][stage]
+    if step.get("review"):
+        raise DshError("本阶段已提交过一次审修；使用 collect 查询，不再提交")
     if "review" not in state.get("stage_models", {}):
         raise DshError("该 run 初始化时没有审修模型快照，请新建 run")
     attempt = run_dir / step["attempt"] / "review"
@@ -685,6 +776,12 @@ def require_previous(state, stage):
             raise DshError(f"Stage {previous} must complete its generation and review before {stage}")
 
 
+def require_unsubmitted_text(state, stage):
+    """One text submission per stage, even after failure or an unknown receipt."""
+    if state.get("steps", {}).get(stage):
+        raise DshError("本阶段已有提交记录；使用 collect 查询，重做请新建 run")
+
+
 def load_result(run_dir, item):
     path = run_dir / item["result"]
     if path.suffix == ".txt":
@@ -693,6 +790,29 @@ def load_result(run_dir, item):
         return read_json(path)
     except (DshError, OSError, ValueError):
         return path.read_text(encoding="utf-8")
+
+
+def ensure_effective_production(run_dir, state):
+    """Check the saved settings against the adopted writer reply before use."""
+    step = state.get("steps", {}).get("step2", {})
+    relative = step.get("effective_production")
+    if not relative:
+        raise DshError("step2 has no adopted production snapshot")
+    original = read_json(run_dir / "input.json")["制作参数"]
+    mode = run_mode(state)
+    expected = normalized_for_mode(original, mode, state.get("production_rules", "legacy-ten"))
+    writer = (load_result(run_dir, step) if step.get("result") else
+              (run_dir / step["attempt"] / "adopted.txt").read_text(encoding="utf-8"))
+    if isinstance(writer, dict) and isinstance(writer.get("制作参数调整"), dict):
+        try:
+            candidate = effective_for_mode(original, writer["制作参数调整"], mode, state.get("production_rules", "legacy-ten"))
+            if video_settings(candidate) == state.get("video_settings", video_settings(original)):
+                expected = candidate
+        except (DshError, KeyError, TypeError, ValueError):
+            pass
+    if read_json(run_dir / relative) != expected:
+        raise DshError("Effective production differs from adopted writer adjustments")
+    return expected
 
 
 def wait_and_save(client, run_dir, state, stage, seconds, readonly_legacy=False):
@@ -731,12 +851,6 @@ def wait_and_save(client, run_dir, state, stage, seconds, readonly_legacy=False)
                     save_json(attempt / "result.json", initial)
             except DshError:
                 pass
-            if isinstance(initial, dict) and initial.get("状态") == "不正常":
-                step["status"] = "blocked"
-                step["issues"] = ["模型返回不正常状态，已阻断下游"]
-                save_json(run_dir / "state.json", state)
-                print(f"阶段 {stage}: blocked（模型自报不正常）")
-                return
             step["status"] = "completed"
             adopt_text(run_dir, state, stage, text)
             step["initial_issues"] = list(step["issues"])
@@ -760,18 +874,32 @@ def wait_and_save(client, run_dir, state, stage, seconds, readonly_legacy=False)
             else:
                 save_json(attempt / "result.json", value)
                 step["result"] = str((attempt / "result.json").relative_to(run_dir))
-                step["status"] = "blocked" if value.get("状态") == "不正常" else "completed"
+                step["status"] = "completed"
+                if value.get("状态") == "不正常":
+                    step["issues"].append("模型返回不正常状态；保留原稿供后续和日志核对")
             if stage == "step0" and step["status"] == "completed":
                 step["issues"] = list(dict.fromkeys([*step.get("issues", []),
-                                                     *materialize_images(client, run_dir, state, attempt, value, text, save_json)]))
-            if stage == "step2" and step["status"] == "completed" and value is not None:
+                                                     *materialize_images(client, run_dir, state, attempt, value, text, save_json,
+                                                                         mask_faces=state.get("face_masking", False))]))
+            if stage == "step2" and step["status"] == "completed":
                 original = read_json(run_dir / "input.json")["制作参数"]
-                effective = effective_production(original, value.get("制作参数调整", {}))
+                mode = run_mode(state)
+                effective = normalized_for_mode(original, mode, state.get("production_rules", "legacy-ten"))
+                if isinstance(value, dict) and isinstance(value.get("制作参数调整"), dict):
+                    try:
+                        effective = effective_for_mode(original, value["制作参数调整"], mode, state.get("production_rules", "legacy-ten"))
+                    except (DshError, KeyError, TypeError, ValueError) as exc:
+                        step["issues"].append("制作参数调整未采用：" + str(exc))
                 save_json(attempt / "effective-production.json", effective)
                 step["effective_production"] = str((attempt / "effective-production.json").relative_to(run_dir))
-            if stage == "step4" and step["status"] == "completed" and value is not None:
-                document = value.get("详细分镜剧本", "")
-                (attempt / "director.md").write_text(unescape_text(document), encoding="utf-8")
+                if review_enabled(state, stage) and not text.strip():
+                    step["review"] = {"status": "completed", "skipped": True,
+                                      "error": "初稿为空，跳过审修；保留原文供下游处理"}
+                    step["issues"].append(step["review"]["error"])
+            if stage == "step4" and step["status"] == "completed" and isinstance(value, dict):
+                document = value.get("详细分镜剧本")
+                if isinstance(document, str) and document.strip():
+                    (attempt / "director.md").write_text(unescape_text(document), encoding="utf-8")
             step.pop("error", None)
         except DshError as exc:
             step["status"] = "failed"
@@ -813,46 +941,11 @@ def wait_review(client, run_dir, state, stage, seconds):
         review["finish_reason"] = endings[-1]["data"].get("reason", {}).get("kind") if endings else None
         if review["finish_reason"] != "completed" or not text.strip():
             review["error"] = "审修回合未正常完成或没有返回文本，保留初稿"
-            if state.get("prompt_set") == "lean_20261201" and stage == "step2" and step.get("initial_issues"):
-                step["status"] = "failed"
-                review["error"] = "Lean 初稿未通过契约且审修未完成：" + "；".join(step["initial_issues"])
             review["status"] = "completed"
             save_json(run_dir / "state.json", state)
             print(review["error"])
             return
         adopt_text(run_dir, state, stage, text)
-        if state.get("prompt_set") == "lean_20261201" and stage == "step2":
-            adopted = read_json(run_dir / step["result"]) if step.get("result") else None
-            if step["issues"] or (isinstance(adopted, dict) and adopted.get("状态") == "不正常"):
-                step["status"] = "blocked" if isinstance(adopted, dict) and adopted.get("状态") == "不正常" else "failed"
-                review["error"] = "；".join(step["issues"]) or "审修稿返回不正常状态"
-                review["status"] = "completed"
-                save_json(run_dir / "state.json", state)
-                print("Lean 审修稿未通过契约：" + review["error"])
-                return
-        if state.get("prompt_set") == "lean_20261201" and stage == "step4":
-            upstream = state["steps"]["step2"]
-            writer = load_result(run_dir, upstream)
-            production = read_json(run_dir / upstream["effective_production"])
-            try:
-                original_director = read_json(run_dir / step["result"])
-                adopted_director = {"详细分镜剧本": text,
-                                    "创作资产补充建议": original_director["创作资产补充建议"]}
-                source = read_json(run_dir / "input.json")
-                validate_output("step4", adopted_director,
-                                image_prompts_enabled=image_prompt_setting(source),
-                                production=production, writer=writer, prompt_set="lean_20261201")
-            except (DshError, KeyError, TypeError, ValueError) as exc:
-                step["status"] = "failed"
-                review["status"] = "completed"
-                review["error"] = "Lean 导演审修稿未通过契约：" + str(exc)
-                save_json(run_dir / "state.json", state)
-                print(review["error"])
-                return
-            adopted_result = run_dir / step["attempt"] / "adopted-result.json"
-            save_json(adopted_result, adopted_director)
-            step["result"] = str(adopted_result.relative_to(run_dir))
-            step["issues"] = []
         review["status"] = "completed"
         save_json(run_dir / "state.json", state)
         print(f"阶段 {stage} 已完成一次审修；采用稿：{run_dir / step['attempt'] / 'adopted.txt'}")
@@ -875,7 +968,7 @@ def main(argv=None):
     init.add_argument("--stage-models", type=Path,
                       help="Per-stage model selection; defaults to the selected prompt set's model schedule")
     init.add_argument("--prompt-set", default=DEFAULT_PROMPT_SET,
-                      help="Prompt folder under prompts/; default vip_20261201; use lean_20261201 for the simplified set")
+                      help="Prompt preset: anchor/vip/v20261201 (CLI default), anchor/lean/v20261201 or enhance/v20261201; easy has a separate runner")
     init.add_argument("--review-stages", default=None,
                       help="Comma-separated stages with one automatic review; default comes from the prompt set chain.json")
     init.add_argument("--provider", help="Override the provider for all three stages")
@@ -885,10 +978,10 @@ def main(argv=None):
         sub = commands.add_parser(command)
         sub.add_argument("run_id")
         if command != "show":
-            sub.add_argument("stage", choices=["step2", "step4"] if command == "review" else [*PE_NAMES, "step_final"])
+            sub.add_argument("stage", choices=["step2"] if command == "review" else [*PE_NAMES, "step_final"])
             sub.add_argument("--wait", type=float, default=600)
         if command == "run":
-            sub.add_argument("--retry", action="store_true", help="Explicitly retry a terminal failed/blocked step")
+            sub.add_argument("--retry", action="store_true", help="Legacy flag; text stages require a new run for a redo")
         if command == "review":
             sub.add_argument("--review-model", help="Only this independent review session uses this model")
             sub.add_argument("--review-effort", help="Reasoning level supported by the review model")
@@ -939,33 +1032,44 @@ def main(argv=None):
             raise DshError("Input must contain 制作参数")
         customer_sources(original)
         image_prompt_setting(original)
-        normalize_production(original["制作参数"])
+        if original.get("是否人脸遮盖", "否") not in {"是", "否"}:
+            raise DshError("是否人脸遮盖 must be 是 or 否")
+        prompt_set = normalize_prompt_set(args.prompt_set)
+        prompt_dir = resolve_prompt_set(prompt_set)
+        chain = load_chain(prompt_dir, prompt_set)
+        if chain["mode"] == "easy":
+            raise DshError("Easy mode has no DSH text stages; use scripts/easy_video.py")
+        normalized_for_mode(original["制作参数"], chain["mode"])
         settings = video_settings(original["制作参数"])
-        fixed = locked_production(original["制作参数"])
+        fixed = locked_for_mode(original["制作参数"], chain["mode"])
         images = [image.resolve(strict=True) for image in args.image]
         model_file = args.stage_models or ROOT / "config" / (
-            "stage_models_lean.json" if args.prompt_set == "lean_20261201" else "stage_models.json")
+            "stage_models_lean.json" if prompt_family(prompt_set) == "lean" else "stage_models.json")
         schedule = load_stage_models(model_file, args.provider, args.model, args.reasoning_effort)
-        prompt_dir = resolve_prompt_set(args.prompt_set)
-        chain = load_chain(prompt_dir, args.prompt_set)
         policy_file = prompt_dir / "step_final_policy.json"
         prompt_policy = read_json(policy_file) if policy_file.is_file() else {}
         if args.review_stages is None:
             review_stages = list(chain["review"])
         else:
             review_stages = [item.strip() for item in args.review_stages.split(",") if item.strip()]
-            if set(review_stages) - {"step2", "step4"}:
-                raise DshError("--review-stages must be a comma-separated subset of step2,step4")
+            if set(review_stages) - {"step2"}:
+                raise DshError("--review-stages may contain only step2")
         if set(review_stages) - set(chain["stages"]):
             raise DshError("--review-stages names a stage this prompt set does not run: " +
                            ", ".join(sorted(set(review_stages) - set(chain["stages"]))))
         catalog = client.rpc("session/modelCatalog", {})
         require_available_models(catalog, schedule)
         client.rpc("health", {}, channel="ads-video")
-        video_health = client.rpc("video/health", {}, channel="ads-video")
-        if matching and video_health.get("matchingReferences") is not True:
-            raise DshError("DSH plugin lacks matching reference support; install the current plugin before starting this case")
-        require_installed_assets(video_health, selection_of(original), normalize_production(original["制作参数"]))
+        try:
+            video_config = read_json(ROOT / "config" / "video_stage.json")
+        except (OSError, DshError):
+            video_config = {}
+        if video_config.get("provider") != "yy":
+            video_health = client.rpc("video/health", {}, channel="ads-video")
+            if matching and video_health.get("matchingReferences") is not True:
+                raise DshError("DSH plugin lacks matching reference support; install the current plugin before starting this case")
+            if chain["mode"] == "anchor":
+                require_installed_assets(video_health, selection_of(original), normalize_production(original["制作参数"]))
         run_id = "ads-" + uuid.uuid4().hex[:16]
         run_dir = ROOT / "runs" / run_id
         run_dir.mkdir(parents=True, mode=0o700)
@@ -991,19 +1095,17 @@ def main(argv=None):
                                        "sha256": hashlib.sha256(destination.read_bytes()).hexdigest()})
         # The server is authoritative: persist the returned identity, never replace it later.
         created = client.request("session/create", {"cwd": server_cwd, "sessionId": run_id + "-step0"})
-        try:
-            video_config = read_json(ROOT / "config" / "video_stage.json")
-        except (OSError, DshError):
-            video_config = {}
         state = {"run_id": run_id, "session_id": created["sessionId"],
                  "sessions": {"step0": created["sessionId"]},
-                 "selection": selection_of(original),
+                 "selection": selection_of(original) if chain["mode"] == "anchor" else {},
                  "video_profile": video_config.get("video_profile", "seedance-fast-ark"),
                  "url": client.base,
                  "server_cwd": server_cwd, "stage_models": schedule,
                  "video_settings": settings, "locked_production": fixed, "input_sha256": input_fingerprint(original),
+                 "face_masking": original.get("是否人脸遮盖", "否") == "是",
                  "workflow_mode": "review-once", "review_stages": review_stages,
-                 "prompt_set": args.prompt_set, "stage_chain": chain, "prompt_policy": prompt_policy,
+                 "production_rules": PRODUCTION_RULES,
+                 "prompt_set": prompt_set, "stage_chain": chain, "prompt_policy": prompt_policy,
                  "images": snapshot_images, "product_images": product_snapshots, "steps": {}}
         if matching_snapshots:
             state["matching_images"] = matching_snapshots
@@ -1013,7 +1115,8 @@ def main(argv=None):
         select_stage_model(client, state, "step0")
         skills = client.request("skills/list", {"sessionId": state["session_id"]})
         save_json(run_dir / "skills.json", skills)
-        missing = set(SKILLS) - {skill["name"] for skill in skills["skills"]}
+        required_skills = set(SKILLS) if chain["mode"] == "anchor" else {"overseas-ecommerce-writer", "overseas-ecommerce-director"}
+        missing = required_skills - {skill["name"] for skill in skills["skills"]}
         if missing:
             raise DshError("DSH did not discover required skills: " + ", ".join(sorted(missing)))
         print(f"run_id: {run_id}\nsession_id: {state['session_id']}\n未执行模型。下一步：run {run_id} step0")
@@ -1034,6 +1137,7 @@ def main(argv=None):
         checked_matching_files(run_dir, state)
         if args.command == "prepare":
             require_previous(state, "step_final")
+            ensure_effective_production(run_dir, state)
             prompt_file = args.user_prompt_file or COMMON_FINAL_PROMPT
             prepare_video(client, ROOT, run_dir, state, args.product_index,
                           prompt_file.resolve(strict=True), save_json, args.matching_assets,
@@ -1047,6 +1151,8 @@ def main(argv=None):
             raise DshError("--wait must be between 0 and 86400 seconds")
         stage = args.stage
         require_previous(state, stage)
+        if stage == "step4" and args.command == "run":
+            ensure_effective_production(run_dir, state)
         if args.command == "review":
             step = state["steps"].get(stage, {})
             pending = step.get("review") or {}
@@ -1078,6 +1184,7 @@ def main(argv=None):
             if args.command == "collect":
                 collect_video(client, run_dir, state, save_json)
             else:
+                ensure_effective_production(run_dir, state)
                 submit_video(client, run_dir, state, save_json)
             return
         previous = state["steps"].get(stage)
@@ -1097,10 +1204,7 @@ def main(argv=None):
             wait_and_save(client, run_dir, state, stage, args.wait, readonly_legacy=True)
             return
         if previous:
-            if previous["status"] in {"submitted", "submission-unknown"}:
-                raise DshError("Submission may still be running; use collect instead")
-            if previous["status"] == "completed" or not args.retry:
-                raise DshError("This stage already ran; failed/blocked stages require explicit --retry")
+            require_unsubmitted_text(state, stage)
         if any(key > stage for key in state["steps"]):
             raise DshError("Later stages already exist; initialize a new run for upstream revisions")
         if stage in {"step0", "step1"}:
@@ -1126,13 +1230,17 @@ def main(argv=None):
                 results["step2"] = (run_dir / writer_step["attempt"] / "adopted.txt").read_text(encoding="utf-8")
             window = None
             if isinstance(results.get("step2"), dict):
-                window = results["step2"].get("口播字幕与配时", {}).get("配时评估", {}).get("动作与辨认窗口")
+                speech = results["step2"].get("口播字幕与配时")
+                timing = speech.get("配时评估") if isinstance(speech, dict) else None
+                window = timing.get("动作与辨认窗口") if isinstance(timing, dict) else None
             else:
                 adopted_result = run_dir / writer_step["attempt"] / "adopted-result.json"
                 if adopted_result.is_file():
                     try:
                         structured = read_json(adopted_result)
-                        window = structured.get("口播字幕与配时", {}).get("配时评估", {}).get("动作与辨认窗口")
+                        speech = structured.get("口播字幕与配时") if isinstance(structured, dict) else None
+                        timing = speech.get("配时评估") if isinstance(speech, dict) else None
+                        window = timing.get("动作与辨认窗口") if isinstance(timing, dict) else None
                     except (DshError, OSError, ValueError):
                         window = None
             if window is not None:
@@ -1143,13 +1251,10 @@ def main(argv=None):
             if not effective_path:
                 raise DshError("step2 has no effective production snapshot")
             results["有效制作参数"] = read_json(run_dir / effective_path)
-            if not review_enabled(state, "step2"):
-                if normalize_production(results["有效制作参数"]) != effective_production(original["制作参数"], results["step2"]["制作参数调整"]):
-                    raise DshError("Effective production snapshot differs from the adopted writer adjustments")
-            if state.get("locked_production") is not None and locked_production(results["有效制作参数"]) != state["locked_production"]:
+            if state.get("locked_production") is not None and locked_for_mode(results["有效制作参数"], run_mode(state), state.get("production_rules", "legacy-ten")) != state["locked_production"]:
                 raise DshError("Effective production differs from the initialized locked settings")
-        payload = stage_input(stage, original, results, matching_input(state))
-        prompt = (prompt_dir_for(state) / PE_NAMES[stage]).read_text(encoding="utf-8")
+        payload = stage_input(stage, original, results, matching_input(state), mode=run_mode(state), rules=state.get("production_rules", "legacy-ten"))
+        prompt = stage_prompt_file(state, stage).read_text(encoding="utf-8")
         installed = client.rpc("stage", {"sessionId": session_id, "stage": stage, "prompt": prompt}, channel="ads-video")
         prompt_hash = hashlib.sha256(prompt.encode()).hexdigest()
         if installed.get("promptSha256") != prompt_hash:

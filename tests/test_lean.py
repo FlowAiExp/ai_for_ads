@@ -1,5 +1,6 @@
 """Lean's compact output must survive the 02 -> 03 -> 04 handoff."""
 import copy
+from functools import partial
 import contextlib
 import io
 import json
@@ -16,6 +17,10 @@ from run_pipeline import inspect_text, load_stage_models, read_json, save_json, 
 from production import locked_production, normalize_production, video_settings
 from video_stage import prepare_video, render_user_prompt
 
+# Existing run snapshots use the original ten-field rules.
+locked_production = partial(locked_production, rules="legacy-ten")
+normalize_production = partial(normalize_production, rules="legacy-ten")
+
 ROOT = Path(__file__).resolve().parents[1]
 PRODUCTION = {"视频时长": 10, "画幅": "9:16", "清晰度": "480p", "是否生成音频": "是",
               "主播是否出镜": "是", "主播是否穿戴": "否", "语音语言": "英文",
@@ -28,7 +33,9 @@ def writer_fixture():
                      "人物与造型": "鹿鹿穿同一整套基础穿搭",
                      "场地与光线": "P002 木栈桥，明亮白天自然光",
                      "全片保持": ["同一原木椅、商品颜色、主播和光线"],
-                     "客户要求落点": [{"要求": "腰枕贴腰", "镜号": [2]}]},
+                     "客户要求落点": [{"要求": "腰枕贴腰", "镜号": [2]}],
+                     "配时预算": {"准备步骤镜号": [], "客户结果窗口": [
+                         {"要求": "腰枕贴腰", "镜号": 2, "开始秒": 5, "结束秒": 10}]}},
             "本片展示搭配": [],
             "镜头": [
                 {"镜号": 1, "开始秒": 0, "结束秒": 5, "作用": "看清成品关系",
@@ -98,7 +105,7 @@ class LeanContractTests(unittest.TestCase):
             validate_output("step4", director, production=PRODUCTION, writer=writer,
                             prompt_set="lean_20261201")
 
-    def test_both_presets_use_compact_matching_notes_and_full_stays_available(self):
+    def test_both_presets_use_full_matching_notes_and_compact_stays_available(self):
         assets = [{"assetId": "P002-room-image", "label": "room", "role": "reference_image"}]
         matching = [{"id": "matching-01", "说明": "参考对象：原木椅。本片用法：腰枕夹在腰与椅背之间。保持要求：左右固定点可见。"}]
         template = "{参考素材清单}"
@@ -110,15 +117,15 @@ class LeanContractTests(unittest.TestCase):
         self.assertIn("左右固定点可见", full)
         for preset in ("lean_20261201", "vip_20261201"):
             policy = read_json(ROOT / "prompts" / preset / "step_final_policy.json")
-            self.assertEqual(policy["matching_detail"], "compact", preset)
+            self.assertEqual(policy["matching_detail"], "full", preset)
 
-    def test_lean_review_default_is_low_without_changing_vip(self):
+    def test_lean_review_default_is_off_without_changing_vip(self):
         lean = load_stage_models(ROOT / "config/stage_models_lean.json")
         vip = load_stage_models(ROOT / "config/stage_models.json")
-        self.assertEqual(lean["review"]["reasoning_effort"], "low")
+        self.assertEqual(lean["review"]["reasoning_effort"], "off")
         self.assertEqual(vip["review"]["reasoning_effort"], "high")
 
-    def test_failed_review_does_not_release_an_invalid_lean_draft(self):
+    def test_failed_review_keeps_draft_without_content_gate(self):
         class EmptyReview:
             def request(self, method, args, **kwargs):
                 if method == "session/wait":
@@ -135,7 +142,8 @@ class LeanContractTests(unittest.TestCase):
             (run / "step2/review").mkdir(parents=True)
             with contextlib.redirect_stdout(io.StringIO()):
                 wait_review(EmptyReview(), run, state, "step2", 1)
-            self.assertEqual(state["steps"]["step2"]["status"], "failed")
+            self.assertEqual(state["steps"]["step2"]["status"], "completed")
+            self.assertEqual(state["steps"]["step2"]["review"]["status"], "completed")
 
     def test_director_review_updates_structured_result_and_video_snapshot(self):
         from video_stage import _director
@@ -187,14 +195,23 @@ class LeanContractTests(unittest.TestCase):
             source["制作参数"]["清晰度"] = "480p"
             save_json(run / "input.json", source)
             production = source["制作参数"]
+            production["是否生成音频"] = "是"
+            production["主播是否出镜"] = "是"
+            save_json(run / "input.json", source)
+            host_assets = root / ".agents/skills/ecommerce-hosts/assets.json"
+            save_json(host_assets, {"assets": {"Z001-C002-original-image": {"sha256": "a" * 64, "bytes": 1, "kind": "original"}}})
+            state["selection"] = {"主播": "Z001", "穿搭": "C002", "场地": "P001"}
+            state["production_rules"] = "anchor-four-v1"
             state["prompt_set"] = "lean_20261201"
             state["prompt_policy"] = read_json(ROOT / "prompts/lean_20261201/step_final_policy.json")
             state["video_settings"] = video_settings(production)
-            state["locked_production"] = locked_production(production)
+            state["locked_production"] = {key: production[key] for key in ("视频时长", "清晰度", "画幅", "语音语言")}
             writer = writer_fixture()
             writer["本片设定"]["人物与造型"] = "无人物，商品与搭配物始终同框"
             writer["本片设定"]["场地与光线"] = "P001 明亮房间，窗侧自然光"
             writer["本片设定"]["客户要求落点"] = []
+            writer["本片设定"]["配时预算"] = {"准备步骤镜号": [], "客户结果窗口": [
+                {"要求": "看清商品与搭配物的组合", "镜号": 1, "开始秒": 10, "结束秒": 15}]}
             writer["本片展示搭配"] = [arrangement()]
             writer["镜头"] = [{"镜号": 1, "开始秒": 0, "结束秒": 15, "作用": "看清组合",
                             "画面": "商品与搭配物从开场即组合好，同一支撑关系保持到片尾。",
@@ -222,7 +239,7 @@ class LeanContractTests(unittest.TestCase):
             request = read_json(run / state["steps"]["step_final"]["attempt"] / "prepare-request.json")
             self.assertEqual(request["settings"]["resolution"], "480p")
             self.assertIn("参考对象：搭配物", request["userPrompt"])
-            self.assertNotIn("本片用法", request["userPrompt"])
+            self.assertIn("本片用法", request["userPrompt"])
             self.assertIn("本片用法：与目标商品组合展示", request["matching"][0]["说明"])
             self.assertIn("### 镜头01", request["director"])
 

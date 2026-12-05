@@ -236,7 +236,7 @@ def write_error_log(path: Path, state: dict[str, Any]) -> None:
     """Internal diagnostics only; the task UI must not render this file."""
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = []
-    for item in state.get("model_errors") or []:
+    for item in state.get("model_errors") or state.get("errors") or []:
         if isinstance(item, dict):
             lines.append(f"[{item.get('at', '')}] {item.get('model', '')}: {item.get('error', '')}")
     path.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
