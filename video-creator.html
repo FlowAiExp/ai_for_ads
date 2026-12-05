@@ -328,6 +328,7 @@
       displayStatus: r.display_status || 'queued',
       status: statusLabel,
       progress: typeof r.progress === 'number' ? r.progress : 0,
+      stages: Array.isArray(r.stages) ? r.stages : [],
       script: '',
       reference: null,
       video: videoObj,
@@ -991,7 +992,21 @@
     const task={id:makeId(),productId:product.id,date:new Date(),mode:state.mode,submode:null,name:product.name,details:$('product-details').value.trim(),cover:state.products[0].url,images:[...state.products],resolution:state.resolution,videoProfile:state.videoProfile,ratio:state.ratio,duration:state.duration,voiceLanguage:state.voiceLanguage==='自定义'?($('voice-custom').value.trim()||'英文'):state.voiceLanguage,preview:false,depth:null,host:state.mode==='host'?$('host-select').value:null,scene:state.mode==='host'?$('scene-select').value:null,matching:state.mode==='simple'||state.mode==='host'?$('matching-text').value.trim():null,matchingImages:state.mode==='simple'||state.mode==='host'?[...state.matching]:[],enhance:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true',enhanceBrief:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true'?$('simple-enhance-brief').value.trim():null,feel:state.mode==='host'?state.feel:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true'?state.simpleFeel:null,brief:state.mode==='simple'?$('storyboard').value.trim():state.mode==='remake'?'':$('creative-brief').value.trim(),status:'排队生成中',progress:0,script:'',reference:state.mode==='remake'?state.referenceVideo?.name||null:null,referenceVideo:state.mode==='remake'?state.referenceVideo:null,video:null};
     state.tasks.unshift(task);state.activeTaskId=task.id;page('tasks');toast('任务已进入生成队列');
   };
-  function displayTaskStatus(task){if(task.video)return task.status||'已完成';if(task.displayStatus==='cancelled')return '已取消';if(task.demo)return task.status;return '排队生成中'}
+  const STAGE_LABELS = {step0:'资料整理',step1:'商品理解',step2:'编剧审修',step4:'导演分镜',step_final:'视频生成'};
+  function activeStageText(task){
+    if(task.video)return '已完成';
+    if(task.displayStatus==='cancelled')return '已取消';
+    const stages=task.stages||[];
+    const running=stages.find(s=>s.status==='running');
+    if(running)return '当前阶段：'+(STAGE_LABELS[running.name]||running.name);
+    const doneCount=stages.filter(s=>s.status==='succeeded'||s.status==='skipped').length;
+    if(doneCount>0&&doneCount<stages.length){
+      const next=stages.find(s=>s.status==='pending');
+      if(next)return '准备进入：'+(STAGE_LABELS[next.name]||next.name);
+    }
+    return '';
+  }
+  function displayTaskStatus(task){if(task.video)return task.status||'已完成';if(task.displayStatus==='cancelled')return '已取消';if(task.demo)return task.status;const running=(task.stages||[]).find(s=>s.status==='running');return running?(STAGE_LABELS[running.name]||running.name)+'中':'排队生成中'}
   function taskElement(tag,className,text){const el=document.createElement(tag);if(className)el.className=className;if(text!==undefined)el.textContent=text;return el}
   function renderTasks(){
     state.tasks.forEach(saveTaskVideoAsset);
@@ -1009,7 +1024,21 @@
         const linkedProduct=productById(task.productId);
         if(linkedProduct){const link=taskElement('button','link-btn',`商品资产：${linkedProduct.name} →`);link.type='button';link.onclick=()=>{page('assets');openProductDetail(linkedProduct.id)};const wrap=taskElement('div','task-product-link');wrap.append(link);detail.append(wrap)}
         const meta=taskElement('div','task-meta');[task.videoProfile==='seedance-2.5-yy'?'Seedance 2.5 · YY':task.videoProfile==='magi-2-libtv'?'MAGI-2 · LibTV':task.videoProfile==='seedance-fast-ark'?'Seedance Fast · Ark':null,task.resolution,task.ratio,task.duration,'语音：'+(task.voiceLanguage||'英文')].filter(Boolean).forEach(value=>meta.append(taskElement('span','',value)));detail.append(meta);
-        detail.append(taskElement('strong','',`任务进度 ${task.progress}%`));const bar=taskElement('div','task-progress');bar.setAttribute('role','progressbar');bar.setAttribute('aria-valuenow',String(task.progress));bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.append(taskElement('span'));bar.firstChild.style.width=task.progress+'%';detail.append(bar);
+        const stageHint=activeStageText(task);
+        detail.append(taskElement('strong','',`任务进度 ${task.progress}%${stageHint?' · '+stageHint:''}`));const bar=taskElement('div','task-progress');bar.setAttribute('role','progressbar');bar.setAttribute('aria-valuenow',String(task.progress));bar.setAttribute('aria-valuemin','0');bar.setAttribute('aria-valuemax','100');bar.append(taskElement('span'));bar.firstChild.style.width=task.progress+'%';detail.append(bar);
+        if((task.stages||[]).length){
+          const pills=taskElement('div','task-meta');
+          pills.style.marginTop='10px';
+          task.stages.forEach(st=>{
+            const label=STAGE_LABELS[st.name]||st.name;
+            const icon=st.status==='succeeded'?'✓ ':st.status==='running'?'⏳ ':'○ ';
+            const chip=taskElement('span','',icon+label);
+            if(st.status==='succeeded'){chip.style.background='#e6f4ee';chip.style.color='#216854'}
+            else if(st.status==='running'){chip.style.background='#eef0ff';chip.style.color='#31459e';chip.style.fontWeight='650'}
+            pills.append(chip);
+          });
+          detail.append(pills);
+        }
         detail.append(taskElement('p','',task.demo?'此进度和状态仅示范任务界面，不代表已经调用生成服务。':'任务已进入生成队列，结果出来后会显示在这里。'));
 
           detail.append(taskElement('h3','', '商品详情'));const detailsInput=taskElement('textarea','textarea',task.details);detailsInput.setAttribute('aria-label','编辑任务商品详情');detailsInput.oninput=()=>{task.details=detailsInput.value};detail.append(detailsInput);
@@ -1094,7 +1123,7 @@
         $('creation-notice').textContent=api.mockAi?'当前为演练模式（MOCK_AI=true）：提交后会模拟完整流程并返回示例视频，不产生费用。':'已连接云端生成服务：提交后将进入后台队列自动完成剧本与视频生成，成片自动归档到商品资产库。';
       }
       await syncFromServer();
-      api.pollTimer=setInterval(pollActiveRuns,20000);
+      api.pollTimer=setInterval(pollActiveRuns,5000);
     }catch(_err){
       api.enabled=false;
     }

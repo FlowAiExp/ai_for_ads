@@ -32,6 +32,24 @@ class ParameterizationTests(unittest.TestCase):
             with mock.patch.dict(os.environ, {"DSH_COOKIE_FILE": str(target)}):
                 self.assertEqual(run_pipeline.default_cookie_file(), target.resolve())
 
+    def test_anchor_default_production_passes_validation(self):
+        import production
+        default_prod = {
+            "视频时长": 15,
+            "清晰度": "720p",
+            "画幅": "9:16",
+            "语音语言": "英文",
+            "是否生成音频": "是",
+            "主播是否出镜": "是",
+            "主播是否穿戴": "自动",
+            "主播是否口播": "是",
+            "画风": "真人感",
+            "全片听感": "现场听感",
+        }
+        normalized = production.normalize_production(default_prod)
+        self.assertEqual(normalized["主播是否穿戴"], "自动")
+        self.assertEqual(normalized["全片听感"], "现场听感")
+
     def test_dsh_auto_relogin_on_401(self):
         with tempfile.TemporaryDirectory() as tmp:
             cookie_file = Path(tmp) / "cookies.txt"

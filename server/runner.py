@@ -451,6 +451,10 @@ class PipelineRunner:
                 "语音语言": voice,
                 "是否生成音频": "是",
                 "主播是否出镜": "是",
+                "主播是否穿戴": "自动",
+                "主播是否口播": "是",
+                "画风": "真人感",
+                "全片听感": "现场听感",
             },
         }
         if inputs.get("revision_feedback"):
@@ -467,6 +471,8 @@ class PipelineRunner:
         case_path = case_dir / "case.json"
         case_path.write_text(json.dumps(case_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
+        self._set_stage(run_id, stages, "step0", "running")
+
         init_cmd = [
             sys.executable,
             "-B",
@@ -482,6 +488,8 @@ class PipelineRunner:
             "lean_20261201",
         ]
         if self.settings.dsh_server_cwd_root:
+            ws_container = self.settings.runs_dir / run_id / "workspace"
+            (ws_container / ".tmp").mkdir(parents=True, exist_ok=True)
             server_cwd = str(Path(self.settings.dsh_server_cwd_root) / run_id / "workspace")
             init_cmd.extend(["--server-cwd", server_cwd])
 
