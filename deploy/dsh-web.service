@@ -11,9 +11,10 @@ Wants=network-online.target
 [Service]
 Type=simple
 User=root
-WorkingDirectory=/opt/ai_for_ads
+WorkingDirectory=/root/.dsh-headless
 Environment=DSH_HOME=/root/.dsh-headless
 Environment=NODE_ENV=production
+EnvironmentFile=-/root/.dsh-headless/.env
 # Listen ONLY on localhost (never expose 63646 directly to the internet)
 ExecStart=/usr/bin/env dsh web --no-open --host 127.0.0.1 --port 63646
 Restart=always
