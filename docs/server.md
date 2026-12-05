@@ -66,6 +66,10 @@ ssh -i ~/.ssh/ai_for_ads_ecs -L 63646:127.0.0.1:63646 root@8.138.40.105
 | `8100` | `ai_for_ads` web | 仅监听 `127.0.0.1` |
 | `63646` | `dsh-web` | DSH 常驻服务，仅监听 `127.0.0.1` |
 
+## DSH 侧模型参数
+
+DSH 调用火山方舟的模型参数（输出上限、是否真正关闭思考）配在 `/root/.dsh-headless/profiles/web/cordis.patch.yml`，仓库里保留了副本 `deploy/dsh-provider.patch.yml`。改完必须重启 `dsh-web`。细节见 [LLM Provider 配置](llm-provider.md)。
+
 ## 已知注意事项
 
 - **磁盘偏紧**：40G 系统盘已用约 84%（剩约 6G）。新增镜像或数据前先看 `df -h`，必要时清理 `docker system prune -af` 和历史日志。

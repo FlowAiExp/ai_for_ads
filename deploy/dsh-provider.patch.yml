@@ -1,0 +1,49 @@
+- id: llm-pi-ai
+  config:
+    providers:
+      volcengine-ark:
+        displayName: Volcengine Ark
+        api: openai-completions
+        baseURL: https://ark.cn-beijing.volces.com/api/v3
+        apiKeyEnv: ARK_API_KEY
+        models:
+          - id: deepseek-v4-1-flash-261017
+            name: DeepSeek V4.1 Flash
+            contextWindow: 256000
+            maxTokens: 131072
+            compat:
+              thinkingFormat: deepseek
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off:
+              low: low
+              medium: medium
+              high: high
+          - id: doubao-seed-2-1-pro-260915
+            name: Doubao Seed 2.1 Pro
+            contextWindow: 256000
+            maxTokens: 131072
+            compat:
+              thinkingFormat: deepseek
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off:
+              low: low
+              medium: medium
+              high: high
+- id: ads-video-stage
+  config:
+    runsRoot: /opt/ai_for_ads/data/runs
+    assetCacheRoot: /opt/ai_for_ads/data/assets-cache
+    skillRoot: /root/.dsh-headless/skills
+    provider: volcengine-ark
+    videoModel: doubao-seedance-2-0-fast-260128
+    tosBucket: ark-auto-montxiao-1126-cn-beijing-default
+    tosAkEnv: TOS_ACCESS_KEY_ID
+    tosSkEnv: TOS_SECRET_ACCESS_KEY
+    tosRegion: cn-beijing
+    tosEndpoint: https://tos-cn-beijing.volces.com
