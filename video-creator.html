@@ -999,6 +999,7 @@
     const stages=task.stages||[];
     const running=stages.find(s=>s.status==='running');
     if(running)return '当前阶段：'+(STAGE_LABELS[running.name]||running.name);
+    if(stages.some(s=>s.status==='failed'))return '排队等待处理';
     const doneCount=stages.filter(s=>s.status==='succeeded'||s.status==='skipped').length;
     if(doneCount>0&&doneCount<stages.length){
       const next=stages.find(s=>s.status==='pending');
