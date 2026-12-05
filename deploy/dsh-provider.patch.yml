@@ -6,6 +6,7 @@
         api: openai-completions
         baseURL: https://ark.cn-beijing.volces.com/api/v3
         apiKeyEnv: ARK_API_KEY
+        reasoning: "off"
         models:
           - id: deepseek-v4-1-flash-261017
             name: DeepSeek V4.1 Flash
