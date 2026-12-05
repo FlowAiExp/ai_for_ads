@@ -30,6 +30,9 @@ def _video_config(root: Path):
     provider = value.get("provider")
     if provider not in {"volcengine-ark", "yy"} or not value.get("model"):
         raise DshError("Invalid video-stage provider/model configuration")
+    env_bucket = (os.environ.get("TOS_BUCKET") or "").strip()
+    if env_bucket:
+        value = {**value, "tosBucket": env_bucket}
     bucket = value.get("tosBucket")
     if not isinstance(bucket, str) or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", bucket):
         raise DshError("config/video_stage.json must declare tosBucket")

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import uuid
@@ -23,6 +24,11 @@ import yy_video
 
 ROOT = Path(__file__).resolve().parents[1]
 TERMINAL_FAIL = {"failed", "cancelled", "expired"}
+
+
+def runs_root() -> Path:
+    env = (os.environ.get("RUNS_DIR") or "").strip()
+    return Path(env).expanduser().resolve() if env else ROOT / "runs"
 
 
 class RouterRunError(RuntimeError):
@@ -41,7 +47,7 @@ def _write(path: Path, value: dict[str, Any]) -> None:
 def _run_dir(run_id: str) -> Path:
     if not (isinstance(run_id, str) and run_id.startswith("ads-") and len(run_id) == 20):
         raise RouterRunError("Invalid run id: " + str(run_id))
-    path = ROOT / "runs" / run_id
+    path = runs_root() / run_id
     if not (path / "state.json").is_file():
         raise RouterRunError("Run not found: " + run_id)
     return path

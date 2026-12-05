@@ -33,6 +33,16 @@ COMMON_PROMPT_DIR = PROMPT_ROOT / "common"
 COMMON_FINAL_PROMPT = COMMON_PROMPT_DIR / "step_final_视频生成.md"
 PE_NAMES = {"step0": "step0_客户资料整理.md", "step1": "step1_商品理解.md", "step2": "step2_编剧.md", "step4": "step4_导演.md"}
 
+
+def runs_root() -> Path:
+    env = (os.environ.get("RUNS_DIR") or "").strip()
+    return Path(env).expanduser().resolve() if env else ROOT / "runs"
+
+
+def default_cookie_file() -> Path:
+    env = (os.environ.get("DSH_COOKIE_FILE") or "").strip()
+    return Path(env).expanduser().resolve() if env else ROOT / ".local" / "dsh" / "cookies.txt"
+
 def require_installed_assets(health: dict, selection: dict, effective: dict):
     """Reject a selection the running server cannot resolve, before any model stage runs.
 
@@ -861,8 +871,8 @@ def wait_review(client, run_dir, state, stage, seconds):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default=DEFAULT_URL)
-    parser.add_argument("--cookies", type=Path, default=ROOT / ".local" / "dsh" / "cookies.txt")
+    parser.add_argument("--url", default=os.environ.get("DSH_BASE_URL") or DEFAULT_URL)
+    parser.add_argument("--cookies", type=Path, default=default_cookie_file())
     commands = parser.add_subparsers(dest="command", required=True)
     login = commands.add_parser("login")
     login.add_argument("--link-file", type=Path, help="Private file containing the login link; never pass tokens on argv")
@@ -967,7 +977,7 @@ def main(argv=None):
             raise DshError("DSH plugin lacks matching reference support; install the current plugin before starting this case")
         require_installed_assets(video_health, selection_of(original), normalize_production(original["制作参数"]))
         run_id = "ads-" + uuid.uuid4().hex[:16]
-        run_dir = ROOT / "runs" / run_id
+        run_dir = runs_root() / run_id
         run_dir.mkdir(parents=True, mode=0o700)
         server_cwd = prepare_workspace(run_dir, client.base, args.server_cwd)
         (run_dir / "reports").mkdir()
@@ -1020,7 +1030,7 @@ def main(argv=None):
         return
     if not re.fullmatch(r"ads-[a-f0-9]{16}", args.run_id):
         raise DshError("Invalid run_id")
-    run_dir = ROOT / "runs" / args.run_id
+    run_dir = runs_root() / args.run_id
     if not (run_dir / "state.json").is_file():
         raise DshError("Run not found")
     if args.command == "show":

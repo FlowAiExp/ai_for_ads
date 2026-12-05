@@ -34,9 +34,17 @@ except ImportError:  # pragma: no cover - direct script execution
     import sync_assets as _tos
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_RUNS = ROOT / "runs"
+DEFAULT_RUNS = Path(os.environ["RUNS_DIR"]).expanduser().resolve() if os.environ.get("RUNS_DIR") else ROOT / "runs"
 CONFIG_FILE = ROOT / "config" / "yy" / "models.json"
-DSH_ENV = Path.home() / ".dsh" / ".env"
+DSH_ENV = (
+    Path(os.environ["DSH_ENV_FILE"]).expanduser()
+    if os.environ.get("DSH_ENV_FILE")
+    else (
+        Path(os.environ["DSH_HOME"]).expanduser() / ".env"
+        if os.environ.get("DSH_HOME")
+        else Path.home() / ".dsh" / ".env"
+    )
+)
 
 MAX_REQUEST_BYTES = 40 * 1024 * 1024
 MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -263,7 +271,11 @@ def _data_uri(value: str, kind: str) -> str:
     return "data:" + mime + ";base64," + base64.b64encode(data).decode("ascii")
 
 
-INDEX_FILE = ROOT / ".local" / "assets" / "index.json"
+INDEX_FILE = (
+    Path(os.environ["ASSETS_CACHE_DIR"]).expanduser() / "index.json"
+    if os.environ.get("ASSETS_CACHE_DIR")
+    else ROOT / ".local" / "assets" / "index.json"
+)
 
 
 def _clean_image(data: bytes, quality: int = 95, max_edge: int = 4096, min_edge: int = 512):
@@ -547,7 +559,12 @@ def _safe_name(value: str, label: str) -> str:
 
 
 def attempt_dir(root: Path, run_id: str, attempt_id: str) -> Path:
-    return root / "runs" / _safe_name(run_id, "run id") / "attempts" / _safe_name(attempt_id, "attempt id") / "yy"
+    runs_base = (
+        Path(os.environ["RUNS_DIR"]).expanduser().resolve()
+        if root == ROOT and os.environ.get("RUNS_DIR")
+        else root / "runs"
+    )
+    return runs_base / _safe_name(run_id, "run id") / "attempts" / _safe_name(attempt_id, "attempt id") / "yy"
 
 
 def _write_json(path: Path, value):
@@ -827,8 +844,15 @@ def _tos_for(args, config):
         return None
     tos_config = config.get("tos") or {}
     expires = args.tos_expires if args.tos_expires is not None else int(tos_config.get("expires_seconds", 86400))
-    return TosStore(str(tos_config.get("bucket") or ""), expires,
-                    public_read=bool(tos_config.get("public_read")),
+    bucket = (os.environ.get("TOS_BUCKET") or str(tos_config.get("bucket") or "")).strip()
+    public_env = os.environ.get("TOS_PUBLIC_READ")
+    public_read = (
+        public_env.strip().lower() in {"1", "true", "yes"}
+        if public_env is not None and public_env.strip() != ""
+        else bool(tos_config.get("public_read"))
+    )
+    return TosStore(bucket, expires,
+                    public_read=public_read,
                     clean_metadata=bool(tos_config.get("clean_metadata")),
                     jpeg_quality=int(tos_config.get("jpeg_quality", 95)),
                     max_edge=int(tos_config.get("max_edge", 4096)),

@@ -1,0 +1,24 @@
+# Install as /etc/systemd/system/dsh-web.service on Aliyun ECS:
+#   sudo cp deploy/dsh-web.service /etc/systemd/system/dsh-web.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now dsh-web
+#   sudo journalctl -u dsh-web -f
+[Unit]
+Description=DeepSeek Harness (DSH) Headless Web Runtime for ai_for_ads
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/opt/ai_for_ads
+Environment=DSH_HOME=/root/.dsh-headless
+Environment=NODE_ENV=production
+# Listen ONLY on localhost (never expose 63646 directly to the internet)
+ExecStart=/usr/bin/env dsh web --no-open --host 127.0.0.1 --port 63646
+Restart=always
+RestartSec=5
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,38 @@
+# Linux Aliyun ECS override: uses host networking so the web container reaches
+# ECS host-side systemd `dsh web` at http://127.0.0.1:63646/ directly AND shares
+# the exact same host path for RUNS_DIR (required when DSH accesses workspace files).
+#
+# Usage on ECS:
+#   docker compose -f docker-compose.ecs.yml up -d --build
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+    network_mode: host
+    env_file: .env
+    environment:
+      BIND_HOST: 127.0.0.1
+      BIND_PORT: ${BIND_PORT:-8100}
+      DATA_DIR: /data
+      RUNS_DIR: /data/runs
+      ASSETS_CACHE_DIR: /data/assets-cache
+      DSH_COOKIE_FILE: /data/dsh/cookies.txt
+      DSH_BASE_URL: ${DSH_BASE_URL:-http://127.0.0.1:63646/}
+      # Host-visible path matching the ./data:/data mount so host DSH opens the same workspace
+      DSH_SERVER_CWD_ROOT: ${ECS_DATA_DIR:-/opt/ai_for_ads/data}/runs
+      TZ: ${TZ:-Asia/Shanghai}
+    command: ["sh", "-c", "uvicorn server.app:app --host 127.0.0.1 --port ${BIND_PORT:-8100}"]
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:${BIND_PORT:-8100}/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped

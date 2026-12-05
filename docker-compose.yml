@@ -1,0 +1,37 @@
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+    env_file: .env
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      BIND_HOST: 0.0.0.0
+      BIND_PORT: 8100
+      DATA_DIR: /data
+      RUNS_DIR: /data/runs
+      ASSETS_CACHE_DIR: /data/assets-cache
+      DSH_COOKIE_FILE: /data/dsh/cookies.txt
+      DSH_BASE_URL: ${DSH_BASE_URL:-http://host.docker.internal:63646/}
+      TZ: ${TZ:-Asia/Shanghai}
+    ports:
+      - "127.0.0.1:${BIND_PORT:-8100}:8100"
+    volumes:
+      - ./data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8100/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    networks: [app]
+
+networks:
+  app:
+    driver: bridge

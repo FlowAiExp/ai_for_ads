@@ -171,8 +171,8 @@
 </head>
 <body>
 <div class="app">
-<aside class="sidebar"><div class="brand"><span class="brand-icon">▶</span><div><b>AI 视频工坊</b><small>从商品到成片</small></div></div><nav class="nav" aria-label="主导航"><button type="button" data-page="studio" aria-current="page"><span class="nav-icon">◈</span>开始创作</button><button type="button" data-page="tasks"><span class="nav-icon">☷</span>任务管理</button><button type="button" data-page="publish"><span class="nav-icon">↗</span>发布中心</button><button type="button" data-page="assets"><span class="nav-icon">▧</span>商品资产库</button><button type="button" data-page="dashboard"><span class="nav-icon">▦</span>数据概况</button></nav><div class="sidebar-foot">当前是交互设计稿。生成视频、AI 剧本增强与平台发布需要接入服务。</div></aside>
-<main class="main"><div class="topline"><span id="breadcrumb">开始创作 / 简易模式</span><strong>设计预览</strong></div>
+<aside class="sidebar"><div class="brand"><span class="brand-icon">▶</span><div><b>AI 视频工坊</b><small>从商品到成片</small></div></div><nav class="nav" aria-label="主导航"><button type="button" data-page="studio" aria-current="page"><span class="nav-icon">◈</span>开始创作</button><button type="button" data-page="tasks"><span class="nav-icon">☷</span>任务管理</button><button type="button" data-page="publish"><span class="nav-icon">↗</span>发布中心</button><button type="button" data-page="assets"><span class="nav-icon">▧</span>商品资产库</button><button type="button" data-page="dashboard"><span class="nav-icon">▦</span>数据概况</button></nav><div class="sidebar-foot" id="sidebar-foot">当前是交互设计稿。生成视频、AI 剧本增强与平台发布需要接入服务。</div></aside>
+<main class="main"><div class="topline"><span id="breadcrumb">开始创作 / 简易模式</span><strong id="service-badge">设计预览</strong></div>
 <section class="page active" id="page-studio"><div class="page-head"><h1>让商品的下一支视频，从这里开始</h1><p>先选创作方式，再把商品、故事和制作偏好交给工坊。</p></div><div class="section-label">选择创作方式</div><div class="mode-grid"><button type="button" class="mode-card active" data-mode="simple" aria-pressed="true"><span class="mode-icon">✦</span><h2>简易模式</h2><p>粘贴提示词，快速开始创作。</p></button><button type="button" class="mode-card" data-mode="host" aria-pressed="false"><span class="mode-icon">◉</span><h2>主播模式</h2><p>主播出镜种草，明确创作方向与风格。</p></button><button type="button" class="mode-card" data-mode="remake" aria-pressed="false" title="复刻模式正在准备中"><span class="mode-icon">↻</span><h2>复刻模式 · 敬请期待</h2><p>参考已有视频，拆解镜头与节奏（正在准备中）。</p></button><button type="button" class="mode-card" data-mode="comic" aria-pressed="false" title="漫剧模式正在准备中"><span class="mode-icon">▤</span><h2>漫剧模式 · 敬请期待</h2><p>用连续剧情讲好商品故事（正在准备中）。</p></button></div>
 <div class="roadmap" id="roadmap-simple" aria-label="简易模式步骤预览"><div class="roadmap-title"><b>简易模式的创作步骤</b><span>从分镜到成片</span></div><ol class="roadmap-steps"><li><b>准备商品</b><span>选择规格，填写商品资料</span></li><li><b>写视频提示词</b><span>粘贴现成提示词；AI 增强待开放</span></li><li><b>生成与归档</b><span>直接制作，成片归档到商品</span></li><li><b>确定成片</b><span>选择使用、AI 加强或入库</span></li></ol></div>
 <div class="roadmap hidden" id="roadmap-host" aria-label="主播模式步骤预览"><div class="roadmap-title"><b>主播模式的创作步骤</b><span>从想法到成片</span></div><ol class="roadmap-steps"><li><b>准备商品</b><span>选商品、搭配、创作方向</span></li><li><b>选择人物场景</b><span>主播与拍摄场景</span></li><li><b>AI 创作剧本</b><span>自动生成剧本</span></li><li><b>导演台制作</b><span>查看制作与运行状态</span></li><li><b>成片与入库</b><span>查看成片并归档到商品</span></li></ol></div>
@@ -212,7 +212,7 @@
 </div></div></section></div>
 <div id="host-flow" class="flow hidden"><section class="panel"><div class="panel-head"><span class="step-number">03</span><h2>创作方向</h2></div><div id="host-direction-panel"><div class="fields"><div class="field-block"><span class="field-label">希望视频的感觉</span><div class="choice-row" data-setting="feel"><button type="button" class="choice" aria-pressed="false" data-value="真实生活感">真实生活感</button><button type="button" class="choice" aria-pressed="false" data-value="高级广告感">高级广告感</button><button type="button" class="choice" aria-pressed="false" data-value="轻松有趣">轻松有趣</button><button type="button" class="choice" aria-pressed="false" data-value="专业测评">专业测评</button><button type="button" class="choice" aria-pressed="true" data-value="交给 AI 推荐">交给 AI 推荐</button></div></div><div class="field-block"><label class="field-label" for="creative-brief">还有什么特别想法？（选填）</label><textarea id="creative-brief" class="textarea" placeholder="例如：突出轻便卖点，整体像真实用户拍摄。"></textarea><span class="field-hint">商品的核心卖点写在商品详情；这里写视频想突出哪一点。</span></div></div></div><div id="host-remake-panel" role="tabpanel" aria-labelledby="host-remake-tab" class="hidden"><div id="host-reference-slot"></div><div class="field-block" style="margin-top:16px"><label class="field-label" for="host-remake-brief">还有什么特别想法？（选填）</label><textarea id="host-remake-brief" class="textarea" placeholder="例如：保留参考视频的开场节奏，但重点展示这款商品的轻便特点。"></textarea></div></div></section>
 <section class="panel" id="host-scene-panel"><div class="panel-head"><span class="step-number">04</span><h2>主播与拍摄场景</h2></div><div class="field-grid host-people-grid"><div class="field-block"><label class="field-label" for="host-select">主播</label><select class="input" id="host-select"><option value="auto">智能选择</option><option value="鹿鹿">鹿鹿</option></select><div class="reference-preview"><div class="preview-placeholder" aria-hidden="true"><span>主播照片预览</span></div><div class="preview-caption"><b id="host-preview-title">鹿鹿 · 形象参考</b><span id="host-preview-note">选定主播后，照片将在这里显示。</span></div></div></div><div class="field-block"><label class="field-label" for="scene-select">拍摄场景</label><select class="input" id="scene-select"><option value="auto">智能选择</option><option value="美式客厅">美式客厅</option><option value="户外湖边木栈桥">户外湖边木栈桥</option></select><div class="scene-previews" id="scene-previews"><figure><img id="scene-preview-image" src="assets/ui-previews/living-room.jpg" alt="美式客厅场地预览"><figcaption id="scene-preview-caption">美式客厅 · 智能选择预览</figcaption></figure></div><span class="field-hint" id="scene-preview-note">智能选择时展示一张场地示例图，实际场地会在创作时确定。</span></div></div></section></div>
-<section class="panel"><div class="panel-head"><span class="step-number" id="create-step">04</span><h2>开始创作</h2></div><div class="inline-actions" style="margin-top:17px"><button type="button" class="primary" id="start-creation">开始 AI 视频创作</button><span class="help">提交前会检查必填资料。</span></div><div class="notice warn" style="margin-top:16px">当前页面尚未连接生成服务。点击开始只会建立本页任务记录，不会产生费用或视频。</div></section></div>
+<section class="panel"><div class="panel-head"><span class="step-number" id="create-step">04</span><h2>开始创作</h2></div><div class="inline-actions" style="margin-top:17px"><button type="button" class="primary" id="start-creation">开始 AI 视频创作</button><span class="help">提交前会检查必填资料。</span></div><div class="notice warn" id="creation-notice" style="margin-top:16px">当前页面尚未连接生成服务。点击开始只会建立本页任务记录，不会产生费用或视频。</div></section></div>
 </div></section>
 <section class="page" id="page-tasks"><div class="page-head"><h1>任务管理</h1><p>查看任务状态、剧本和成片，按需重做。下方预置两条界面示例；实际创建的任务会排在前面。</p></div><div id="task-list" class="task-list"></div></section>
 <section class="page" id="page-dashboard"><div class="page-head"><h1>数据概况</h1><p>查看本机这次使用中的创作与商品概况。接入账号和任务记录后，可汇总完整的周、月数据。</p></div><div class="stat-grid"><div class="stat"><strong id="week-count">0</strong><span>本周成片</span></div><div class="stat"><strong id="month-count">0</strong><span>本月成片</span></div><div class="stat"><strong id="product-count">0</strong><span>商品资产</span></div><div class="stat"><strong id="video-count">0</strong><span>生成视频</span></div></div><div class="dashboard-grid"><div class="panel"><div class="panel-head"><h2>近期创作</h2></div><div id="recent-list" class="empty">本次还没有创作记录。开始一支视频后，这里会出现进度。</div></div><div class="panel"><div class="panel-head"><h2>品类分布</h2></div><div class="empty">需要接入商品分类和历史任务后统计品类。</div></div></div></section>
@@ -259,6 +259,81 @@
 (() => {
   const $ = id => document.getElementById(id);
   const makeId = () => (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() : `asset-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const API_BASE = '/api/v1';
+  const api = { enabled: false, mockAi: false, pollTimer: null };
+  async function apiFetch(path, options = {}) {
+    const res = await fetch(API_BASE + path, options);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const msg = data?.error?.message || data?.detail || `请求失败 (${res.status})`;
+      throw new Error(msg);
+    }
+    return data;
+  }
+  async function uploadImageToServer(file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch(API_BASE + '/uploads', { method: 'POST', body: fd });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data?.error?.message || `图片上传失败 (${res.status})`);
+    return { id: data.asset_id, asset_id: data.asset_id, url: data.url, name: data.name || file.name, type: 'image', date: new Date() };
+  }
+  function mapServerProduct(p) {
+    return {
+      id: p.id,
+      demo: false,
+      name: p.name,
+      details: p.detail || '',
+      images: (p.images || []).map(img => ({ id: img.asset_id, asset_id: img.asset_id, url: img.url, name: img.name || '商品图.jpg', type: 'image' })),
+      videos: (p.videos || []).map(v => ({ id: v.id, name: v.name, url: v.url, poster: v.poster || '', generatedAt: new Date(v.generated_at), note: v.note || '', demo: false, type: 'video' })),
+      createdAt: new Date(p.created_at),
+      updatedAt: new Date(p.updated_at)
+    };
+  }
+  function mapServerRun(r) {
+    const inp = r.inputs || {};
+    const snap = inp.product_snapshot || {};
+    const params = inp.params || {};
+    const notes = inp.notes || {};
+    const hostObj = inp.host || {};
+    const vid = r.video || {};
+    const vrec = vid.record || null;
+    const displayMode = r.mode === 'simple' ? 'simple' : 'host';
+    const videoObj = vrec ? { id: vrec.id, name: vrec.name, url: vrec.url, poster: vrec.poster || snap.cover_url || '', generatedAt: new Date(vrec.generated_at), note: vrec.note || '', demo: false, type: 'video' }
+      : (vid.url ? { id: vid.artifact_id || r.id, name: (snap.name || '成片') + ' · 成片', url: vid.url, poster: snap.cover_url || '', generatedAt: new Date(r.updated_at), note: '', demo: false, type: 'video' } : null);
+    const statusLabel = r.display_status === 'completed' ? '已完成' : r.display_status === 'cancelled' ? '已取消' : '排队生成中';
+    return {
+      id: r.id,
+      demo: false,
+      date: new Date(r.created_at),
+      mode: displayMode,
+      submode: null,
+      productId: r.product_id || inp.product_id || null,
+      name: snap.name || '未命名商品',
+      details: snap.detail || '',
+      cover: snap.cover_url || ((snap.image_asset_ids || [])[0] ? `${API_BASE}/assets/${snap.image_asset_ids[0]}/content` : ''),
+      images: (snap.image_asset_ids || []).map((aid, idx) => ({ id: aid, asset_id: aid, url: `${API_BASE}/assets/${aid}/content`, name: `商品图${idx + 1}`, type: 'image' })),
+      resolution: params.resolution || '720p',
+      videoProfile: vid.profile || 'seedance-2.5-yy',
+      ratio: params.ratio || '9:16',
+      duration: `${params.duration || 10} 秒`,
+      voiceLanguage: params.voice || '英文',
+      host: hostObj.presenter || 'auto',
+      scene: inp.location || 'auto',
+      matching: notes.matching || '',
+      matchingImages: (inp.matching_asset_ids || []).map((aid, idx) => ({ id: aid, asset_id: aid, url: `${API_BASE}/assets/${aid}/content`, name: `搭配图${idx + 1}`, type: 'image' })),
+      enhance: false,
+      feel: notes.feel || '交给 AI 推荐',
+      brief: displayMode === 'simple' ? (inp.prompt || '') : (notes.ideas || ''),
+      displayStatus: r.display_status || 'queued',
+      status: statusLabel,
+      progress: typeof r.progress === 'number' ? r.progress : 0,
+      script: '',
+      reference: null,
+      video: videoObj,
+      view: 'overview'
+    };
+  }
   const state = {page:'studio',mode:'simple',category:'simple',professionalMode:'host',simpleIntent:'original',simpleFeel:'交给 AI 推荐',referenceVideo:null,videoProfile:'seedance-2.5-yy',resolution:'720p',ratio:'9:16',duration:'10 秒',voiceLanguage:'英文',feel:'交给 AI 推荐',depth:'基础版',products:[],matching:[],assets:[],result:null,tasks:[],activeTaskId:null,created:[],productLibrary:[],productDraft:{name:'',details:'',images:[]},libraryDrafts:{},activeLibraryId:'',productTab:'new',searchQuery:'',activeProductId:null,editingProductId:null,productForm:{name:'',details:'',images:[]},lightbox:null};
   state.tasks=[
     {id:'demo-host',demo:true,date:new Date(),mode:'host',name:'轻量通勤鞋 · 主播种草',details:'演示商品：轻量通勤鞋。展示舒适、轻便与日常搭配。',cover:'assets/ui-previews/demo-shoes.jpg',images:[],resolution:'720p',ratio:'9:16',duration:'15 秒',host:'鹿鹿',scene:'美式客厅',matching:'搭配日常通勤穿搭',enhance:false,intent:'真人种草',feel:'真实生活感',brief:'开场呈现通勤场景，再展示鞋子的轻便感。',status:'示例 · 制作中',progress:45,script:'镜头 1：主播出门前拿起鞋子。\n镜头 2：穿着行走，展示鞋型与步态。\n镜头 3：近景呈现材质细节。',reference:null,video:null,view:'overview'},
@@ -343,13 +418,22 @@
   $('reference-input').onchange=()=>{const file=$('reference-input').files[0];if(!file)return;if(state.referenceVideo)URL.revokeObjectURL(state.referenceVideo.url);state.referenceVideo={file,url:URL.createObjectURL(file),name:file.name};$('reference-player').src=state.referenceVideo.url;$('reference-name').textContent=file.name;$('reference-preview').classList.remove('hidden');$('reference-input').value=''};
 
   $('enhance-script').onclick=()=>{if(!$('storyboard').value.trim())return toast('请先填写视频提示词');modal('AI 剧本增强待接入','当前页面还没有连接剧本增强模型。原稿已保留在输入框中。')};
-  function addFiles(input,target){
+  async function addFiles(input,target){
     for(const file of input.files){
       if(!['image/jpeg','image/png','image/webp'].includes(file.type))continue;
       if(file.size>19*1024*1024){toast('单张图片不能超过 19MB');continue}
       if(state.mode==='simple'&&state.products.length+state.matching.length>=8){toast('商品图和搭配图合计最多 8 张');break}
-      const item={id:makeId(),file,url:URL.createObjectURL(file),name:file.name,type:'image',date:new Date()};
-      state[target].push(item)
+      if(api.enabled){
+        try{
+          const uploaded=await uploadImageToServer(file);
+          state[target].push(uploaded);
+        }catch(err){
+          toast(err.message||'图片上传失败');
+        }
+      }else{
+        const item={id:makeId(),file,url:URL.createObjectURL(file),name:file.name,type:'image',date:new Date()};
+        state[target].push(item);
+      }
     }
     input.value='';renderThumbs(target);updateCounts()
   }
@@ -424,10 +508,36 @@
     return product;
   }
 
-  $('save-product').onclick=()=>{
+  $('save-product').onclick=async ()=>{
     const values=productValuesFromForm();
     if(!values.name||!values.details)return toast('请先填写商品名称和详情');
     if(!values.images.length)return toast('请先添加商品图片');
+    if(api.enabled){
+      const imageIds=values.images.map(img=>img.asset_id||img.id).filter(Boolean);
+      try{
+        if(state.productTab==='library'&&state.activeLibraryId&&!state.activeLibraryId.startsWith('demo-')){
+          const updated=mapServerProduct(await apiFetch(`/products/${state.activeLibraryId}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:values.name,detail:values.details,image_asset_ids:imageIds})}));
+          const idx=state.productLibrary.findIndex(p=>p.id===updated.id);
+          if(idx>=0)state.productLibrary[idx]=updated;else state.productLibrary.unshift(updated);
+          delete state.libraryDrafts[updated.id];
+          syncProductSelect();$('product-library').value=updated.id;
+          toast('商品资产库已更新');
+        }else{
+          const created=mapServerProduct(await apiFetch('/products',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:values.name,detail:values.details,image_asset_ids:imageIds})}));
+          const idx=state.productLibrary.findIndex(p=>p.id===created.id);
+          if(idx>=0)state.productLibrary[idx]=created;else state.productLibrary.unshift(created);
+          state.activeLibraryId=created.id;
+          syncProductSelect();$('product-library').value=created.id;
+          showProductTab('library');
+          state.productDraft={name:'',details:'',images:[]};
+          toast('商品已保存到商品资产库');
+        }
+        updateCounts();
+        return;
+      }catch(err){
+        return toast(err.message||'保存商品失败');
+      }
+    }
     if(state.productTab==='library'){
       const item=productById(state.activeLibraryId);
       if(!item)return toast('请先从商品库选择商品');
@@ -565,7 +675,7 @@
     const container=$('product-detail-view');container.replaceChildren();
     const top=el('div','detail-top');
     const back=el('button','detail-back','← 返回商品库');back.type='button';back.onclick=backToProductLibrary;
-    top.append(back,el('span','detail-hint','资料仅保存在当前页面，刷新后会清空'));
+    top.append(back,el('span','detail-hint',api.enabled?'资料已持久化保存在服务端':'资料仅保存在当前页面，刷新后会清空'));
     const hero=el('div','product-hero');
     const gallery=el('div','product-gallery');
     if(product.images.length){
@@ -625,7 +735,13 @@
       const buttons=el('div','inline-actions');
       const save=el('button','primary','保存');save.type='button';
       const cancel=el('button','ghost','取消');cancel.type='button';
-      save.onclick=()=>{video.note=input.value.trim();renderNote();noteButton.textContent=video.note?'编辑备注':'添加备注';toast('备注已保存')};
+      save.onclick=async ()=>{
+        const nextNote=input.value.trim();
+        if(api.enabled&&!video.demo){
+          try{await apiFetch(`/videos/${video.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:nextNote})})}catch(err){return toast(err.message||'备注保存失败')}
+        }
+        video.note=nextNote;renderNote();noteButton.textContent=video.note?'编辑备注':'添加备注';toast('备注已保存')
+      };
       cancel.onclick=renderNote;
       input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();save.onclick()}if(event.key==='Escape'){event.stopPropagation();cancel.onclick()}};
       buttons.append(save,cancel);editor.append(input,buttons);noteSlot.replaceChildren(editor);input.focus();
@@ -657,15 +773,27 @@
       wrap.append(img,remove);box.append(wrap);
     });
   }
-  function addProductFormFiles(files){
-    Array.from(files).forEach(file=>{
-      if(!['image/jpeg','image/png','image/webp'].includes(file.type)){toast('只支持 JPG、PNG、WEBP 图片');return}
-      state.productForm.images.push({id:makeId(),url:URL.createObjectURL(file),name:file.name,type:'image'});
-    });
+  async function addProductFormFiles(files){
+    for(const file of Array.from(files)){
+      if(!['image/jpeg','image/png','image/webp'].includes(file.type)){toast('只支持 JPG、PNG、WEBP 图片');continue}
+      if(file.size>19*1024*1024){toast('单张图片不能超过 19MB');continue}
+      if(api.enabled){
+        try{
+          state.productForm.images.push(await uploadImageToServer(file));
+        }catch(err){
+          toast(err.message||'图片上传失败');
+        }
+      }else{
+        state.productForm.images.push({id:makeId(),url:URL.createObjectURL(file),name:file.name,type:'image'});
+      }
+    }
     renderProductFormThumbs();
   }
   function deleteProduct(product){
-    modal('删除商品',`“${product.name}”和它的 ${(product.videos||[]).length} 条成片记录会从商品资产库移除，任务记录保留。`,{confirmText:'确认删除',onConfirm:()=>{
+    modal('删除商品',`“${product.name}”和它的 ${(product.videos||[]).length} 条成片记录会从商品资产库移除，任务记录保留。`,{confirmText:'确认删除',onConfirm:async ()=>{
+      if(api.enabled&&!product.demo){
+        try{await apiFetch(`/products/${product.id}`,{method:'DELETE'})}catch(err){return toast(err.message||'删除商品失败')}
+      }
       state.productLibrary=state.productLibrary.filter(item=>item.id!==product.id);
       (product.videos||[]).forEach(video=>{state.assets=state.assets.filter(asset=>asset.id!==video.id)});
       syncProductSelect();updateCounts();backToProductLibrary();toast('商品已删除');
@@ -706,13 +834,34 @@
   ['dragleave','drop'].forEach(type=>$('product-media-drop').addEventListener(type,event=>{event.preventDefault();$('product-media-drop').classList.remove('is-over')}));
   $('product-media-drop').addEventListener('drop',event=>{if(event.dataTransfer&&event.dataTransfer.files&&event.dataTransfer.files.length)addProductFormFiles(event.dataTransfer.files)});
   $('product-media-input').onchange=()=>{addProductFormFiles($('product-media-input').files);$('product-media-input').value=''};
-  $('product-modal-save').onclick=()=>{
+  $('product-modal-save').onclick=async ()=>{
     const name=$('modal-product-name').value.trim();
     const details=$('modal-product-details').value.trim();
     const images=[...state.productForm.images];
     if(!name)return toast('请填写商品名称');
     if(!details)return toast('请填写商品详情');
     if(!images.length)return toast('请至少上传一张商品图片');
+    if(api.enabled){
+      const imageIds=images.map(img=>img.asset_id||img.id).filter(Boolean);
+      try{
+        if(state.editingProductId&&!state.editingProductId.startsWith('demo-')){
+          const updated=mapServerProduct(await apiFetch(`/products/${state.editingProductId}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,detail:details,image_asset_ids:imageIds})}));
+          const idx=state.productLibrary.findIndex(p=>p.id===updated.id);
+          if(idx>=0)state.productLibrary[idx]=updated;else state.productLibrary.unshift(updated);
+          toast('商品资料已更新');
+        }else{
+          const created=mapServerProduct(await apiFetch('/products',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,detail:details,image_asset_ids:imageIds})}));
+          const idx=state.productLibrary.findIndex(p=>p.id===created.id);
+          if(idx>=0)state.productLibrary[idx]=created;else state.productLibrary.unshift(created);
+          toast('商品已创建');
+        }
+        closeProductModal();syncProductSelect();updateCounts();
+        if(!$('product-detail-view').classList.contains('hidden'))renderProductDetail();else renderProductGrid();
+        return;
+      }catch(err){
+        return toast(err.message||'保存商品失败');
+      }
+    }
     if(state.editingProductId){
       const product=productById(state.editingProductId);
       if(product)Object.assign(product,{name,details,images,updatedAt:new Date()});
@@ -728,7 +877,14 @@
   $('product-search-clear').onclick=()=>{state.searchQuery='';$('product-search').value='';renderProductGrid();$('product-search').focus()};
   $('lightbox-close').onclick=closeLightbox;
   $('lightbox').onclick=event=>{if(event.target===$('lightbox'))closeLightbox()};
-  $('lightbox-note-save').onclick=()=>{if(!state.lightbox||state.lightbox.kind!=='video')return;state.lightbox.video.note=$('lightbox-note').value.trim();toast('备注已保存')};
+  $('lightbox-note-save').onclick=async ()=>{
+    if(!state.lightbox||state.lightbox.kind!=='video')return;
+    const nextNote=$('lightbox-note').value.trim();
+    if(api.enabled&&!state.lightbox.video.demo){
+      try{await apiFetch(`/videos/${state.lightbox.video.id}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({note:nextNote})})}catch(err){return toast(err.message||'备注保存失败')}
+    }
+    state.lightbox.video.note=nextNote;toast('备注已保存')
+  };
 
   function updateCounts(){
     const productCount=state.productLibrary.length;
@@ -776,18 +932,63 @@
   }
   document.querySelectorAll('.platform').forEach(el=>el.onclick=()=>el.setAttribute('aria-pressed',String(el.getAttribute('aria-pressed')!=='true')));
   $('publish-button').onclick=()=>{if(!$('publish-video').value)return toast('请先从商品资产库选择视频');if(!document.querySelector('.platform[aria-pressed="true"]'))return toast('请至少选择一个发布平台');modal('平台发布待接入','视频和平台已选好。正式发布还需要连接平台账号、完成授权与内容审核；当前不会提交。')};
-  $('start-creation').onclick=()=>{
+  $('start-creation').onclick=async ()=>{
     if(state.mode==='remake')return toast('复刻模式待开放，暂不能提交');
     if(!state.products.length)return toast('请先上传或选择商品图片');
     if(!$('product-details').value.trim())return toast('请先填写商品详情');
     if(!$('product-name').value.trim())return toast('请先填写商品名称');
     if(state.mode==='simple'&&!$('storyboard').value.trim())return toast('请先粘贴视频提示词');
     if(state.mode==='simple'&&$('storyboard').value.length>4000)return toast('视频提示词超过 4000 字，请精简');if((state.mode==='remake')&&!state.referenceVideo)return toast('请先上传爆品参考视频');
+    if(api.enabled){
+      const btn=$('start-creation');
+      btn.disabled=true;
+      try{
+        const values=productValuesFromForm();
+        const imageIds=values.images.map(img=>img.asset_id||img.id).filter(Boolean);
+        let serverProduct;
+        if(state.productTab==='library'&&state.activeLibraryId&&!state.activeLibraryId.startsWith('demo-')){
+          serverProduct=mapServerProduct(await apiFetch(`/products/${state.activeLibraryId}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:values.name,detail:values.details,image_asset_ids:imageIds})}));
+        }else{
+          serverProduct=mapServerProduct(await apiFetch('/products',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:values.name,detail:values.details,image_asset_ids:imageIds})}));
+        }
+        const pidx=state.productLibrary.findIndex(p=>p.id===serverProduct.id);
+        if(pidx>=0)state.productLibrary[pidx]=serverProduct;else state.productLibrary.unshift(serverProduct);
+        state.activeLibraryId=serverProduct.id;
+        syncProductSelect();$('product-library').value=serverProduct.id;
+        const durationNum=parseInt(String(state.duration),10)||10;
+        const voiceVal=state.voiceLanguage==='自定义'?($('voice-custom').value.trim()||'英文'):state.voiceLanguage;
+        const payload={
+          mode:state.mode==='simple'?'simple':'host',
+          product_id:serverProduct.id,
+          host:{presenter:state.mode==='host'?$('host-select').value:'auto',outfit:'C002'},
+          location:state.mode==='host'?$('scene-select').value:'auto',
+          params:{resolution:state.resolution,ratio:state.ratio,duration:durationNum,voice:voiceVal},
+          notes:{
+            feel:state.mode==='host'?state.feel:'',
+            ideas:state.mode==='host'?$('creative-brief').value.trim():'',
+            matching:$('matching-text').value.trim()
+          },
+          prompt:state.mode==='simple'?$('storyboard').value.trim():'',
+          matching_asset_ids:state.matching.map(m=>m.asset_id||m.id).filter(Boolean),
+          enhance:false
+        };
+        const createdRun=mapServerRun(await apiFetch('/runs',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':makeId()},body:JSON.stringify(payload)}));
+        state.tasks.unshift(createdRun);
+        state.activeTaskId=createdRun.id;
+        page('tasks');
+        toast('任务已提交到服务器队列');
+      }catch(err){
+        toast(err.message||'创建任务失败');
+      }finally{
+        btn.disabled=false;
+      }
+      return;
+    }
     const product=ensureProductForCreation();
     const task={id:makeId(),productId:product.id,date:new Date(),mode:state.mode,submode:null,name:product.name,details:$('product-details').value.trim(),cover:state.products[0].url,images:[...state.products],resolution:state.resolution,videoProfile:state.videoProfile,ratio:state.ratio,duration:state.duration,voiceLanguage:state.voiceLanguage==='自定义'?($('voice-custom').value.trim()||'英文'):state.voiceLanguage,preview:false,depth:null,host:state.mode==='host'?$('host-select').value:null,scene:state.mode==='host'?$('scene-select').value:null,matching:state.mode==='simple'||state.mode==='host'?$('matching-text').value.trim():null,matchingImages:state.mode==='simple'||state.mode==='host'?[...state.matching]:[],enhance:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true',enhanceBrief:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true'?$('simple-enhance-brief').value.trim():null,feel:state.mode==='host'?state.feel:state.mode==='simple'&&$('enhance-toggle').getAttribute('aria-pressed')==='true'?state.simpleFeel:null,brief:state.mode==='simple'?$('storyboard').value.trim():state.mode==='remake'?'':$('creative-brief').value.trim(),status:'排队生成中',progress:0,script:'',reference:state.mode==='remake'?state.referenceVideo?.name||null:null,referenceVideo:state.mode==='remake'?state.referenceVideo:null,video:null};
     state.tasks.unshift(task);state.activeTaskId=task.id;page('tasks');toast('任务已进入生成队列');
   };
-  function displayTaskStatus(task){if(task.video)return task.status||'已完成';if(task.demo)return task.status;return '排队生成中'}
+  function displayTaskStatus(task){if(task.video)return task.status||'已完成';if(task.displayStatus==='cancelled')return '已取消';if(task.demo)return task.status;return '排队生成中'}
   function taskElement(tag,className,text){const el=document.createElement(tag);if(className)el.className=className;if(text!==undefined)el.textContent=text;return el}
   function renderTasks(){
     state.tasks.forEach(saveTaskVideoAsset);
@@ -818,6 +1019,19 @@
           if(task.mode==='host')detail.append(taskElement('h3','', '主播与拍摄场景'),taskElement('p','',`主播：${task.host==='auto'?'智能选择':task.host}；场景：${task.scene==='auto'?'智能选择':task.scene}`));
           if(task.matching||task.matchingImages?.length)detail.append(taskElement('h3','', '搭配参考'),taskElement('p','', [task.matching,task.matchingImages?.length?`${task.matchingImages.length} 张参考图`:''].filter(Boolean).join('；')));
           if(task.video){detail.append(taskElement('h3','', '关联视频'));const player=document.createElement('video');player.className='task-video';player.src=task.video.url;player.controls=true;detail.append(player)}
+        if(!task.demo&&!task.video&&task.displayStatus!=='cancelled'&&api.enabled){
+          const actions=taskElement('div','task-actions');
+          const cancelBtn=taskElement('button','ghost','取消任务');cancelBtn.type='button';
+          cancelBtn.onclick=()=>modal('取消任务','取消将停止尚未执行的阶段；若已提交视频生成，远端任务不会退款。',{confirmText:'确认取消',onConfirm:async ()=>{
+            try{
+              const updated=mapServerRun(await apiFetch(`/runs/${task.id}/cancel`,{method:'POST'}));
+              const idx=state.tasks.findIndex(t=>t.id===task.id);
+              if(idx>=0)state.tasks[idx]=updated;
+              renderTasks();toast('任务已取消');
+            }catch(err){toast(err.message||'取消任务失败')}
+          }});
+          actions.append(cancelBtn);detail.append(actions);
+        }
         if(task.video){
           const actions=taskElement('div','task-actions');
           const publish=taskElement('button','primary','一键发布');publish.type='button';publish.onclick=()=>{task.videoAssetDismissed=false;saveTaskVideoAsset(task);page('publish');$('publish-video').value=task.video.id};
@@ -831,7 +1045,59 @@
       list.append(card)
     })
   }
+  async function syncFromServer(){
+    const [prodRes,runRes]=await Promise.all([apiFetch('/products'),apiFetch('/runs')]);
+    const realProducts=(prodRes.items||[]).map(mapServerProduct);
+    const realRuns=(runRes.items||[]).map(mapServerRun);
+    const demoProducts=state.productLibrary.filter(p=>p.demo);
+    const demoTasks=state.tasks.filter(t=>t.demo);
+    state.productLibrary=[...realProducts,...(realProducts.length?[]:demoProducts)];
+    state.tasks=[...realRuns,...(realRuns.length?[]:demoTasks)];
+    state.created=realRuns.filter(r=>r.video).map(r=>({date:r.video.generatedAt||r.date}));
+    syncProductSelect();updateCounts();
+    if(state.page==='tasks')renderTasks();
+    if(state.page==='assets'&&!state.activeProductId)renderProductGrid();
+    if(state.page==='assets'&&state.activeProductId)renderProductDetail();
+    if(state.page==='dashboard')renderDashboard();
+  }
+  async function pollActiveRuns(){
+    if(!api.enabled)return;
+    const active=state.tasks.filter(t=>!t.demo&&t.displayStatus==='queued');
+    if(!active.length)return;
+    let completedAny=false;
+    for(const task of active){
+      try{
+        const fresh=mapServerRun(await apiFetch(`/runs/${task.id}`));
+        const idx=state.tasks.findIndex(t=>t.id===task.id);
+        if(idx>=0)state.tasks[idx]=fresh;
+        if(fresh.displayStatus==='completed')completedAny=true;
+      }catch(_err){}
+    }
+    if(completedAny){
+      try{await syncFromServer()}catch(_err){}
+    }else if(state.page==='tasks'){
+      renderTasks();
+    }
+  }
+  async function initBackend(){
+    try{
+      const meta=await apiFetch('/meta');
+      api.enabled=true;
+      api.mockAi=!!meta.mock_ai;
+      if($('service-badge'))$('service-badge').textContent=api.mockAi?'演练模式 (MOCK_AI)':'服务已连接';
+      if($('sidebar-foot'))$('sidebar-foot').textContent=api.mockAi?'当前为演练模式（MOCK_AI=true），不会调用真实付费模型。':'已连接后端服务，商品资料与任务自动持久化保存。';
+      if($('creation-notice')){
+        $('creation-notice').className='notice';
+        $('creation-notice').textContent=api.mockAi?'当前为演练模式（MOCK_AI=true）：提交后会模拟完整流程并返回示例视频，不产生费用。':'已连接云端生成服务：提交后将进入后台队列自动完成剧本与视频生成，成片自动归档到商品资产库。';
+      }
+      await syncFromServer();
+      api.pollTimer=setInterval(pollActiveRuns,20000);
+    }catch(_err){
+      api.enabled=false;
+    }
+  }
   updatePromptCount();updateVoiceField();syncProductSelect();updateCounts();renderProductGrid();renderDashboard();
+  initBackend();
 })();
 </script>
 </body>

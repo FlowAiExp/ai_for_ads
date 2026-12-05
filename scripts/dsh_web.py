@@ -10,7 +10,7 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-DEFAULT_URL = "http://127.0.0.1:63646/"
+DEFAULT_URL = os.environ.get("DSH_BASE_URL") or "http://127.0.0.1:63646/"
 
 
 class DshError(RuntimeError):
@@ -25,13 +25,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class DshWeb:
-    def __init__(self, base_url: str, cookie_file: Path):
+    def __init__(self, base_url: str, cookie_file: Path, auto_token: str | None = None):
         url = urllib.parse.urlsplit(base_url)
         if url.scheme not in {"http", "https"} or not url.netloc or url.query or url.fragment or url.username:
             raise DshError("DSH URL must be an HTTP(S) root without credentials, query or fragment")
         self.base = base_url.rstrip("/") + "/"
         self.origin = f"{url.scheme}://{url.netloc}"
         self.cookie_file = cookie_file
+        self.auto_token = (
+            auto_token
+            if auto_token is not None
+            else (os.environ.get("DSH_LOGIN_TOKEN") or os.environ.get("DSH_LOGIN_LINK") or "").strip()
+        )
         self.jar = http.cookiejar.MozillaCookieJar(str(cookie_file))
         if cookie_file.exists():
             if cookie_file.stat().st_mode & 0o077:
@@ -69,7 +74,9 @@ class DshWeb:
         os.chmod(self.cookie_file, 0o600)
         self.jar.save(ignore_discard=True, ignore_expires=True)
 
-    def _json(self, path: str, body: bytes, content_type: str, timeout: float):
+    def _json(self, path: str, body: bytes, content_type: str, timeout: float, _retried: bool = False):
+        if not list(self.jar) and self.auto_token and not _retried:
+            self.login(self.auto_token)
         req = urllib.request.Request(self.base + path, data=body, headers={
             "Content-Type": content_type, "Origin": self.origin, "Accept": "application/json"})
         try:
@@ -79,6 +86,9 @@ class DshWeb:
             status = exc.code
             exc.close()
             if status == 401:
+                if self.auto_token and not _retried:
+                    self.login(self.auto_token)
+                    return self._json(path, body, content_type, timeout, _retried=True)
                 raise DshError("DSH authentication expired; run login again") from None
             raise DshError(f"DSH HTTP {status}; request was not automatically retried") from None
         except (urllib.error.URLError, TimeoutError, OSError):

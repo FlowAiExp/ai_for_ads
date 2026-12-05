@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import re
 import shutil
 import uuid
@@ -19,7 +20,7 @@ from types import SimpleNamespace
 import yy_video
 
 ROOT = Path(__file__).resolve().parent.parent
-RUNS_ROOT = ROOT / "runs"
+RUNS_ROOT = Path(os.environ["RUNS_DIR"]).expanduser().resolve() if os.environ.get("RUNS_DIR") else ROOT / "runs"
 PROMPT_CHARS = 4000
 MAX_IMAGES = 8
 MAX_IMAGE_BYTES = 19 * 1024 * 1024

@@ -35,11 +35,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 SKILL_ROOT = ROOT / ".agents" / "skills"
 CONFIG = ROOT / "config" / "video_stage.json"
-INDEX = ROOT / ".local" / "assets" / "index.json"
-DSH_ENV = Path.home() / ".dsh" / ".env"
+INDEX = (
+    Path(os.environ["ASSETS_CACHE_DIR"]).expanduser() / "index.json"
+    if os.environ.get("ASSETS_CACHE_DIR")
+    else ROOT / ".local" / "assets" / "index.json"
+)
+DSH_ENV = (
+    Path(os.environ["DSH_ENV_FILE"]).expanduser()
+    if os.environ.get("DSH_ENV_FILE")
+    else (
+        Path(os.environ["DSH_HOME"]).expanduser() / ".env"
+        if os.environ.get("DSH_HOME")
+        else Path.home() / ".dsh" / ".env"
+    )
+)
 
-REGION = "cn-beijing"
-ENDPOINT = "https://tos-cn-beijing.volces.com"
+REGION = os.environ.get("TOS_REGION") or "cn-beijing"
+ENDPOINT = (os.environ.get("TOS_ENDPOINT") or "https://tos-cn-beijing.volces.com").rstrip("/")
 MEDIA_TYPES = {
     ".png": "image/png",
     ".jpg": "image/jpeg",
@@ -239,9 +251,9 @@ def main() -> int:
     args = parser.parse_args()
 
     config = json.loads(CONFIG.read_text(encoding="utf-8"))
-    bucket = config.get("tosBucket")
+    bucket = (os.environ.get("TOS_BUCKET") or config.get("tosBucket") or "").strip()
     if not bucket:
-        raise SyncError(f"{CONFIG} declares no tosBucket")
+        raise SyncError(f"{CONFIG} declares no tosBucket and TOS_BUCKET is not set")
     ak, sk = load_credentials()
 
     if args.fetch:
