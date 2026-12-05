@@ -201,6 +201,7 @@ class GeminiClient:
         user_text: str,
         images: list[Path] | None = None,
         response_json: bool = True,
+        response_schema: dict[str, Any] | None = None,
         temperature: float = 0.4,
         max_output_tokens: int = 32768,
         fallback_models: list[str] | None = None,
@@ -218,6 +219,8 @@ class GeminiClient:
         }
         if response_json:
             gen_cfg["responseMimeType"] = "application/json"
+            if response_schema:
+                gen_cfg["responseSchema"] = response_schema
 
         body: dict[str, Any] = {
             "contents": [{"role": "user", "parts": parts}],
@@ -235,6 +238,13 @@ class GeminiClient:
         for try_model in candidates:
             url = self._model_url(try_model, "generateContent")
             resp = self._request_with_retry("POST", url, headers=self._headers(), json=body)
+            # Some third-party relays reject responseSchema with HTTP 400; retry once without it.
+            if resp.status_code == 400 and response_schema and "responseSchema" in body.get("generationConfig", {}):
+                fallback_body = {
+                    **body,
+                    "generationConfig": {k: v for k, v in gen_cfg.items() if k != "responseSchema"},
+                }
+                resp = self._request_with_retry("POST", url, headers=self._headers(), json=fallback_body)
             if resp.status_code in {404, 429, 500, 502, 503, 504}:
                 last_err = PipelineError(
                     f"Google Gemini ({try_model}) HTTP {resp.status_code}: {resp.text[:400]}",

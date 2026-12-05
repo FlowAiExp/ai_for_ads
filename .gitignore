@@ -19,3 +19,6 @@ dsh-plugin/node_modules/
 connectors/*/node_modules/
 
 converted-jpg/
+
+# macOS 扩展属性残留
+._*

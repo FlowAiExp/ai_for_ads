@@ -30,11 +30,13 @@ WRITER_CORE_FILES = (
     "references/overseas-ecommerce/methodology-sources.md",
 )
 
-DIRECTOR_CORE_FILES = (
+DIRECTOR_LEAN_FILES = (
     "SKILL.md",
-    "references/overseas-ecommerce/director-handbook.md",
+)
+
+DIRECTOR_FULL_FILES = (
+    "SKILL.md",
     "references/overseas-ecommerce/director-methods.md",
-    "references/overseas-ecommerce/knowledge/index.md",
 )
 
 
@@ -48,8 +50,22 @@ def _section(title: str, body: str) -> str:
     return f"### {title}\n\n{body}\n"
 
 
-def load_stage_skills(root: Path, stage: str, selection: dict, *, include_host: bool = True) -> str:
-    """Return concatenated skill reference text for step2 (writer) or step4 (director)."""
+def load_stage_skills(
+    root: Path,
+    stage: str,
+    selection: dict,
+    *,
+    include_host: bool = True,
+    lean: bool = True,
+) -> str:
+    """Return concatenated skill reference text for step2 (writer) or step4 (director).
+
+    Per step4_导演.md & overseas-ecommerce-director/SKILL.md:
+    - step2 loads selected host/outfit/location profiles + writer core handbooks.
+    - step4 MUST NOT re-load host/location profiles (it uses what step2 already established),
+      and in Lean mode loads only overseas-ecommerce-director/SKILL.md so heavy cinematography
+      handbooks do not bloat the director script or override the lean 2-key output contract.
+    """
     skills_root = Path(root) / ".agents" / "skills"
     sections: list[str] = []
 
@@ -57,25 +73,25 @@ def load_stage_skills(root: Path, stage: str, selection: dict, *, include_host: 
     outfit_id = str(selection.get("穿搭") or "C002").strip()
     loc_id = str(selection.get("场地") or "P001").strip()
 
-    if include_host:
-        host_rel = HOST_PROFILES.get(host_id)
-        if host_rel:
-            body = _read_optional(skills_root / "ecommerce-hosts" / host_rel)
-            if body:
-                sections.append(_section(f"主播档案（{host_id}）", body))
-        outfit_rel = OUTFIT_PROFILES.get((host_id, outfit_id))
-        if outfit_rel:
-            body = _read_optional(skills_root / "ecommerce-hosts" / outfit_rel)
-            if body:
-                sections.append(_section(f"主播基础穿搭档案（{host_id}/{outfit_id}）", body))
-
-        loc_rel = LOCATION_PROFILES.get(loc_id)
-        if loc_rel:
-            body = _read_optional(skills_root / "ecommerce-locations" / loc_rel)
-            if body:
-                sections.append(_section(f"拍摄场地档案（{loc_id}）", body))
-
     if stage == "step2":
+        if include_host:
+            host_rel = HOST_PROFILES.get(host_id)
+            if host_rel:
+                body = _read_optional(skills_root / "ecommerce-hosts" / host_rel)
+                if body:
+                    sections.append(_section(f"主播档案（{host_id}）", body))
+            outfit_rel = OUTFIT_PROFILES.get((host_id, outfit_id))
+            if outfit_rel:
+                body = _read_optional(skills_root / "ecommerce-hosts" / outfit_rel)
+                if body:
+                    sections.append(_section(f"主播基础穿搭档案（{host_id}/{outfit_id}）", body))
+
+            loc_rel = LOCATION_PROFILES.get(loc_id)
+            if loc_rel:
+                body = _read_optional(skills_root / "ecommerce-locations" / loc_rel)
+                if body:
+                    sections.append(_section(f"拍摄场地档案（{loc_id}）", body))
+
         w_root = skills_root / "overseas-ecommerce-writer"
         for rel in WRITER_CORE_FILES:
             body = _read_optional(w_root / rel)
@@ -83,16 +99,25 @@ def load_stage_skills(root: Path, stage: str, selection: dict, *, include_host: 
                 sections.append(_section(f"编剧 Skill：{rel}", body))
     elif stage == "step4":
         d_root = skills_root / "overseas-ecommerce-director"
-        for rel in DIRECTOR_CORE_FILES:
+        files = DIRECTOR_LEAN_FILES if lean else DIRECTOR_FULL_FILES
+        for rel in files:
             body = _read_optional(d_root / rel)
             if body:
                 sections.append(_section(f"导演 Skill：{rel}", body))
 
     if not sections:
         return ""
-    header = (
-        "## 已预加载的 Skill 与档案正文\n\n"
-        "以下为本次任务已选主播、基础穿搭、拍摄场地及对应创作方法论的完整档案正文，"
-        "请直接依据以下正文执行创作，无需再调用外部工具读取文件。\n\n"
-    )
+    if stage == "step4":
+        header = (
+            "## 已预加载的导演 Skill 入口（Lean 精简模式）\n\n"
+            "以下为本次导演阶段所需的 `overseas-ecommerce-director/SKILL.md` 正文。"
+            "人物身份、完整造型与场地均以输入 JSON 中的 `编剧稿` 为准，请严格按照系统指令第五节输出"
+            "仅含 `详细分镜剧本`（Markdown 字符串）与 `创作资产补充建议`（数组）两键的 JSON，无需再调用外部工具。\n\n"
+        )
+    else:
+        header = (
+            "## 已预加载的 Skill 与档案正文\n\n"
+            "以下为本次任务已选主播、基础穿搭、拍摄场地及对应创作方法论的完整档案正文，"
+            "请直接依据以下正文执行创作，无需再调用外部工具读取文件。\n\n"
+        )
     return header + "\n---\n\n".join(sections)

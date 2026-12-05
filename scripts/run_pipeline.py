@@ -199,13 +199,54 @@ def unescape_text(text: str) -> str:
     return "".join(out)
 
 
+STEP4_RESPONSE_SCHEMA: dict[str, Any] = {
+    "type": "OBJECT",
+    "properties": {
+        "详细分镜剧本": {
+            "type": "STRING",
+            "description": "完整 Markdown 导演分镜稿，必须包含 ### 全片设定 和按镜号连续排列的 ### 镜头01｜起止秒｜镜头作用，每镜恰好三个一级列表项（- 画面： / - 台词： / - 拍摄：）。",
+        },
+        "创作资产补充建议": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "补充编号": {"type": "STRING"},
+                    "类别": {"type": "STRING"},
+                    "名称": {"type": "STRING"},
+                    "内容要求": {"type": "STRING"},
+                    "沿用依据与限制": {"type": "STRING"},
+                    "关联镜号": {"type": "ARRAY", "items": {"type": "INTEGER"}},
+                },
+            },
+        },
+        "状态": {"type": "STRING"},
+        "阻断原因": {"type": "ARRAY", "items": {"type": "STRING"}},
+    },
+}
+
+
+def is_valid_step4_director_payload(parsed: Any) -> bool:
+    if not isinstance(parsed, dict):
+        return False
+    script = parsed.get("详细分镜剧本")
+    if not isinstance(script, str):
+        return False
+    cleaned = unescape_text(script).strip()
+    if len(cleaned) < 20 or cleaned.startswith("{"):
+        return False
+    return "### " in cleaned or "镜头" in cleaned
+
+
 def adopted_document(stage: str, text: str) -> str:
     try:
         value = strict_json(text)
     except DshError:
         return text
-    if stage == "step4" and isinstance(value, dict) and isinstance(value.get("详细分镜剧本"), str):
-        return value["详细分镜剧本"]
+    if stage == "step4":
+        if isinstance(value, dict) and isinstance(value.get("详细分镜剧本"), str) and value["详细分镜剧本"].strip():
+            return value["详细分镜剧本"]
+        raise DshError("阶段 step4 输出缺少非空的 详细分镜剧本 字段，无法生成导演分镜稿")
     return json.dumps(value, ensure_ascii=False, indent=2)
 
 
@@ -413,17 +454,35 @@ def run_text_stage(client: GeminiClient, run_dir: Path, state: dict, stage: str)
             images.append(run_dir / row["file"])
 
     skill_context = ""
+    is_lean = str(state.get("prompt_set") or DEFAULT_PROMPT_SET).startswith("lean")
     if stage in {"step2", "step4"}:
         include_host = (state.get("stage_chain") or {}).get("mode") != "enhance"
-        skill_context = load_stage_skills(ROOT, stage, state.get("selection") or {}, include_host=include_host)
+        skill_context = load_stage_skills(
+            ROOT,
+            stage,
+            state.get("selection") or {},
+            include_host=include_host,
+            lean=is_lean,
+        )
 
     user_parts = []
     if skill_context:
         user_parts.append(skill_context)
+    if stage == "step4":
+        closing = (
+            "请严格遵循系统指令第五节「输出要求」，**只输出**包含以下两个键的合法 JSON 对象"
+            "（严禁输出 `状态`、`共用设定`、`口播全文与配时`、`分镜导演稿`、`客户要求与配时校核` 等其他顶层键）：\n"
+            '1. `"详细分镜剧本"`：完整的精简 Markdown 字符串，以 `### 全片设定` 开头，随后按镜号输出 '
+            "`### 镜头01｜0.00–实际结束秒｜镜头作用`，每镜恰好只写 `- 画面：`、`- 台词：`、`- 拍摄：` 三个一级列表项；\n"
+            '2. `"创作资产补充建议"`：数组（无补充建议时输出 `[]`）。'
+        )
+    else:
+        closing = "请严格遵循系统指令，直接输出本阶段要求的 JSON 对象。"
     user_parts.append(
         "## 本阶段业务输入（JSON）\n\n```json\n"
         + json.dumps(payload, ensure_ascii=False, indent=2)
-        + "\n```\n\n请严格遵循系统指令，直接输出本阶段要求的 JSON 对象。"
+        + "\n```\n\n"
+        + closing
     )
     user_text = "\n\n".join(user_parts)
 
@@ -445,6 +504,7 @@ def run_text_stage(client: GeminiClient, run_dir: Path, state: dict, stage: str)
         user_text=user_text,
         images=images,
         response_json=True,
+        response_schema=STEP4_RESPONSE_SCHEMA if stage == "step4" else None,
         temperature=0.3 if stage in {"step0", "step1"} else 0.5,
         max_output_tokens=32768,
         fallback_models=candidates,
@@ -452,6 +512,43 @@ def run_text_stage(client: GeminiClient, run_dir: Path, state: dict, stage: str)
 
     raw_text = res["text"]
     (attempt / "raw.txt").write_text(raw_text, encoding="utf-8")
+
+    # Guardrail for step4: ensure the model returned {"详细分镜剧本": "<### 全片设定 + ### 镜头...>", "创作资产补充建议": []}.
+    if stage == "step4":
+        try:
+            initial_parsed = strict_json(raw_text)
+        except DshError:
+            initial_parsed = None
+        is_blocked = isinstance(initial_parsed, dict) and initial_parsed.get("状态") == "不正常"
+        if not is_blocked and not is_valid_step4_director_payload(initial_parsed):
+            print("阶段 step4 输出未满足两键 Markdown 导演稿规范，正在自动纠偏重写...", flush=True)
+            (attempt / "raw-before-repair.txt").write_text(raw_text, encoding="utf-8")
+            repair_prompt = (
+                "你上一轮的导演稿输出没有遵守第五节「输出要求」的 JSON 契约（缺少 `详细分镜剧本` Markdown 字符串，"
+                "或输出了多余的顶层字段）。\n\n"
+                "请把下面这份导演初稿改写为**严格的两键 JSON**：\n"
+                '1. `"详细分镜剧本"`：精简清晰的 Markdown 字符串，严格使用 `### 全片设定` 和 '
+                "`### 镜头01｜起止秒｜镜头作用` 三级标题，每镜仅保留 `- 画面：`、`- 台词：`、`- 拍摄：` 三个一级列表项；"
+                "删去焦段数值、微观纹理、接触阴影、音轨测量状态、客户要求校核表等非画面元数据，保持全部事实、台词原文、动作路径与切点。\n"
+                '2. `"创作资产补充建议"`：数组（通常为 `[]`）。\n\n'
+                "禁止输出任何其他顶层键、代码围栏或额外说明。\n\n"
+                "## 待转换的导演初稿\n\n"
+                + raw_text
+            )
+            repair_res = client.generate(
+                model=primary_model,
+                system_instruction=system_prompt,
+                user_text=repair_prompt,
+                response_json=True,
+                response_schema=STEP4_RESPONSE_SCHEMA,
+                temperature=0.2,
+                max_output_tokens=32768,
+                fallback_models=candidates,
+            )
+            raw_text = repair_res["text"]
+            (attempt / "raw.txt").write_text(raw_text, encoding="utf-8")
+            res = repair_res
+
     save_json(
         attempt / "model.json",
         {
