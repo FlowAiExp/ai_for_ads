@@ -937,7 +937,7 @@ def wait_review(client, run_dir, state, stage, seconds):
             continue
         if reply["reason"] == "input-required":
             print("审修正在等待 DSH 人工输入；处理后使用 collect 继续查询。")
-            return
+            return False
         if reply["reason"] != "idle":
             raise DshError("Unknown DSH review wait outcome")
         history = get_history(client, session_id, review["after_seq"])
@@ -954,13 +954,14 @@ def wait_review(client, run_dir, state, stage, seconds):
             review["status"] = "completed"
             save_json(run_dir / "state.json", state)
             print(review["error"])
-            return
+            return True
         adopt_text(run_dir, state, stage, text)
         review["status"] = "completed"
         save_json(run_dir / "state.json", state)
         print(f"阶段 {stage} 已完成一次审修；采用稿：{run_dir / step['attempt'] / 'adopted.txt'}")
-        return
+        return True
     print("审修仍在运行；使用 collect 继续查询，不要重新提交。")
+    return False
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
@@ -1167,7 +1168,8 @@ def main(argv=None):
             step = state["steps"].get(stage, {})
             pending = step.get("review") or {}
             if pending.get("status") in {"submitted", "submission-unknown"}:
-                wait_review(client, run_dir, state, stage, args.wait)
+                if not wait_review(client, run_dir, state, stage, args.wait):
+                    raise DshError("审修未在等待时间内完成；稍后重试 collect")
                 return
             if step.get("status") != "completed" or step.get("review"):
                 raise DshError("只可对已完成且尚未审修的文本阶段审修一次")
@@ -1202,12 +1204,18 @@ def main(argv=None):
             if previous and previous.get("status") == "completed" and (review_enabled(state, stage) or previous.get("review")):
                 review = previous.get("review", {})
                 if review.get("status") in {"submitted", "submission-unknown"}:
-                    wait_review(client, run_dir, state, stage, args.wait)
+                    if not wait_review(client, run_dir, state, stage, args.wait):
+                        raise DshError("审修未在等待时间内完成；稍后重试 collect")
                 elif not review:
                     submit_review(client, run_dir, state, stage)
-                    wait_review(client, run_dir, state, stage, args.wait)
+                    if not wait_review(client, run_dir, state, stage, args.wait):
+                        raise DshError("审修未在等待时间内完成；稍后重试 collect")
                 else:
-                    raise DshError("There is no pending review to collect")
+                    print(f"阶段 {stage} 的审修已完成，无需再次收集", flush=True)
+                return
+            if previous and previous.get("status") == "completed":
+                # Nothing pending: the stage finished and its chain declares no review.
+                print(f"阶段 {stage} 没有待收集的审修", flush=True)
                 return
             if not previous or previous["status"] not in {"submitted", "submission-unknown"}:
                 raise DshError("There is no pending submission to collect")

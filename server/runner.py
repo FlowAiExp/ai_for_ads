@@ -38,6 +38,11 @@ VOICE_MAP = {
     "中文": "中文",
 }
 
+# Text stages whose prompt chain declares a compulsory review. The web runner must
+# collect that review before starting the next stage: step4 requires the previous
+# stage's review to be completed, not merely submitted.
+REVIEW_STAGES = ("step2",)
+
 
 class PipelineRunner:
     def __init__(self, settings: Settings, store: Store):
@@ -528,6 +533,28 @@ class PipelineRunner:
             if sproc.returncode != 0:
                 self._fail_run(run_id, stages, stage, "stage_failed", sproc.stderr or sproc.stdout)
                 return
+            if stage in REVIEW_STAGES:
+                # The stage's own wait shares its budget with generation, so the review can
+                # still be running when the stage returns. Collect it before the next stage,
+                # which requires the previous review to be completed.
+                collect_cmd = [
+                    sys.executable,
+                    "-B",
+                    "scripts/run_pipeline.py",
+                    "--url",
+                    self.settings.dsh_base_url,
+                    "--cookies",
+                    str(self.settings.dsh_cookie_file),
+                    "collect",
+                    pipeline_run_id,
+                    stage,
+                    "--wait",
+                    str(self.settings.stage_wait_seconds),
+                ]
+                cproc = self._exec(run_id, stage, collect_cmd, timeout=self.settings.stage_wait_seconds + 180)
+                if cproc.returncode != 0:
+                    self._fail_run(run_id, stages, stage, "stage_failed", cproc.stderr or cproc.stdout)
+                    return
             self._set_stage(run_id, stages, stage, "succeeded")
 
         if self.store.is_cancel_requested(run_id):

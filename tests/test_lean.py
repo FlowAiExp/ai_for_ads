@@ -141,9 +141,28 @@ class LeanContractTests(unittest.TestCase):
                 "review": {"attempt": "step2/review", "session_id": "review", "after_seq": 0}}}}
             (run / "step2/review").mkdir(parents=True)
             with contextlib.redirect_stdout(io.StringIO()):
-                wait_review(EmptyReview(), run, state, "step2", 1)
+                finished = wait_review(EmptyReview(), run, state, "step2", 1)
+            self.assertTrue(finished)
             self.assertEqual(state["steps"]["step2"]["status"], "completed")
             self.assertEqual(state["steps"]["step2"]["review"]["status"], "completed")
+
+    def test_wait_review_reports_timeout_instead_of_silent_success(self):
+        class StillRunning:
+            def request(self, method, args, **kwargs):
+                if method == "session/wait":
+                    return {"reason": "timeout", "state": {"running": True}}
+                raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "step2/review").mkdir(parents=True)
+            state = {"prompt_set": "lean_20261201", "steps": {"step2": {
+                "status": "completed",
+                "review": {"attempt": "step2/review", "session_id": "review", "after_seq": 0}}}}
+            with contextlib.redirect_stdout(io.StringIO()):
+                finished = wait_review(StillRunning(), run, state, "step2", 0.2)
+            self.assertFalse(finished)
+            self.assertNotEqual(state["steps"]["step2"]["review"].get("status"), "completed")
 
     def test_director_review_updates_structured_result_and_video_snapshot(self):
         from video_stage import _director
