@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from dsh_web import DshError, DshWeb
 from input_stage import validate_face_result, best_effort_faces
 from video_stage import prepare_video, render_user_prompt, selected_creative_assets
-from production import LOCKED_FIELDS, DEFAULTS, effective_production, locked_production, normalize_production, validate_writer_speech, video_settings
+from production import PRODUCTION_RULES, FIXED_FIELDS, LEGACY_LOCKED_FIELDS, LOCKED_FIELDS, DEFAULTS, effective_production, locked_production, normalize_production, validate_writer_speech, video_settings
 from contracts import PRODUCT, WRITER, check
 from run_pipeline import (latest_text, read_json, require_previous, save_json,
                           stage_input, strict_json, validate_output, wait_and_save,
@@ -49,7 +49,7 @@ def product_fixture():
 
 
 def writer_fixture(production=None, duration=None, spoken=None):
-    production = normalize_production(production or production_fixture())
+    production = normalize_production(production or production_fixture(), rules="legacy-ten")
     duration = production["视频时长"] if duration is None else duration
     spoken = production["主播是否口播"] == "是" if spoken is None else spoken
     value = _empty_contract(WRITER)
@@ -95,7 +95,7 @@ def set_writer_text(writer, text, count, language="英文"):
 
 
 def director_fixture(writer=None, production=None, duration=None, suggestions=None):
-    production = normalize_production(production or production_fixture())
+    production = normalize_production(production or production_fixture(), rules="legacy-ten")
     duration = production["视频时长"] if duration is None else duration
     if suggestions is None and writer is not None:
         from copy import deepcopy
@@ -157,7 +157,7 @@ class PipelineTests(unittest.TestCase):
         original = production_fixture()
         snapshot = deepcopy(original)
         normalized = normalize_production(original)
-        self.assertEqual(set(normalized), set(LOCKED_FIELDS) | set(DEFAULTS))
+        self.assertEqual(set(normalized), set(LOCKED_FIELDS) | set(FIXED_FIELDS) | set(DEFAULTS))
         self.assertEqual(normalized["整体光影氛围"], "阳光明媚、明亮通透")
         normalized["商品展示版本"].append("棕色")
         self.assertEqual(original, snapshot)
@@ -294,7 +294,8 @@ class PipelineTests(unittest.TestCase):
         writer["本片创作基础"]["客户想法与要求"]["固定内容"] = ["客户原句：Look at the brown shoes."]
         self.assertEqual(validate_output("step2", writer, production=missing), "completed")
         silent = production_fixture(主播是否口播="否", 是否生成音频="否", 台词逐字锁定="是")
-        self.assertEqual(validate_output("step2", writer_fixture(silent), production=silent), "completed")
+        with self.assertRaises(DshError):
+            validate_output("step2", writer_fixture(silent), production=silent)
 
     def test_product_evidence_enums_reject_empty_but_unknown_brand_is_preserved(self):
         from copy import deepcopy
@@ -420,7 +421,8 @@ class PipelineTests(unittest.TestCase):
         silent_writer = writer_fixture(silent)
         silent_writer["本片创作基础"]["主播"] = {key: "否" if key == "是否启用" else "" for key in silent_writer["本片创作基础"]["主播"]}
         silent_writer["本片创作基础"]["基础穿搭"] = {key: "否" if key == "是否启用" else "" for key in silent_writer["本片创作基础"]["基础穿搭"]}
-        self.assertEqual(validate_output("step2", silent_writer, production=silent), "completed")
+        with self.assertRaises(DshError):
+            validate_output("step2", silent_writer, production=silent)
 
     def test_writer_prompt_connects_behavior_speech_and_cuts(self):
         prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/step2_编剧.md").read_text(encoding="utf-8")
@@ -573,18 +575,18 @@ class PipelineTests(unittest.TestCase):
         import run_pipeline as pipeline
         selection = {"主播": "Z001", "穿搭": "C002", "场地": "P002", "出镜": "是"}
         effective = {"主播是否出镜": "是", "主播是否口播": "否"}
-        missing = {"skillAssets": {"ecommerce-hosts": ["Z001-C002-look-image"],
+        missing = {"skillAssets": {"ecommerce-hosts": ["Z001-C002-original-image"],
                                   "ecommerce-locations": ["P001-room-image"]}}
         with self.assertRaises(DshError) as caught:
             pipeline.require_installed_assets(missing, selection, effective)
         self.assertIn("P002-room-image", str(caught.exception))
-        complete = {"skillAssets": {"ecommerce-hosts": ["Z001-C002-look-image"],
+        complete = {"skillAssets": {"ecommerce-hosts": ["Z001-C002-original-image"],
                                     "ecommerce-locations": ["P001-room-image", "P002-room-image"]}}
         pipeline.require_installed_assets(complete, selection, effective)
         # Older plugin reports no asset list; stage 04 keeps its own check.
         pipeline.require_installed_assets({"version": "0.4.3"}, selection, effective)
         # Voice is only required when the host actually speaks.
-        spoken = {"skillAssets": {"ecommerce-hosts": ["Z001-C002-look-image"],
+        spoken = {"skillAssets": {"ecommerce-hosts": ["Z001-C002-original-image"],
                                   "ecommerce-locations": ["P002-room-image"]}}
         pipeline.require_installed_assets(spoken, selection, {"主播是否出镜": "是", "主播是否口播": "否"})
         with self.assertRaises(DshError):
@@ -629,6 +631,7 @@ class PipelineTests(unittest.TestCase):
             base = Path(directory)
             (base / "config").mkdir()
             shutil.copyfile(project / "config/stage_models.json", base / "config/stage_models.json")
+            shutil.copyfile(project / "config/video_stage.json", base / "config/video_stage.json")
             case = base / "cases/example"
             case.mkdir(parents=True)
             save_json(case / "input.json", {"制作参数": {"视频时长": 15, "画幅": "9:16", "清晰度": "720p", "是否生成音频": "是", "主播是否穿戴": "是", "语音语言": "英文", "主播是否口播": "是", "画风": "真人感", "全片听感": "现场听感"}, "创作要求": "", "商品详情": "", "补充文件": []})
@@ -685,8 +688,8 @@ class PipelineTests(unittest.TestCase):
             with patch("run_pipeline.get_history", return_value=[{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]):
                 wait_and_save(Client(), root, state, "step4", 1)
             self.assertEqual((attempt / "raw.txt").read_text(), text)
-            self.assertEqual(read_json(root / "state.json")["steps"]["step4"]["status"], "blocked")
-            self.assertFalse((attempt / "director.md").exists())
+            self.assertEqual(read_json(root / "state.json")["steps"]["step4"]["status"], "completed")
+            self.assertEqual((attempt / "director.md").read_text(), malformed["详细分镜剧本"])
 
     def test_writer_collection_validates_context_and_saves_complete_effective_parameters(self):
         writer = writer_fixture()
@@ -709,7 +712,7 @@ class PipelineTests(unittest.TestCase):
             with patch("run_pipeline.get_history", return_value=[{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]), patch("builtins.print"):
                 wait_and_save(Client(), root, state, "step2", 1)
             adopted = read_json(root / state["steps"]["step2"]["effective_production"])
-            self.assertEqual(set(adopted), set(DEFAULTS) | set(LOCKED_FIELDS))
+            self.assertEqual(set(adopted), set(DEFAULTS) | set(LEGACY_LOCKED_FIELDS))
             self.assertEqual(adopted["说明语言"], "英文")
             self.assertEqual(adopted["是否加字幕"], "是")
             self.assertEqual(read_json(root / "input.json"), original)
@@ -754,7 +757,7 @@ class PipelineTests(unittest.TestCase):
         for stage in ["step0", "step1", "step2", "step4"]:
             select_stage_model(Client(), state, stage)
         self.assertEqual([args["sessionId"] for _, args, _ in calls], ["same-session"] * 4)
-        self.assertEqual([args["reasoningEffort"] for _, args, _ in calls], ["high", "high", "high", "high"])
+        self.assertEqual([args["reasoningEffort"] for _, args, _ in calls], ["high", "medium", "high", "high"])
         self.assertEqual(calls[1][1]["model"], "doubao-seed-2-1-pro-260915")
         self.assertEqual(calls[0][1]["model"], calls[2][1]["model"])
 
@@ -767,41 +770,37 @@ class PipelineTests(unittest.TestCase):
             validate_face_result({"images": [{"index": 1, "faces": [[400, 100, 100, 500]]}]}, 1)
 
     def test_video_assets_follow_writer_selection(self):
-        host = {"assets": {"Z001-C001-look-image": {"kind": "lineart"},
-                           "Z001-C002-look-image": {"kind": "masked_photo"}, "Z001-voice-audio": {}}}
+        host = {"assets": {"Z001-C001-original-image": {"kind": "lineart"},
+                           "Z001-C002-original-image": {"kind": "masked_photo"}, "Z001-voice-audio": {}}}
         location = {"assets": {"P001-room-image": {}}}
         writer = {"本片创作基础": {"主播": {"编号": "Z001", "是否启用": "是"},
                                    "基础穿搭": {"编号": "C001", "归属主播编号": "Z001", "是否启用": "是"},
                                    "场地": {"编号": "P001"}},
                   "口播字幕与配时": {"口播全文": "Hello"}}
         self.assertEqual([x["assetId"] for x in selected_creative_assets(host, location, {"主播是否口播": "是"}, {"主播": "Z001", "穿搭": "C001", "场地": "P001", "出镜": "是"})],
-                         ["Z001-C001-look-image", "P001-room-image", "Z001-voice-audio"])
+                         ["Z001-C001-original-image", "P001-room-image", "Z001-voice-audio"])
         writer["本片创作基础"]["基础穿搭"]["编号"] = "C002"
         self.assertEqual([x["assetId"] for x in selected_creative_assets(host, location, {"主播是否口播": "是"}, {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"})],
-                         ["Z001-C002-look-image", "P001-room-image", "Z001-voice-audio"])
+                         ["Z001-C002-original-image", "P001-room-image", "Z001-voice-audio"])
         writer["本片创作基础"]["基础穿搭"]["归属主播编号"] = "Z002"
         with self.assertRaises(DshError):
             selected_creative_assets(host, location, {"主播是否口播": "是"}, {"主播": "", "穿搭": "C002", "场地": "P001", "出镜": "是"})
 
     def test_audio_business_switch_is_strict_and_maps_to_api_bool(self):
-        production = {"视频时长": 15, "画幅": "9:16", "清晰度": "720p", "是否生成音频": "是",
-                      "主播是否穿戴": "是", "语音语言": "英文", "主播是否口播": "否",
-                      "画风": "真人感", "全片听感": "现场听感"}
-        for choice, enabled in (("是", True), ("否", False)):
-            with self.subTest(choice=choice):
-                original = {**production, "是否生成音频": choice}
-                self.assertIs(video_settings(original)["generate_audio"], enabled)
-                self.assertEqual(locked_production(original)["是否生成音频"], choice)
-                self.assertEqual(stage_input("step0", {"制作参数": original}, {})["制作参数"]["是否生成音频"], choice)
+        production = production_fixture(主播是否口播="否")
+        self.assertTrue(video_settings(production)["generate_audio"])
+        self.assertNotIn("是否生成音频", locked_production(production))
+        self.assertEqual(stage_input("step0", {"制作参数": production}, {})["制作参数"]["是否生成音频"], "是")
+        with self.assertRaises(DshError):
+            normalize_production({**production, "是否生成音频": "否"})
         for invalid in (True, False, 0, 1, None, "", "true", "false", " 是", "否 ", "自动", [], {}):
             with self.subTest(invalid=invalid):
-                original = {**production, "是否生成音频": invalid}
                 with self.assertRaises(DshError):
-                    video_settings(original)
+                    video_settings({**production, "是否生成音频": invalid})
                 with self.assertRaises(DshError):
-                    locked_production(original)
-        with self.assertRaises(DshError):
-            video_settings({key: value for key, value in production.items() if key != "是否生成音频"})
+                    normalize_production({**production, "是否生成音频": invalid})
+        self.assertTrue(video_settings({key: value for key, value in production.items()
+                                       if key != "是否生成音频"})["generate_audio"])
 
     def test_locked_video_settings_and_effective_production(self):
         original = {"视频时长": 15, "画幅": "9:16", "清晰度": "720p", "是否生成音频": "是", "主播是否穿戴": "是", "语音语言": "英文", "主播是否口播": "是", "画风": "真人感", "全片听感": "现场听感", "说明语言": "英文"}
@@ -809,10 +808,10 @@ class PipelineTests(unittest.TestCase):
         effective = effective_production(original, {"说明语言": "中文"})
         self.assertEqual(effective["说明语言"], "中文")
         self.assertEqual(original["说明语言"], "英文")
-        ensure_locked_snapshot({"locked_production": locked_production(original)}, {"制作参数": original})
+        ensure_locked_snapshot({"production_rules": PRODUCTION_RULES, "locked_production": locked_production(original)}, {"制作参数": original})
         with self.assertRaises(DshError):
-            ensure_locked_snapshot({"locked_production": locked_production(original)},
-                                   {"制作参数": {**original, "画风": "卡通"}})
+            ensure_locked_snapshot({"production_rules": PRODUCTION_RULES, "locked_production": locked_production(original)},
+                                   {"制作参数": {**original, "语音语言": "中文"}})
         snapshot = {"制作参数": original, "创作要求": "先整体后细节"}
         ensure_locked_snapshot({"input_sha256": input_fingerprint(snapshot)}, snapshot)
         with self.assertRaises(DshError):
@@ -830,8 +829,8 @@ class PipelineTests(unittest.TestCase):
         for broken in ({**original, "主播是否穿戴": []}, {**original, "主播是否口播": []},
                        {**original, "全片听感": []}):
             with self.assertRaises(DshError):
-                locked_production(broken)
-        with self.assertRaisesRegex(DshError, "主播是否口播=是 requires 是否生成音频=是"):
+                normalize_production(broken)
+        with self.assertRaisesRegex(DshError, "固定为是"):
             locked_production({**original, "是否生成音频": "否"})
         validate_writer_speech(original, {"口播字幕与配时": {"口播全文": "Look at the shoes."}})
         with self.assertRaises(DshError):
@@ -857,7 +856,7 @@ class PipelineTests(unittest.TestCase):
                  "客户表达重点": [],
                  "创作参考": [{"来源": "创作要求", "原文": "先看整体再看细节", "借鉴范围": "只借节奏", "固定内容": []}],
                  "疑点与冲突": []}
-        self.assertEqual(stage_input("step0", original, {})["制作参数"], locked_production(production))
+        self.assertEqual(stage_input("step0", original, {})["制作参数"], {**locked_production(production), **FIXED_FIELDS})
         self.assertEqual(validate_output("step0", {"状态": "不正常", "问题": ["已选10秒，客户要求15秒"], "images": [], "matching_images": [], "客户信息整理": brief}), "blocked")
         self.assertEqual(validate_output("step0", {"状态": "正常", "问题": [], "images": [{"index": 1, "faces": []}], "matching_images": [], "客户信息整理": brief}), "completed")
         with self.assertRaises(DshError):
@@ -960,10 +959,10 @@ class PipelineTests(unittest.TestCase):
         template = "以图片{主播图片编号}中的主播定妆参考生成照片级真人画面。\n{参考素材清单}"
         prompt, references = render_user_prompt(template, assets, ["product-02", "product-03"])
         self.assertIn("以图片1中的主播", prompt)
-        self.assertIn("图片2、图片3：拍摄场地", prompt)
-        self.assertIn("图片4、图片5：商品参考", prompt)
-        self.assertIn("音频1：对应主播", prompt)
-        self.assertEqual([x["assetId"] for x in references], [x["assetId"] for x in assets] + ["product-02", "product-03"])
+        self.assertIn("@图片4、@图片5 ：拍摄场地", prompt)
+        self.assertIn("@图片2、@图片3 ：商品参考", prompt)
+        self.assertIn("@音频1 ：主播音色参考", prompt)
+        self.assertEqual([x["assetId"] for x in references], ["Z001-C002-look-image", "product-02", "product-03", "P001-room-image", "P002-room-image", "Z001-voice-audio"])
         self.assertNotIn(".png", prompt)
 
     def test_04_reference_notes_follow_selected_media(self):
@@ -978,7 +977,8 @@ class PipelineTests(unittest.TestCase):
         with_matching, _ = render_user_prompt(template, assets, ["product-01"],
                                               [{"id": "matching-01", "说明": "本片用法：开场就穿着图中的鞋。"}],
                                               host_kind="masked_photo")
-        self.assertIn('图片4：本片用法：开场就穿着图中的鞋。', with_matching)
+        self.assertIn('@图片4 ：参考对象：', with_matching)
+        self.assertIn('本片用法：开场就穿着图中的鞋', with_matching)
         self.assertNotIn('matching-01', with_matching)
 
     def test_04_prepare_uses_run_settings_and_records_numbered_media(self):
@@ -997,7 +997,7 @@ class PipelineTests(unittest.TestCase):
                 kind = "masked_photo" if name == "ecommerce-hosts" else "room"
                 save_json(directory_path / "assets.json", {"assets": {asset_id: {"sha256": "a" * 64, "bytes": 1, "kind": kind}}})
             original = production_fixture(清晰度="480p", 是否生成音频="否", 主播是否口播="否")
-            effective = normalize_production(original)
+            effective = normalize_production(original, rules="legacy-ten")
             writer = writer_fixture(original)
             director = director_fixture(writer, effective)
             save_json(run / "input.json", {"制作参数": original})
@@ -1009,7 +1009,7 @@ class PipelineTests(unittest.TestCase):
             product.write_bytes(b"image")
             prompt_file = root / "04.md"
             prompt_file.write_text("将图片{主播图片编号}转换为真人。\n{参考素材清单}")
-            state = {"run_id": run.name, "session_id": "same-session",
+            state = {"run_id": run.name, "session_id": "same-session", "face_masking": True,
                      "selection": {"主播": "Z001", "穿搭": "C002", "场地": "P001", "出镜": "是"},
                      "video_settings": video_settings(original), "images": ["inputs/product.png"],
                      "effective_images": ["inputs/product.png"], "steps": {
@@ -1026,15 +1026,16 @@ class PipelineTests(unittest.TestCase):
                     return {"status": "prepared", "runId": request["runId"], "sessionId": request["sessionId"], "attemptId": request["attemptId"],
                             "provider": "volcengine-ark", "model": "seedance-test", "settings": request["settings"],
                             "assets": [{"assetId": "Z001-C002-look-image", "sha256": "a" * 64, "bytes": 1, "source": "dsh-installed-skill"},
-                                       {"assetId": "P001-room-image", "sha256": "a" * 64, "bytes": 1, "source": "dsh-installed-skill"},
-                                       {"assetId": "product-01", "sha256": receipt["sha256"], "bytes": 5, "source": "client-upload"}]}
+                                       {"assetId": "product-01", "sha256": receipt["sha256"], "bytes": 5, "source": "client-upload"},
+                                       {"assetId": "P001-room-image", "sha256": "a" * 64, "bytes": 1, "source": "dsh-installed-skill"}]}
             self_outer = self
             with patch("video_stage._upload_product", return_value=receipt), patch("builtins.print"):
                 prepare_video(Client(), root, run, state, [1], prompt_file, save_json)
             attempt = run / state["steps"]["step_final"]["attempt"]
             mapping = read_json(attempt / "media-map.json")["references"]
             self.assertEqual([(x["medium"], x["number"]) for x in mapping], [("图片", 1), ("图片", 2), ("图片", 3)])
-            self.assertTrue((attempt / "prompt.txt").read_text().startswith("【完整导演稿；本片创作依据】\n\n" + director["详细分镜剧本"]))
+            self.assertEqual((attempt / "system.md").read_text(), director["详细分镜剧本"])
+            self.assertTrue((attempt / "prompt.txt").read_text().startswith("### 任务与全片风格"))
             self.assertEqual(read_json(attempt / "prepare-request.json")["settings"]["duration"], 10)
             self.assertIs(read_json(attempt / "prepare-request.json")["settings"]["generate_audio"], False)
             save_json(run / "input.json", {"制作参数": original, "主播 skill": "custom-hosts"})
@@ -1151,7 +1152,7 @@ class PipelineTests(unittest.TestCase):
         original["制作参数"]["是否生成音频"] = True
         snapshot = dict(original["制作参数"])
         snapshot.setdefault("主播是否出镜", "自动")
-        fixed = {key: snapshot[key] for key in LOCKED_FIELDS}
+        fixed = {key: snapshot[key] for key in LEGACY_LOCKED_FIELDS}
         frozen = deepcopy(original)
         state = {"input_sha256": input_fingerprint(original), "locked_production": fixed}
         ensure_locked_snapshot(state, original, readonly_legacy=True)
@@ -1461,7 +1462,7 @@ class PipelineTests(unittest.TestCase):
             pipeline.submit_review(None, Path("/tmp"), state, "step2")
 
     def test_voice_reference_follows_the_locked_switch(self):
-        host = {"assets": {"Z001-C002-look-image": {"kind": "masked_photo"}, "Z001-voice-audio": {}}}
+        host = {"assets": {"Z001-C002-original-image": {"kind": "masked_photo"}, "Z001-voice-audio": {}}}
         location = {"assets": {"P001-room-image": {}}}
         writer = {"本片创作基础": {"主播": {"编号": "Z001", "是否启用": "是"},
                                    "基础穿搭": {"编号": "C002", "归属主播编号": "Z001", "是否启用": "是"},
@@ -1515,7 +1516,7 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(state["steps"]["step0"]["status"], "completed")
             self.assertEqual((root / "attempts/step0/result.txt").read_text(), bad)
 
-    def test_review_once_blocks_abnormal_writer(self):
+    def test_review_once_accepts_abnormal_writer_without_resubmission(self):
         abnormal = {"状态": "不正常", "阻断原因": ["核心商品事实缺失"]}
         class Client:
             def request(self, method, request, **kwargs):
@@ -1524,24 +1525,28 @@ class PipelineTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             (root / "attempts/step2").mkdir(parents=True)
+            save_json(root / "input.json", {"制作参数": production_fixture()})
             state = {"session_id": "s", "stage_models": {"review": {"provider": "p", "model": "m", "reasoning_effort": "high"}},
                      "workflow_mode": "review-once",
                      "steps": {"step2": {"attempt": "attempts/step2", "after_seq": 1, "status": "submitted"}}}
             completed = [{"type": "turn/end", "data": {"reason": {"kind": "completed"}}}]
-            with patch("run_pipeline.get_history", return_value=completed), patch("builtins.print"):
+            with patch("run_pipeline.get_history", return_value=completed), patch("builtins.print"), \
+                 patch("run_pipeline.submit_review") as submit, patch("run_pipeline.wait_review") as wait:
                 wait_and_save(Client(), root, state, "step2", 1)
-            self.assertEqual(state["steps"]["step2"]["status"], "blocked")
+            self.assertEqual(state["steps"]["step2"]["status"], "completed")
+            submit.assert_called_once()
+            wait.assert_called_once()
             self.assertNotIn("review", state["steps"]["step2"])
 
     def test_review_stages_default_and_override(self):
-        self.assertTrue(review_enabled({"workflow_mode": "review-once"}, "step4"))
+        self.assertFalse(review_enabled({"workflow_mode": "review-once"}, "step4"))
         self.assertTrue(review_enabled({"workflow_mode": "review-once", "review_stages": ["step2"]}, "step2"))
         self.assertFalse(review_enabled({"workflow_mode": "review-once", "review_stages": ["step2"]}, "step4"))
         self.assertFalse(review_enabled({"workflow_mode": "legacy"}, "step2"))
 
     def test_prompt_sets_resolve_and_reject_escape(self):
-        self.assertEqual(prompt_dir_for({}).name, "vip_20261201")
-        self.assertEqual(prompt_dir_for({"prompt_set": "lean_20261201"}).name, "lean_20261201")
+        self.assertEqual(prompt_dir_for({}), resolve_prompt_set("anchor/vip/v20261201"))
+        self.assertEqual(prompt_dir_for({"prompt_set": "lean_20261201"}), resolve_prompt_set("anchor/lean/v20261201"))
         with self.assertRaises(DshError):
             resolve_prompt_set("../vip_20261201")
 

@@ -113,11 +113,17 @@ def validate_lean_step2(value, production):
     if effective["剪辑方式"] == "一镜到底" and len(shots) != 1:
         raise DshError("一镜到底只能有一镜")
     budget = setting["配时预算"]
-    fields(budget, {"准备步骤镜号", "客户结果窗口"}, "本片设定.配时预算")
+    if not isinstance(budget, dict) or set(budget) - {"准备步骤镜号", "客户结果窗口", "完整流程依据"}:
+        raise DshError("本片设定.配时预算 字段不符合 Lean 契约")
+    if not {"准备步骤镜号", "客户结果窗口"} <= set(budget):
+        raise DshError("本片设定.配时预算 缺少镜号或结果窗口")
+    basis = budget.get("完整流程依据", "")
+    if not isinstance(basis, str):
+        raise DshError("完整流程依据须为客户原句或空文本")
     prep = budget["准备步骤镜号"]
     references(prep, len(shots), "本片设定.配时预算.准备步骤镜号")
     prep_seconds = sum(shots[number - 1]["结束秒"] - shots[number - 1]["开始秒"] for number in prep)
-    if prep_seconds > effective["视频时长"] * 0.25 + 1e-8:
+    if not basis.strip() and prep_seconds > effective["视频时长"] * 0.25 + 1e-8:
         raise DshError("Lean 准备步骤累计超过片长四分之一")
     windows = budget["客户结果窗口"]
     if not isinstance(windows, list):
@@ -126,23 +132,28 @@ def validate_lean_step2(value, production):
     if not isinstance(requirements, list):
         raise DshError("客户要求落点须为数组")
     for item in requirements:
-        fields(item, {"要求", "镜号"}, "客户要求落点")
+        if (not isinstance(item, dict) or not {"要求", "镜号"} <= set(item)
+                or set(item) - {"要求", "镜号", "未落实原因"}):
+            raise DshError("客户要求落点 字段不符合 Lean 契约")
         nonempty(item["要求"], "客户要求落点.要求")
         references(item["镜号"], len(shots), "客户要求落点.镜号")
-        if not item["镜号"]:
-            raise DshError("客户要求必须指向至少一个镜头")
-    requirement_texts = {item["要求"] for item in requirements}
-    if requirements and not windows:
-        raise DshError("Lean 客户结果窗口不能为空")
+        reason = item.get("未落实原因", "")
+        if not isinstance(reason, str) or (not item["镜号"] and not reason.strip()):
+            raise DshError("未落实的要求须填写原因")
+        if item["镜号"] and reason.strip():
+            raise DshError("已落实的要求不填写未落实原因")
+    requirement_texts = {item["要求"] for item in requirements if item["镜号"]}
+    if not windows:
+        raise DshError("Lean 最终展示结果窗口不能为空")
     for number, window in enumerate(windows, 1):
         fields(window, {"要求", "镜号", "开始秒", "结束秒"}, f"客户结果窗口{number}")
         nonempty(window["要求"], f"客户结果窗口{number}.要求")
-        if window["要求"] not in requirement_texts:
+        if requirement_texts and window["要求"] not in requirement_texts:
             raise DshError(f"客户结果窗口{number}须对应客户要求落点")
         references([window["镜号"]], len(shots), f"客户结果窗口{number}.镜号")
         shot = shots[window["镜号"] - 1]
         interval(window, f"客户结果窗口{number}", shot["开始秒"], shot["结束秒"])
-        if window["镜号"] in prep:
+        if window["镜号"] in prep and not basis.strip():
             raise DshError(f"客户结果窗口{number}不能落在准备步骤镜头")
     suggestions(value["创作资产补充建议"], len(shots))
 

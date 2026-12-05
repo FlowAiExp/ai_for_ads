@@ -13,8 +13,8 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from dsh_web import DshError
-from production import effective_production, locked_production, normalize_production, selection_of, video_settings
-from matching import checked_matching_files, used_matching_ids
+from production import effective_production, enhance_production, locked_production, normalize_production, selection_of, video_settings
+from matching import checked_matching_files, runtime_matching_rows, record_content_issues
 import model_router
 from video_models import reference_token, resolve_profile
 from input_stage import checked_product_files
@@ -56,11 +56,20 @@ def _director(run_dir: Path, state: dict) -> str:
         if not text.strip():
             raise DshError("Completed stage step4 has an empty director snapshot")
         return text
-    result = read_json(run_dir / step["result"])
-    text = result.get("详细分镜剧本")
-    if not isinstance(text, str) or not text.strip():
-        raise DshError("Completed stage step4 has no readable director script")
-    return text
+    if step.get("result"):
+        path = run_dir / step["result"]
+        try:
+            result = read_json(path)
+            text = result.get("详细分镜剧本") if isinstance(result, dict) else None
+            if isinstance(text, str) and text.strip():
+                return text
+        except (OSError, ValueError):
+            pass
+    for name in ("adopted.txt", "raw.txt"):
+        path = attempt / name
+        if path.is_file() and path.read_text(encoding="utf-8").strip():
+            return path.read_text(encoding="utf-8")
+    raise DshError("Completed stage step4 has no readable director text")
 
 
 def _upload_product(client, run_id, session_id, attempt_id, asset_id, path, source_rel, expected_hash=None):
@@ -282,14 +291,14 @@ def matching_for_video(run_dir, state, writer, supplemental_file=None):
     if len(effective) != len(state.get("matching_images", [])):
         raise DshError("Stage step0 has no complete effective matching image list")
     by_id = {x["id"]: x for x in effective}
-    adopted = used_matching_ids(writer)
-    if set(adopted) - set(by_id):
-        raise DshError("Writer selected an unavailable matching reference")
+    rows, issues = runtime_matching_rows(writer, by_id)
+    record_content_issues(run_dir, state, issues)
+    adopted = list(dict.fromkeys(asset_id for row in rows for asset_id in row["参考素材"]))
     matching = [dict(by_id[asset_id]) for asset_id in adopted]
     for row in matching:
         uses = []
-        for x in writer["本片展示搭配"]:
-            if row["id"] not in x["参考素材"]:
+        for x in rows:
+            if row["id"] not in x["参考素材"] or not x["对象"].strip():
                 continue
             details = list(dict.fromkeys(part.strip("；。 ") for part in
                                          (x["使用关系"], x["初始状态"], x["变化安排"]) if part.strip("；。 ")))
@@ -306,19 +315,24 @@ def matching_for_video(run_dir, state, writer, supplemental_file=None):
     if supplemental_file:
         manifest_file = Path(supplemental_file).resolve(strict=True)
         supplemental = read_json(manifest_file)
-        suggestions = read_json(run_dir / state["steps"]["step4"]["result"]).get("创作资产补充建议", [])
-        suggestions = {x["补充编号"]: x for x in suggestions}
+        try:
+            result = read_json(run_dir / state["steps"]["step4"]["result"])
+            suggestions = result.get("创作资产补充建议", []) if isinstance(result, dict) else []
+        except (DshError, KeyError, ValueError):
+            suggestions = []
+        suggestions = {x["补充编号"]: x for x in suggestions
+                       if isinstance(x, dict) and isinstance(x.get("补充编号"), str)} if isinstance(suggestions, list) else {}
         seen = set()
         seen_suggestions = set()
         if not isinstance(supplemental, list):
             raise DshError("Supplemental matching assets must be a JSON list")
+        adopted_supplemental = []
         for row in supplemental:
             if (not isinstance(row, dict) or not {"id", "file", "补充编号"} <= set(row) or
                     set(row) - {"id", "file", "说明", "补充编号"} or
                     any(not isinstance(row[k], str) or not row[k].strip() for k in ("id", "file", "补充编号")) or
                     not isinstance(row.get("说明", ""), str) or
-                    not re.fullmatch(r"generated-\d{2}", row["id"]) or row["id"] in seen or
-                    row["补充编号"] not in suggestions):
+                    not re.fullmatch(r"generated-\d{2}", row["id"]) or row["id"] in seen):
                 raise DshError("Supplemental image needs a unique generated-NN id, file and an existing step4 补充编号; 说明 is optional text")
             if row["补充编号"] in seen_suggestions:
                 raise DshError("Each B suggestion may provide only one supplemental image")
@@ -330,13 +344,18 @@ def matching_for_video(run_dir, state, writer, supplemental_file=None):
             if manifest_file.parent not in row["file"].parents or not row["file"].is_file():
                 raise DshError("Supplemental reference must remain inside its manifest directory")
             row["sha256"] = hashlib.sha256(row["file"].read_bytes()).hexdigest()
+            if row["补充编号"] not in suggestions:
+                record_content_issues(run_dir, state, ["补图 " + row["id"] + " 找不到有效建议 " + row["补充编号"] + "，未采用"])
+                continue
             suggestion = suggestions[row["补充编号"]]
             if suggestion.get("类别") == "场地":
-                raise DshError("Scene images must come from the scene skill; supplemental scenes are not supported")
+                record_content_issues(run_dir, state, ["补图 " + row["id"] + " 标为场地，未采用；场地仍使用选定的 skill 素材"])
+                continue
             purpose = [f"{key}：{suggestion[key]}" for key in ("名称", "内容要求", "沿用依据与限制")
                        if isinstance(suggestion.get(key), str) and suggestion[key].strip()]
             row["说明"] = (row.get("说明", "").strip() + f" 对应补充建议 {row['补充编号']}。" + "；".join(purpose)).strip()
-        matching += supplemental
+            adopted_supplemental.append(row)
+        matching += adopted_supplemental
     return matching, adopted
 
 
@@ -450,6 +469,12 @@ def _prepare_yy_attempt(root: Path, run_dir: Path, state: dict, config: dict, pr
                         settings: dict, save_state, reselect: bool, model_id: str | None = None):
     previous = state.get("steps", {}).get("step_final")
     if previous:
+        if previous.get("provider") == "yy" and previous.get("status") == "prepared":
+            yy_dir = run_dir / previous["attempt"] / "yy"
+            if any((yy_dir / name).exists() for name in ("task.json", "submission.json", "submit-error.json")):
+                previous["status"] = "submission-unknown"
+                save_state(run_dir / "state.json", state)
+                raise DshError("已有 YY 提交记录，先用 collect 查询原任务，不能重选或重发")
         if previous.get("status") == "completed":
             raise DshError("Stage step_final is already complete; start a new run to preserve that result")
         if previous.get("status") in {"submitted", "submission-unknown"}:
@@ -521,10 +546,13 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         raise DshError("Stage step2 has no effective production snapshot")
     effective = read_json(run_dir / effective_path)
     settings = video_settings(effective)
-    locked = locked_production(original)
-    if state.get("locked_production") is not None and locked_production(effective) != state["locked_production"]:
+    enhance = (state.get("stage_chain") or {}).get("mode") == "enhance"
+    locked_values = (enhance_production if enhance else
+                     lambda value: locked_production(value, state.get("production_rules", "legacy-ten")))
+    locked = locked_values(original)
+    if state.get("locked_production") is not None and locked_values(effective) != state["locked_production"]:
         raise DshError("Effective production differs from the initialized locked settings")
-    if locked_production(effective) != locked:
+    if locked_values(effective) != locked:
         raise DshError("Run video settings differ from the customer-chosen lock values")
     previous = state.get("steps", {}).get("step_final")
     if previous:
@@ -589,7 +617,6 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         "ecommerce-locations": read_json(root / ".agents" / "skills" / "ecommerce-locations" / "assets.json")
     }
     selection = state.get("selection") or selection_of(source)
-    enhance = (state.get("stage_chain") or {}).get("mode") == "enhance"
     selected_assets = selected_creative_assets(*local_manifests.values(), effective, selection,
                                                face_masking=state.get("face_masking", False),
                                                allow_empty=enhance)
@@ -658,7 +685,10 @@ def submit_video(client, run_dir: Path, state: dict, save_state):
         if step.get("status") != "prepared":
             raise DshError("Submit only a prepared YY attempt; pending or unknown attempts require collect")
         attempt_id = Path(step["attempt"]).name
-        task = yy_route.submit_attempt(_yy_client(run_dir.parents[1]), run_dir.parents[1], state["run_id"], attempt_id)
+        yy_client = _yy_client(run_dir.parents[1])
+        step["status"] = "submission-unknown"
+        save_state(run_dir / "state.json", state)
+        task = yy_route.submit_attempt(yy_client, run_dir.parents[1], state["run_id"], attempt_id)
         step["status"] = task.get("status", "queued")
         step["task_id"] = task["id"]
         step["provider"] = "yy"
@@ -717,7 +747,9 @@ def collect_video(client, run_dir: Path, state: dict, save_state):
             raise DshError("No YY video attempt exists; prepare stage step_final first")
         attempt_id = Path(step["attempt"]).name
         root = run_dir.parents[1]
-        if step.get("status") == "prepared":
+        yy_dir = run_dir / step["attempt"] / "yy"
+        submitted = any((yy_dir / name).exists() for name in ("task.json", "submission.json", "submit-error.json"))
+        if step.get("status") == "prepared" and not submitted:
             print(f"step_final 已准备但尚未提交（YY）：{run_dir / step['attempt']}；运行 run {state['run_id']} step_final 提交")
             return
         yy_client = _yy_client(root)

@@ -113,6 +113,9 @@ class RouterRunnerTests(unittest.TestCase):
             self.assertTrue(state["generation_paused"])
             self.assertEqual(state["generation_status"], "queued")
             self.assertTrue((run_dir / "reports" / "model-errors.log").is_file())
+            log = (run_dir / "reports" / "model-errors.log").read_text()
+            for index in range(3):
+                self.assertIn(f"yy-v-z02g: error-{index}", log)
 
     def test_dry_run_reads_prepared_request(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -178,9 +181,14 @@ class RouterFallbackTests(unittest.TestCase):
                 }
             }) + "\n")
             fake = FakeClient()
-            catalog = copy.deepcopy(self.catalog) if hasattr(self, "catalog") else model_router.load_catalog()
-            for variant in catalog["models"]["seedance-2.5"]["variants"]:
-                variant["status"] = "available"
+            def variant(model_id, price):
+                return {"id": model_id, "status": "available", "price_yuan": price,
+                        "max_prompt_chars": 20000, "max_images": 9, "max_videos": 3,
+                        "max_audios": 3, "resolution": "720p", "label": model_id,
+                        "durations": list(range(5, 31)), "ratios": ["9:16", "16:9", "1:1"]}
+            catalog = {"models": {"seedance-2.5": {"variants": [
+                variant("yy-v-z02g", 3.8), variant("yy-v-h11w", 3.9)]},
+                "magi-2": {"variants": []}, "seedance-2.0": {"variants": []}}}
             with mock.patch.object(yy_router, "ROOT", root), \
                  mock.patch.object(yy_router, "_CATALOG_CACHE", catalog), \
                  contextlib.redirect_stdout(io.StringIO()):

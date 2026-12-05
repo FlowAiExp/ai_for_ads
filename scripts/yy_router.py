@@ -40,8 +40,7 @@ def _read(path: Path) -> dict[str, Any]:
 
 
 def _write(path: Path, value: dict[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    yy_video._write_json(path, value)
 
 
 def _run_dir(run_id: str) -> Path:
@@ -149,7 +148,30 @@ def _attempt_id(model_id: str) -> str:
     return f"step_final-yy-route-{model_id}-{stamp}-{uuid.uuid4().hex[:4]}"
 
 
-def run(
+def _bind_step(run_dir, state, candidate, target, body, status, explicit_model, task_id=None):
+    previous = state.setdefault("steps", {}).get("step_final", {})
+    relative = "attempts/" + target
+    if previous.get("attempt") and previous["attempt"] != relative:
+        history = state.setdefault("video_history", [])
+        if not any(row.get("attempt") == previous["attempt"] for row in history):
+            history.append(dict(previous))
+    step = {key: value for key, value in previous.items() if key not in {"task_id", "result", "error"}}
+    step.update(status=status, attempt=relative, provider="yy", model=candidate.model_id,
+                model_key=candidate.family, model_source="explicit" if explicit_model else "router",
+                router_attempt_id=target,
+                settings={key: body[key] for key in ("duration", "ratio", "resolution")})
+    if task_id:
+        step["task_id"] = task_id
+    state["steps"]["step_final"] = step
+    _write(run_dir / "state.json", state)
+
+
+def run(run_id, attempt_id, explicit_model, max_errors, timeout, poll, dry_run, client=None):
+    with yy_video.file_lock(_run_dir(run_id) / ".lock"):
+        return _run(run_id, attempt_id, explicit_model, max_errors, timeout, poll, dry_run, client)
+
+
+def _run(
     run_id: str,
     attempt_id: str | None,
     explicit_model: str | None,
@@ -164,12 +186,25 @@ def run(
     step = state.get("steps", {}).get("step_final") or {}
     if step.get("status") == "completed":
         raise RouterRunError("step_final is already completed; start a new run to preserve it")
-    if step.get("status") in {"submitted", "submission-unknown"}:
+    if step.get("status") in {"submitted", "submission-unknown", "queued", "running", "succeeded"}:
         raise RouterRunError("step_final is already submitted; use collect/status, do not create another task")
 
     state["generation_status"] = "queued"
     _write(run_dir / "state.json", state)
     source_attempt, prepared = _request(run_dir, attempt_id)
+    source_dir = yy_video.attempt_dir(ROOT, run_id, source_attempt)
+    if (source_dir / "task.json").is_file():
+        task = _read(source_dir / "task.json")
+        if task.get("id") and task.get("status") not in TERMINAL_FAIL:
+            step.update(status=task.get("status", "queued"), task_id=task["id"])
+            _write(run_dir / "state.json", state)
+            raise RouterRunError("已有视频任务，使用 collect/status 查询，不再提交")
+    elif (source_dir / "submission.json").is_file() or (source_dir / "submit-error.json").is_file():
+        step["status"] = "submission-unknown"
+        _write(run_dir / "state.json", state)
+        raise RouterRunError("已有提交记录但结果不明，请先核对原请求")
+    if explicit_model is None and step.get("model_source") == "explicit":
+        explicit_model = step.get("model") or prepared.get("model_id")
     prompt = str(prepared.get("request", {}).get("prompt") or "")
     if not prompt:
         raise RouterRunError("Prepared request has no prompt")
@@ -194,7 +229,12 @@ def run(
             yy_video.load_config(ROOT)["base_url"],
             yy_video._env_value("YINGYUE_API_KEY") or "",
         )
+    failed_models = {row["model"] for row in router_state.get("errors", [])}
+    if step.get("status") in TERMINAL_FAIL and step.get("model"):
+        failed_models.add(step["model"])
     for candidate in plan:
+        if candidate.model_id in failed_models:
+            continue
         if len(router_state.get("errors") or []) >= max_errors:
             _pause(run_dir, router_state, f"{max_errors} 次模型错误，暂停请求")
             print("已暂停：达到错误上限", file=sys.stderr)
@@ -217,21 +257,24 @@ def run(
                 print("已暂停：达到错误上限", file=sys.stderr)
                 return 2
             continue
+        _bind_step(run_dir, state, candidate, target, body, "submission-unknown", explicit_model)
         try:
             task = yy_video.submit_attempt(client, ROOT, run_id, target)
         except yy_video.YYError as exc:
             # A 5xx/network failure may have created a task. Preserve the
             # attempt instead of risking a duplicate paid task.
-            if getattr(exc, "status", None) is None or int(exc.status) >= 500:
+            if not yy_video.definite_submit_rejection(exc):
                 raise RouterRunError(
                     "Submission outcome unknown; preserve this attempt and inspect it before retrying: "
                     + str(exc)
                 ) from exc
+            _bind_step(run_dir, state, candidate, target, body, "failed", explicit_model)
             if _record(run_dir, router_state, candidate.model_id, str(exc), max_errors):
                 print("已暂停：达到错误上限", file=sys.stderr)
                 return 2
             continue
 
+        _bind_step(run_dir, state, candidate, target, body, task.get("status", "queued"), explicit_model, task.get("id"))
         print(f"{candidate.model_id} 已提交：{task.get('status')} / {task.get('id')}")
         deadline = time.monotonic() + timeout
         while True:
@@ -241,6 +284,7 @@ def run(
                 # Polling failures are not generation failures; preserve the task.
                 raise RouterRunError("Status check failed; keep the task and collect later: " + str(exc)) from exc
             status = str(current.get("status") or "")
+            _bind_step(run_dir, state, candidate, target, body, status or "running", explicit_model, task["id"])
             error = current.get("error") or {}
             if status in {"completed", "succeeded"}:
                 result = yy_video.collect_attempt(client, ROOT, run_id, target)
@@ -261,7 +305,7 @@ def run(
                     "provider": "yy",
                     "model": candidate.model_id,
                     "model_key": candidate.family,
-                    "model_source": "router",
+                    "model_source": "explicit" if explicit_model else "router",
                     "settings": {
                         "duration": int(body["duration"]),
                         "ratio": str(body["ratio"]),
@@ -279,11 +323,7 @@ def run(
                     return 2
                 break
             if error and error.get("code"):
-                if _record(run_dir, router_state, candidate.model_id,
-                           f"{error.get('code')}: {error.get('message', '')}", max_errors):
-                    print("已暂停：达到错误上限", file=sys.stderr)
-                    return 2
-                break
+                raise RouterRunError("任务尚未确认失败，保留原任务继续查询：" + str(error))
             if time.monotonic() >= deadline:
                 # Do not create a duplicate task for an unknown/in-flight result.
                 raise RouterRunError(
