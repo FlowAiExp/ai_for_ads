@@ -716,6 +716,44 @@ def review_input(run_dir, state, stage):
     return payload
 
 
+def build_stage_payload(run_dir, state, stage):
+    """Assemble the per-stage business payload shared by the DSH and direct backends."""
+    original = read_json(run_dir / "input.json")
+    results = {key: load_result(run_dir, item) for key, item in state["steps"].items()
+               if item["status"] == "completed" and item.get("result")}
+    if stage == "step4":
+        writer_step = state["steps"]["step2"]
+        if "step2" not in results and review_enabled(state, "step2"):
+            results["step2"] = (run_dir / writer_step["attempt"] / "adopted.txt").read_text(encoding="utf-8")
+        window = None
+        if isinstance(results.get("step2"), dict):
+            speech = results["step2"].get("口播字幕与配时")
+            timing = speech.get("配时评估") if isinstance(speech, dict) else None
+            window = timing.get("动作与辨认窗口") if isinstance(timing, dict) else None
+        else:
+            adopted_result = run_dir / writer_step["attempt"] / "adopted-result.json"
+            if adopted_result.is_file():
+                try:
+                    structured = read_json(adopted_result)
+                    speech = structured.get("口播字幕与配时") if isinstance(structured, dict) else None
+                    timing = speech.get("配时评估") if isinstance(speech, dict) else None
+                    window = timing.get("动作与辨认窗口") if isinstance(timing, dict) else None
+                except (DshError, OSError, ValueError):
+                    window = None
+        if window is not None:
+            results["动作与辨认窗口"] = window
+        if review_enabled(state, "step2"):
+            results["编剧稿问题"] = writer_step.get("issues", [])
+        effective_path = writer_step.get("effective_production")
+        if not effective_path:
+            raise DshError("step2 has no effective production snapshot")
+        results["有效制作参数"] = read_json(run_dir / effective_path)
+        if state.get("locked_production") is not None and locked_for_mode(results["有效制作参数"], run_mode(state), state.get("production_rules", "legacy-ten")) != state["locked_production"]:
+            raise DshError("Effective production differs from the initialized locked settings")
+    payload = stage_input(stage, original, results, matching_input(state), mode=run_mode(state), rules=state.get("production_rules", "legacy-ten"))
+    return payload
+
+
 def submit_review(client, run_dir, state, stage):
     step = state["steps"][stage]
     if step.get("review"):
@@ -1166,12 +1204,17 @@ def main(argv=None):
         if not 0 < args.wait <= 86400:
             raise DshError("--wait must be between 0 and 86400 seconds")
         stage = args.stage
-        if args.command == "run" and direct_enabled():
-            from direct_stage import SUPPORTED_STAGES, run_direct_stage
-            if stage not in SUPPORTED_STAGES:
-                raise DshError("direct 后端暂只支持 step0/step1；" + stage + " 请改用 DSH 后端")
-            run_direct_stage(run_dir, state, stage, save_json)
-            return
+        if direct_enabled():
+            from direct_stage import SUPPORTED_STAGES, run_direct_review, run_direct_stage
+            if args.command == "run" and stage in SUPPORTED_STAGES:
+                run_direct_stage(run_dir, state, stage, save_json)
+                return
+            if args.command == "review" and stage == "step2":
+                run_direct_review(run_dir, state, stage, save_json)
+                return
+            if args.command == "collect" and stage in SUPPORTED_STAGES:
+                print("direct 后端没有待收集的会话；审修未完成时重跑 review 即可", flush=True)
+                return
         require_previous(state, stage)
         if stage == "step4" and args.command == "run":
             ensure_effective_production(run_dir, state)
@@ -1250,39 +1293,7 @@ def main(argv=None):
             raise DshError("Session is busy or awaiting input; handle it in DSH Web first")
         selection = select_stage_model(client, state, stage, session_id)
         print(f"阶段 {stage} 使用 {selection['provider']} / {selection['model']}，推理等级 {selection['reasoning_effort']}", flush=True)
-        original = read_json(run_dir / "input.json")
-        results = {key: load_result(run_dir, item) for key, item in state["steps"].items()
-                   if item["status"] == "completed" and item.get("result")}
-        if stage == "step4":
-            writer_step = state["steps"]["step2"]
-            if "step2" not in results and review_enabled(state, "step2"):
-                results["step2"] = (run_dir / writer_step["attempt"] / "adopted.txt").read_text(encoding="utf-8")
-            window = None
-            if isinstance(results.get("step2"), dict):
-                speech = results["step2"].get("口播字幕与配时")
-                timing = speech.get("配时评估") if isinstance(speech, dict) else None
-                window = timing.get("动作与辨认窗口") if isinstance(timing, dict) else None
-            else:
-                adopted_result = run_dir / writer_step["attempt"] / "adopted-result.json"
-                if adopted_result.is_file():
-                    try:
-                        structured = read_json(adopted_result)
-                        speech = structured.get("口播字幕与配时") if isinstance(structured, dict) else None
-                        timing = speech.get("配时评估") if isinstance(speech, dict) else None
-                        window = timing.get("动作与辨认窗口") if isinstance(timing, dict) else None
-                    except (DshError, OSError, ValueError):
-                        window = None
-            if window is not None:
-                results["动作与辨认窗口"] = window
-            if review_enabled(state, "step2"):
-                results["编剧稿问题"] = writer_step.get("issues", [])
-            effective_path = writer_step.get("effective_production")
-            if not effective_path:
-                raise DshError("step2 has no effective production snapshot")
-            results["有效制作参数"] = read_json(run_dir / effective_path)
-            if state.get("locked_production") is not None and locked_for_mode(results["有效制作参数"], run_mode(state), state.get("production_rules", "legacy-ten")) != state["locked_production"]:
-                raise DshError("Effective production differs from the initialized locked settings")
-        payload = stage_input(stage, original, results, matching_input(state), mode=run_mode(state), rules=state.get("production_rules", "legacy-ten"))
+        payload = build_stage_payload(run_dir, state, stage)
         prompt = stage_prompt_file(state, stage).read_text(encoding="utf-8")
         installed = client.rpc("stage", {"sessionId": session_id, "stage": stage, "prompt": prompt}, channel="ads-video")
         prompt_hash = hashlib.sha256(prompt.encode()).hexdigest()

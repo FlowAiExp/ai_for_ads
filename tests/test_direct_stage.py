@@ -82,7 +82,7 @@ class DirectStageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             run, state = self.prepare(folder)
             with self.assertRaises(DshError) as caught:
-                direct_stage.run_direct_stage(run, state, "step2")
+                direct_stage.run_direct_stage(run, state, "step_final")
             self.assertIn("direct", str(caught.exception))
 
     def test_second_submission_is_refused(self):
@@ -92,6 +92,54 @@ class DirectStageTests(unittest.TestCase):
                 direct_stage.run_direct_stage(run, state, "step0")
                 with self.assertRaises(DshError):
                     direct_stage.run_direct_stage(run, state, "step0")
+
+
+class SkillContextTests(unittest.TestCase):
+    """Direct runs inject the profiles DSH would have opened with tools."""
+
+    def state(self):
+        return {
+            "prompt_set": "anchor/lean/v20261201",
+            "stage_chain": {"mode": "anchor"},
+            "selection": {"主播": "Z001", "穿搭": "C002", "场地": "P001"},
+        }
+
+    def test_step2_injects_host_outfit_location_and_writer_skill(self):
+        text = direct_stage._skill_context(ROOT, self.state(), "step2")
+        self.assertIn("主播档案（Z001）", text)
+        self.assertIn("主播基础穿搭档案（Z001/C002）", text)
+        self.assertIn("拍摄场地档案（P001）", text)
+        self.assertIn("编剧 Skill", text)
+        self.assertIn("已预加载的 Skill 与档案正文", text)
+
+    def test_step4_injects_director_skill_only(self):
+        text = direct_stage._skill_context(ROOT, self.state(), "step4")
+        self.assertIn("导演 Skill", text)
+        self.assertIn("已预加载的导演 Skill 入口", text)
+        self.assertNotIn("主播档案", text)
+        self.assertNotIn("拍摄场地档案", text)
+
+    def test_enhance_mode_skips_host_profiles(self):
+        state = self.state()
+        state["prompt_set"] = "anchor/enhance/v20261201"
+        state["stage_chain"] = {"mode": "enhance"}
+        text = direct_stage._skill_context(ROOT, state, "step2")
+        self.assertNotIn("主播档案", text)
+        self.assertIn("编剧 Skill", text)
+
+    def test_step0_has_no_skill_context(self):
+        self.assertEqual(direct_stage._skill_context(ROOT, self.state(), "step0"), "")
+
+    def test_user_text_puts_skill_context_before_payload(self):
+        text = direct_stage._compose_user_text({"a": 1}, "### 档案\n正文", "step2")
+        self.assertLess(text.index("### 档案"), text.index("本阶段业务输入"))
+        self.assertIn("直接输出本阶段要求的 JSON", text)
+
+    def test_step4_closing_forbids_extra_keys(self):
+        text = direct_stage._compose_user_text({"a": 1}, "", "step4")
+        self.assertIn("详细分镜剧本", text)
+        self.assertIn("创作资产补充建议", text)
+        self.assertIn("严禁输出", text)
 
 
 if __name__ == "__main__":
