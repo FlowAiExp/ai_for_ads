@@ -265,5 +265,31 @@ class ReviewResilienceTests(unittest.TestCase):
             self.assertEqual(state["steps"]["step2"]["result"], "attempts/step2-x/result.json")
 
 
+class DirectInitTests(unittest.TestCase):
+    """Direct mode must be able to initialize without any DSH server."""
+
+    def test_init_writes_google_schedule_and_local_skills(self):
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as folder:
+            runs = Path(folder) / "runs"
+            env = {
+                "TEXT_BACKEND": "direct",
+                "DIRECT_PROVIDER": "google",
+                "RUNS_DIR": str(runs),
+                "ASSETS_CACHE_DIR": str(Path(folder) / "cache"),
+            }
+            with patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()):
+                run_pipeline.main(["init", "--case", str(ROOT / "cases/cushion-1/case.json"),
+                                   "--prompt-set", "anchor/lean/v20261201"])
+            run = next(runs.iterdir())
+            state = json.loads((run / "state.json").read_text(encoding="utf-8"))
+            providers = {row["provider"] for row in state["stage_models"].values()}
+            self.assertEqual(providers, {"google"})
+            skills = json.loads((run / "skills.json").read_text(encoding="utf-8"))
+            self.assertEqual(skills["source"], "repository")
+
+
 if __name__ == "__main__":
     unittest.main()

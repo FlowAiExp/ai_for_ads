@@ -1150,9 +1150,10 @@ def main(argv=None):
         if set(review_stages) - set(chain["stages"]):
             raise DshError("--review-stages names a stage this prompt set does not run: " +
                            ", ".join(sorted(set(review_stages) - set(chain["stages"]))))
-        catalog = client.rpc("session/modelCatalog", {})
-        require_available_models(catalog, schedule)
-        client.rpc("health", {}, channel="ads-video")
+        if not direct_enabled():
+            catalog = client.rpc("session/modelCatalog", {})
+            require_available_models(catalog, schedule)
+            client.rpc("health", {}, channel="ads-video")
         try:
             video_config = read_json(ROOT / "config" / "video_stage.json")
         except (OSError, DshError):
@@ -1166,7 +1167,8 @@ def main(argv=None):
         run_id = "ads-" + uuid.uuid4().hex[:16]
         run_dir = runs_root() / run_id
         run_dir.mkdir(parents=True, mode=0o700)
-        server_cwd = prepare_workspace(run_dir, client.base, args.server_cwd)
+        workspace_url = client.base if not direct_enabled() else "http://127.0.0.1/"
+        server_cwd = prepare_workspace(run_dir, workspace_url, args.server_cwd)
         (run_dir / "reports").mkdir()
         save_json(run_dir / "input.json", original)
         snapshot_images = []
@@ -1203,15 +1205,25 @@ def main(argv=None):
         if matching_snapshots:
             state["matching_images"] = matching_snapshots
         save_json(run_dir / "state.json", state)
-        # Native selectModel also saves the deployment default. This endpoint
-        # changes only our task's Session and leaves other Web users unchanged.
-        select_stage_model(client, state, "step0")
-        skills = client.request("skills/list", {"sessionId": state["session_id"]})
-        save_json(run_dir / "skills.json", skills)
         required_skills = set(SKILLS) if chain["mode"] == "anchor" else {"overseas-ecommerce-writer", "overseas-ecommerce-director"}
-        missing = required_skills - {skill["name"] for skill in skills["skills"]}
-        if missing:
-            raise DshError("DSH did not discover required skills: " + ", ".join(sorted(missing)))
+        if direct_enabled():
+            # Direct runs read skills from the repository, not from a DSH installation.
+            skills_dir = ROOT / ".agents" / "skills"
+            missing = sorted(name for name in required_skills if not (skills_dir / name).is_dir())
+            if missing:
+                raise DshError("直连后端缺少 skill 目录：" + ", ".join(missing))
+            save_json(run_dir / "skills.json", {"source": "repository", "skills": [
+                {"name": name, "path": str(skills_dir / name)} for name in sorted(required_skills)
+            ]})
+        else:
+            # Native selectModel also saves the deployment default. This endpoint
+            # changes only our task's Session and leaves other Web users unchanged.
+            select_stage_model(client, state, "step0")
+            skills = client.request("skills/list", {"sessionId": state["session_id"]})
+            save_json(run_dir / "skills.json", skills)
+            missing = required_skills - {skill["name"] for skill in skills["skills"]}
+            if missing:
+                raise DshError("DSH did not discover required skills: " + ", ".join(sorted(missing)))
         print(f"run_id: {run_id}\nsession_id: {state['session_id']}\n未执行模型。下一步：run {run_id} step0")
         return
     if not re.fullmatch(r"ads-[a-f0-9]{16}", args.run_id):
