@@ -1092,6 +1092,11 @@ def main(argv=None):
                           "providers": [{"id": group["id"], "models": [model["id"] for model in group["models"]]} for group in catalog["groups"]]}, ensure_ascii=False, indent=2))
         return
     if args.command == "init":
+        if direct_enabled() and video_provider() != "yy":
+            raise DshError(
+                "direct 后端只支持 YY 视频路线；config/video_stage.json 的 provider 需为 yy，"
+                "方舟 Seedance 请使用 DSH 后端"
+            )
         matching = []
         if args.case:
             if args.input or args.image:

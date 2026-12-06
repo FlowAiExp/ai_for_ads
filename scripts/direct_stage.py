@@ -3,6 +3,11 @@
 Shares PE files, payload assembly, contracts and on-disk artifacts with the DSH
 path; only "hand the prompt to a model and read the reply" differs. Skill and
 reference profiles that DSH reads through tools are injected as prompt text.
+
+Scope: text stages only (step0/1/2/review/4). Video stays on the YY route — its
+prepare/submit/collect already upload to TOS and reference public URLs without
+DSH. Ark Seedance video needs the DSH plugin and is intentionally unsupported on
+this backend; run_pipeline rejects that combination at init time.
 """
 from __future__ import annotations
 
@@ -116,6 +121,8 @@ def run_direct_stage(run_dir: Path, state: dict, stage: str, save_json=rp.save_j
         attempt = run_dir / "attempts" / (stage + "-direct-" + uuid.uuid4().hex[:10])
         attempt.mkdir(parents=True)
         (attempt / "system.md").write_text(prompt, encoding="utf-8")
+        if skill_context:
+            (attempt / "skill-context.md").write_text(skill_context, encoding="utf-8")
         save_json(attempt / "input.json", payload)
 
         user_text = _compose_user_text(payload, skill_context, stage)

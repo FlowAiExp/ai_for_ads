@@ -175,5 +175,19 @@ class VideoClientRoutingTests(unittest.TestCase):
             self.assertEqual(run_pipeline.video_client("dsh-client"), "dsh-client")
 
 
+class InitGuardTests(unittest.TestCase):
+    """A direct run must be refused at init when the video route needs DSH."""
+
+    def test_init_refuses_ark_video(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "config").mkdir()
+            run_pipeline.save_json(root / "config/video_stage.json", {"provider": "volcengine-ark"})
+            with patch.object(run_pipeline, "ROOT", root), patch.dict(os.environ, {"TEXT_BACKEND": "direct"}):
+                with self.assertRaises(DshError) as caught:
+                    run_pipeline.main(["init", "--input", "missing.json"])
+                self.assertIn("YY", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
