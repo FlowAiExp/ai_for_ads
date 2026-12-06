@@ -11,6 +11,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
+import direct_llm
 import direct_stage
 import run_pipeline
 from dsh_web import DshError
@@ -210,6 +211,58 @@ class ModelScheduleTests(unittest.TestCase):
         schedule = _json.loads((ROOT / "config/stage_models_lean_google.json").read_text(encoding="utf-8"))
         self.assertEqual({row["provider"] for row in schedule.values()}, {"google"})
         self.assertTrue(all("gemini" in row["model"] for row in schedule.values()))
+
+
+class ReviewResilienceTests(unittest.TestCase):
+    """A broken review must keep the draft, like the DSH path does."""
+
+    def make_run(self, folder):
+        run = Path(folder) / "run"
+        (run / "attempts" / "step2-x").mkdir(parents=True)
+        run_pipeline.save_json(run / "attempts/step2-x/result.json", {"状态": "正常"})
+        state = {"run_id": "ads-test", "prompt_set": "anchor/lean/v20261201",
+                 "stage_models": {"review": {"provider": "volcengine-ark", "model": "m", "reasoning_effort": "off"}},
+                 "steps": {"step2": {"status": "completed", "attempt": "attempts/step2-x",
+                                     "result": "attempts/step2-x/result.json"}}}
+        run_pipeline.save_json(run / "state.json", state)
+        return run, state
+
+    def test_network_failure_keeps_draft(self):
+        class Broken:
+            def generate(self, **kwargs):
+                raise direct_llm.DirectError("boom")
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as folder:
+            run, state = self.make_run(folder)
+            with patch.object(direct_stage, "create_direct_client", return_value=Broken()), \
+                    patch.object(direct_stage.rp, "prompt_dir_for", return_value=ROOT / "prompts/anchor/lean/v20261201"), \
+                    patch.object(direct_stage.rp, "review_input", return_value={}):
+                direct_stage.run_direct_review(run, state, "step2")
+            review = state["steps"]["step2"]["review"]
+            self.assertEqual(review["status"], "completed")
+            self.assertIn("保留初稿", review["error"])
+            self.assertEqual(state["steps"]["step2"]["result"], "attempts/step2-x/result.json")
+
+    def test_non_json_review_keeps_draft(self):
+        class Garbage:
+            def generate(self, **kwargs):
+                return {"text": "这不是 JSON", "model": "m", "usage": {}, "finish_reason": "stop"}
+
+            def close(self):
+                pass
+
+        with tempfile.TemporaryDirectory() as folder:
+            run, state = self.make_run(folder)
+            with patch.object(direct_stage, "create_direct_client", return_value=Garbage()), \
+                    patch.object(direct_stage.rp, "prompt_dir_for", return_value=ROOT / "prompts/anchor/lean/v20261201"), \
+                    patch.object(direct_stage.rp, "review_input", return_value={}):
+                direct_stage.run_direct_review(run, state, "step2")
+            review = state["steps"]["step2"]["review"]
+            self.assertIn("保留初稿", review["error"])
+            self.assertEqual(state["steps"]["step2"]["result"], "attempts/step2-x/result.json")
 
 
 if __name__ == "__main__":

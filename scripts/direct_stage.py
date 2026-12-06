@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 
 import run_pipeline as rp
-from direct_llm import create_direct_client
+from direct_llm import DirectError, create_direct_client
 from skill_loader import load_stage_skills
 from yy_video import file_lock
 
@@ -243,10 +243,29 @@ def run_direct_review(run_dir: Path, state: dict, stage: str, save_json=rp.save_
             max_output_tokens=32768,
             reasoning_effort=selection.get("reasoning_effort", "off"),
         )
+    except DirectError as exc:
+        # Mirrors the DSH path: a failed review keeps the draft instead of killing the run.
+        step["review"] = {"status": "completed", "error": "审修请求失败，保留初稿：" + str(exc)}
+        save_json(run_dir / "state.json", state)
+        print(step["review"]["error"], flush=True)
+        return
     finally:
         client.close()
 
     text = reply["text"]
+    if not text.strip():
+        step["review"] = {"status": "completed", "error": "审修返回空文本，保留初稿"}
+        save_json(run_dir / "state.json", state)
+        print(step["review"]["error"], flush=True)
+        return
+    try:
+        rp.strict_json(text)
+    except rp.DshError as exc:
+        step["review"] = {"status": "completed", "error": "审修未返回 JSON，保留初稿：" + str(exc)}
+        (review_dir / "raw.txt").write_text(text, encoding="utf-8")
+        save_json(run_dir / "state.json", state)
+        print(step["review"]["error"], flush=True)
+        return
     (review_dir / "raw.txt").write_text(text, encoding="utf-8")
     save_json(review_dir / "model.json", {
         "provider": selection.get("provider"),
