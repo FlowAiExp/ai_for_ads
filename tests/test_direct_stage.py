@@ -189,5 +189,28 @@ class InitGuardTests(unittest.TestCase):
                 self.assertIn("YY", str(caught.exception))
 
 
+class ModelScheduleTests(unittest.TestCase):
+    """Direct runs must pick model ids that match the provider they call."""
+
+    def test_direct_google_uses_google_schedule(self):
+        with patch.dict(os.environ, {"TEXT_BACKEND": "direct", "DIRECT_PROVIDER": "google"}):
+            name = run_pipeline.default_model_file("anchor/lean/v20261201").name
+            self.assertEqual(name, "stage_models_lean_google.json")
+
+    def test_direct_ark_uses_ark_schedule(self):
+        with patch.dict(os.environ, {"TEXT_BACKEND": "direct", "DIRECT_PROVIDER": "volcengine-ark"}):
+            self.assertEqual(run_pipeline.default_model_file("anchor/lean/v20261201").name, "stage_models_lean.json")
+
+    def test_dsh_keeps_shared_schedule(self):
+        with patch.dict(os.environ, {"TEXT_BACKEND": "dsh", "DIRECT_PROVIDER": "google"}):
+            self.assertEqual(run_pipeline.default_model_file("anchor/lean/v20261201").name, "stage_models_lean.json")
+
+    def test_google_schedule_names_google_models(self):
+        import json as _json
+        schedule = _json.loads((ROOT / "config/stage_models_lean_google.json").read_text(encoding="utf-8"))
+        self.assertEqual({row["provider"] for row in schedule.values()}, {"google"})
+        self.assertTrue(all("gemini" in row["model"] for row in schedule.values()))
+
+
 if __name__ == "__main__":
     unittest.main()

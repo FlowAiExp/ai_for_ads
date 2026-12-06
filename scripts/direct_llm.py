@@ -23,6 +23,8 @@ except ImportError:  # pragma: no cover - httpx is a declared requirement
     httpx = None
 
 ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
+MAX_VISION_EDGE = 2048
+MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DISABLED_EFFORTS = {"off", "none", "disabled", ""}
 
@@ -42,9 +44,41 @@ def _sniff_mime(data: bytes, path: Path) -> str:
     return {"png": "image/png", "webp": "image/webp"}.get(suffix.lstrip("."), "image/jpeg")
 
 
-def image_data_uri(path: Path) -> str:
+def prepare_vision_image(path: Path) -> tuple[bytes, str]:
+    """Downscale oversized photos so an inline request stays within provider limits."""
     raw = Path(path).read_bytes()
-    return "data:%s;base64,%s" % (_sniff_mime(raw, Path(path)), base64.b64encode(raw).decode("ascii"))
+    mime = _sniff_mime(raw, Path(path))
+    if len(raw) <= MAX_INLINE_IMAGE_BYTES:
+        return raw, mime
+    try:
+        import io
+
+        from PIL import Image, ImageOps
+
+        image = ImageOps.exif_transpose(Image.open(io.BytesIO(raw)))
+        if image.mode in {"RGBA", "LA", "P"}:
+            image = image.convert("RGBA")
+            canvas = Image.new("RGB", image.size, (255, 255, 255))
+            canvas.paste(image, mask=image.split()[-1])
+            image = canvas
+        else:
+            image = image.convert("RGB")
+        if max(image.size) > MAX_VISION_EDGE:
+            ratio = MAX_VISION_EDGE / max(image.size)
+            image = image.resize(
+                (max(1, round(image.width * ratio)), max(1, round(image.height * ratio))),
+                Image.LANCZOS,
+            )
+        out = io.BytesIO()
+        image.save(out, format="JPEG", quality=88, optimize=True)
+        return out.getvalue(), "image/jpeg"
+    except Exception:  # noqa: BLE001 - fall back to the original bytes
+        return raw, mime
+
+
+def image_data_uri(path: Path) -> str:
+    raw, mime = prepare_vision_image(Path(path))
+    return "data:%s;base64,%s" % (mime, base64.b64encode(raw).decode("ascii"))
 
 
 def _client(timeout: float):
@@ -224,9 +258,9 @@ class GeminiClient(_BaseClient):
     ) -> dict[str, Any]:
         parts: list[dict[str, Any]] = []
         for idx, path in enumerate(images or [], 1):
-            raw = Path(path).read_bytes()
+            raw, mime = prepare_vision_image(Path(path))
             parts.append({"text": "[图片%d: %s]" % (idx, Path(path).name)})
-            parts.append({"inlineData": {"mimeType": _sniff_mime(raw, Path(path)), "data": base64.b64encode(raw).decode("ascii")}})
+            parts.append({"inlineData": {"mimeType": mime, "data": base64.b64encode(raw).decode("ascii")}})
         parts.append({"text": user_text})
 
         generation: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": max_output_tokens}

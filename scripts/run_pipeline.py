@@ -387,6 +387,19 @@ def write_run_index(run_dir, state):
     (run_dir / "README.md").write_text("\n".join(lines), encoding="utf-8")
 
 
+def default_model_file(prompt_set: str) -> Path:
+    """Direct runs need provider-correct model ids; DSH keeps the shared schedule."""
+    family = prompt_family(prompt_set)
+    base = "stage_models_lean.json" if family == "lean" else "stage_models.json"
+    if direct_enabled():
+        provider = (os.environ.get("DIRECT_PROVIDER") or "google").strip().lower()
+        suffix = "ark" if provider in {"ark", "volcengine-ark", "volcengine"} else "google"
+        candidate = ROOT / "config" / base.replace(".json", "_" + suffix + ".json")
+        if candidate.is_file():
+            return candidate
+    return ROOT / "config" / base
+
+
 def load_stage_models(path, provider=None, model=None, reasoning_effort=None):
     schedule = read_json(path)
     expected = set(PE_NAMES) | {"review"}
@@ -1124,8 +1137,7 @@ def main(argv=None):
         settings = video_settings(original["制作参数"])
         fixed = locked_for_mode(original["制作参数"], chain["mode"])
         images = [image.resolve(strict=True) for image in args.image]
-        model_file = args.stage_models or ROOT / "config" / (
-            "stage_models_lean.json" if prompt_family(prompt_set) == "lean" else "stage_models.json")
+        model_file = args.stage_models or default_model_file(prompt_set)
         schedule = load_stage_models(model_file, args.provider, args.model, args.reasoning_effort)
         policy_file = prompt_dir / "step_final_policy.json"
         prompt_policy = read_json(policy_file) if policy_file.is_file() else {}

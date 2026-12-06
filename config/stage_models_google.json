@@ -1,0 +1,27 @@
+{
+  "step0": {
+    "provider": "google",
+    "model": "gemini-3.8-flash",
+    "reasoning_effort": "medium"
+  },
+  "step1": {
+    "provider": "google",
+    "model": "gemini-3.1-pro-preview",
+    "reasoning_effort": "high"
+  },
+  "step2": {
+    "provider": "google",
+    "model": "gemini-3.1-pro-preview",
+    "reasoning_effort": "high"
+  },
+  "review": {
+    "provider": "google",
+    "model": "gemini-3.8-flash",
+    "reasoning_effort": "medium"
+  },
+  "step4": {
+    "provider": "google",
+    "model": "gemini-3.1-pro-preview",
+    "reasoning_effort": "high"
+  }
+}
