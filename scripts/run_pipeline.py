@@ -716,6 +716,28 @@ def review_input(run_dir, state, stage):
     return payload
 
 
+def video_provider() -> str:
+    """Video route declared in config/video_stage.json (yy or volcengine-ark)."""
+    try:
+        value = read_json(ROOT / "config" / "video_stage.json")
+    except (DshError, OSError, ValueError):
+        return ""
+    provider = str(value.get("provider") or "").strip()
+    profile = str(value.get("video_profile") or "").strip()
+    if provider:
+        return provider
+    return "yy" if "yy" in profile else ""
+
+
+def video_client(client):
+    """Direct text backend is DSH-free end to end; YY video needs no DSH client."""
+    if direct_enabled():
+        if video_provider() != "yy":
+            raise DshError("direct 后端目前只支持 YY 视频路线；请把 config/video_stage.json 的 provider 设为 yy")
+        return None
+    return client
+
+
 def build_stage_payload(run_dir, state, stage):
     """Assemble the per-stage business payload shared by the DSH and direct backends."""
     original = read_json(run_dir / "input.json")
@@ -1193,13 +1215,13 @@ def main(argv=None):
             require_previous(state, "step_final")
             ensure_effective_production(run_dir, state)
             prompt_file = args.user_prompt_file or COMMON_FINAL_PROMPT
-            prepare_video(client, ROOT, run_dir, state, args.product_index,
+            prepare_video(video_client(client), ROOT, run_dir, state, args.product_index,
                           prompt_file.resolve(strict=True), save_json, args.matching_assets,
                           reselect=args.reselect, model_id=args.model)
             return
         if args.command == "reconcile":
             require_previous(state, "step_final")
-            reconcile_video(client, run_dir, state, args.task_id, args.confirm, save_json)
+            reconcile_video(video_client(client), run_dir, state, args.task_id, args.confirm, save_json)
             return
         if not 0 < args.wait <= 86400:
             raise DshError("--wait must be between 0 and 86400 seconds")
@@ -1248,10 +1270,10 @@ def main(argv=None):
             return
         if stage == "step_final":
             if args.command == "collect":
-                collect_video(client, run_dir, state, save_json)
+                collect_video(video_client(client), run_dir, state, save_json)
             else:
                 ensure_effective_production(run_dir, state)
-                submit_video(client, run_dir, state, save_json)
+                submit_video(video_client(client), run_dir, state, save_json)
             return
         previous = state["steps"].get(stage)
         if args.command == "collect":

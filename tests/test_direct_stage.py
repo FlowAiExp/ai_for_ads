@@ -1,5 +1,6 @@
 """Direct text backend: step0 must produce the same artifacts as the DSH path."""
 import json
+import os
 import shutil
 import sys
 import tempfile
@@ -140,6 +141,38 @@ class SkillContextTests(unittest.TestCase):
         self.assertIn("详细分镜剧本", text)
         self.assertIn("创作资产补充建议", text)
         self.assertIn("严禁输出", text)
+
+
+class VideoClientRoutingTests(unittest.TestCase):
+    """Direct backend must not need a DSH client for the YY video route."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "config").mkdir()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write_config(self, provider):
+        run_pipeline.save_json(self.root / "config/video_stage.json", {"provider": provider, "video_profile": provider})
+
+    def test_direct_mode_drops_client_for_yy(self):
+        self.write_config("yy")
+        with patch.object(run_pipeline, "ROOT", self.root), patch.dict(os.environ, {"TEXT_BACKEND": "direct"}):
+            self.assertEqual(run_pipeline.video_provider(), "yy")
+            self.assertIsNone(run_pipeline.video_client("dsh-client"))
+
+    def test_direct_mode_refuses_ark_video(self):
+        self.write_config("volcengine-ark")
+        with patch.object(run_pipeline, "ROOT", self.root), patch.dict(os.environ, {"TEXT_BACKEND": "direct"}):
+            with self.assertRaises(DshError):
+                run_pipeline.video_client("dsh-client")
+
+    def test_dsh_mode_keeps_client(self):
+        self.write_config("yy")
+        with patch.object(run_pipeline, "ROOT", self.root), patch.dict(os.environ, {"TEXT_BACKEND": "dsh"}):
+            self.assertEqual(run_pipeline.video_client("dsh-client"), "dsh-client")
 
 
 if __name__ == "__main__":
