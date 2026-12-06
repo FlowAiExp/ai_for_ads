@@ -291,5 +291,14 @@ class DirectInitTests(unittest.TestCase):
             self.assertEqual(skills["source"], "repository")
 
 
+class NoNestedLockTests(unittest.TestCase):
+    """main() already holds the run lock; the direct stage must not take a second one."""
+
+    def test_stage_does_not_touch_run_lock(self):
+        source = (ROOT / "scripts/direct_stage.py").read_text(encoding="utf-8")
+        self.assertNotIn("file_lock", source)
+        self.assertNotIn('run_dir / ".lock"', source)
+
+
 if __name__ == "__main__":
     unittest.main()

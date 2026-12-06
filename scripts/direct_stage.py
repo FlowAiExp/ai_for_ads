@@ -19,7 +19,6 @@ from pathlib import Path
 import run_pipeline as rp
 from direct_llm import DirectError, create_direct_client
 from skill_loader import load_stage_skills
-from yy_video import file_lock
 
 SUPPORTED_STAGES = ("step0", "step1", "step2", "step4")
 
@@ -117,97 +116,96 @@ def run_direct_stage(run_dir: Path, state: dict, stage: str, save_json=rp.save_j
     prompt = rp.stage_prompt_file(state, stage).read_text(encoding="utf-8")
     skill_context = _skill_context(run_dir, state, stage)
 
-    with file_lock(run_dir / ".lock"):
-        attempt = run_dir / "attempts" / (stage + "-direct-" + uuid.uuid4().hex[:10])
-        attempt.mkdir(parents=True)
-        (attempt / "system.md").write_text(prompt, encoding="utf-8")
-        if skill_context:
-            (attempt / "skill-context.md").write_text(skill_context, encoding="utf-8")
-        save_json(attempt / "input.json", payload)
+    attempt = run_dir / "attempts" / (stage + "-direct-" + uuid.uuid4().hex[:10])
+    attempt.mkdir(parents=True)
+    (attempt / "system.md").write_text(prompt, encoding="utf-8")
+    if skill_context:
+        (attempt / "skill-context.md").write_text(skill_context, encoding="utf-8")
+    save_json(attempt / "input.json", payload)
 
-        user_text = _compose_user_text(payload, skill_context, stage)
-        images: list[Path] = []
-        if stage == "step0":
-            names = state.get("images", [])
-            user_text += "\n原始图片编号与文件名：" + json.dumps(
-                [{"index": i, "filename": Path(name).name} for i, name in enumerate(names, 1)],
-                ensure_ascii=False,
+    user_text = _compose_user_text(payload, skill_context, stage)
+    images: list[Path] = []
+    if stage == "step0":
+        names = state.get("images", [])
+        user_text += "\n原始图片编号与文件名：" + json.dumps(
+            [{"index": i, "filename": Path(name).name} for i, name in enumerate(names, 1)],
+            ensure_ascii=False,
+        )
+        images = [run_dir / name for name in names]
+        matching = state.get("matching_images", [])
+        if matching:
+            user_text += "\n以下为搭配参考图，不是售卖商品图；顺序：" + json.dumps(
+                rp.matching_input(state), ensure_ascii=False
             )
-            images = [run_dir / name for name in names]
-            matching = state.get("matching_images", [])
-            if matching:
-                user_text += "\n以下为搭配参考图，不是售卖商品图；顺序：" + json.dumps(
-                    rp.matching_input(state), ensure_ascii=False
-                )
-                images += [run_dir / row["file"] for row in matching]
-        elif stage == "step1":
-            if len(state.get("effective_images", [])) != len(state.get("images", [])):
-                raise rp.DshError("step0 has no complete effective image list")
-            images = [run_dir / name for name in state.get("effective_images", [])]
-            images += [run_dir / row["file"] for row in state.get("effective_matching_images", [])]
+            images += [run_dir / row["file"] for row in matching]
+    elif stage == "step1":
+        if len(state.get("effective_images", [])) != len(state.get("images", [])):
+            raise rp.DshError("step0 has no complete effective image list")
+        images = [run_dir / name for name in state.get("effective_images", [])]
+        images += [run_dir / row["file"] for row in state.get("effective_matching_images", [])]
 
-        step = {
-            "status": "submission-unknown",
-            "attempt": str(attempt.relative_to(run_dir)),
-            "model_selection": selection,
-        }
-        if skill_context:
-            step["skill_context"] = [line for line in skill_context.splitlines() if line.startswith("### ")][:8]
-        state["steps"][stage] = step
-        save_json(run_dir / "state.json", state)
+    step = {
+        "status": "submission-unknown",
+        "attempt": str(attempt.relative_to(run_dir)),
+        "model_selection": selection,
+    }
+    if skill_context:
+        step["skill_context"] = [line for line in skill_context.splitlines() if line.startswith("### ")][:8]
+    state["steps"][stage] = step
+    save_json(run_dir / "state.json", state)
 
-        client = create_direct_client(selection.get("provider"))
-        try:
-            reply = client.generate(
-                model=selection["model"],
-                system_instruction=prompt,
-                user_text=user_text,
-                images=images,
-                response_json=True,
-                temperature=0.3 if stage in {"step0", "step1"} else 0.5,
-                max_output_tokens=32768,
-                reasoning_effort=selection.get("reasoning_effort", "off"),
-            )
-        finally:
-            client.close()
+    client = create_direct_client(selection.get("provider"))
+    try:
+        reply = client.generate(
+            model=selection["model"],
+            system_instruction=prompt,
+            user_text=user_text,
+            images=images,
+            response_json=True,
+            temperature=0.3 if stage in {"step0", "step1"} else 0.5,
+            max_output_tokens=32768,
+            reasoning_effort=selection.get("reasoning_effort", "off"),
+        )
+    finally:
+        client.close()
 
-        save_json(attempt / "model.json", {
-            "provider": selection.get("provider"),
-            "model": selection["model"],
-            "reasoning_effort": selection.get("reasoning_effort"),
-            "used_model": reply.get("model"),
-            "usage": reply.get("usage"),
-            "finish_reason": reply.get("finish_reason"),
-        })
-        text = reply["text"]
-        (attempt / "raw.txt").write_text(text, encoding="utf-8")
-        step["finish_reason"] = reply.get("finish_reason")
+    save_json(attempt / "model.json", {
+        "provider": selection.get("provider"),
+        "model": selection["model"],
+        "reasoning_effort": selection.get("reasoning_effort"),
+        "used_model": reply.get("model"),
+        "usage": reply.get("usage"),
+        "finish_reason": reply.get("finish_reason"),
+    })
+    text = reply["text"]
+    (attempt / "raw.txt").write_text(text, encoding="utf-8")
+    step["finish_reason"] = reply.get("finish_reason")
 
-        try:
-            value, issues = rp.inspect_text(run_dir, state, stage, text)
-            step["issues"] = list(dict.fromkeys([*issues, *step.get("issues", [])]))
-            if value is None:
-                result_path = attempt / "result.txt"
-                result_path.write_text(text, encoding="utf-8")
-                step["result"] = str(result_path.relative_to(run_dir))
-            else:
-                save_json(attempt / "result.json", value)
-                step["result"] = str((attempt / "result.json").relative_to(run_dir))
-                if value.get("状态") == "不正常":
-                    step["issues"].append("模型返回不正常状态；保留原稿供后续和日志核对")
-            step["status"] = "completed"
-            _post_process(run_dir, state, stage, step, value, text, attempt)
-            if stage == "step2" and rp.review_enabled(state, stage):
-                save_json(run_dir / "state.json", state)
-                run_direct_review(run_dir, state, stage, save_json)
-                return
-        except rp.DshError as exc:
-            step["status"] = "failed"
-            step["error"] = str(exc)
+    try:
+        value, issues = rp.inspect_text(run_dir, state, stage, text)
+        step["issues"] = list(dict.fromkeys([*issues, *step.get("issues", [])]))
+        if value is None:
+            result_path = attempt / "result.txt"
+            result_path.write_text(text, encoding="utf-8")
+            step["result"] = str(result_path.relative_to(run_dir))
+        else:
+            save_json(attempt / "result.json", value)
+            step["result"] = str((attempt / "result.json").relative_to(run_dir))
+            if value.get("状态") == "不正常":
+                step["issues"].append("模型返回不正常状态；保留原稿供后续和日志核对")
+        step["status"] = "completed"
+        _post_process(run_dir, state, stage, step, value, text, attempt)
+        if stage == "step2" and rp.review_enabled(state, stage):
             save_json(run_dir / "state.json", state)
-            raise
+            run_direct_review(run_dir, state, stage, save_json)
+            return
+    except rp.DshError as exc:
+        step["status"] = "failed"
+        step["error"] = str(exc)
         save_json(run_dir / "state.json", state)
-        print("阶段 %s 已完成（direct / %s / %s）" % (stage, selection.get("provider"), reply.get("model")), flush=True)
+        raise
+    save_json(run_dir / "state.json", state)
+    print("阶段 %s 已完成（direct / %s / %s）" % (stage, selection.get("provider"), reply.get("model")), flush=True)
 
 
 def run_direct_review(run_dir: Path, state: dict, stage: str, save_json=rp.save_json) -> None:
