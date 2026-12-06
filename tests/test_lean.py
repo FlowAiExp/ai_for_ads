@@ -115,7 +115,7 @@ class LeanContractTests(unittest.TestCase):
         self.assertNotIn("本片用法", compact)
         self.assertNotIn("左右固定点可见", compact)
         self.assertIn("左右固定点可见", full)
-        for preset in ("lean_20261201", "vip_20261201"):
+        for preset in ("anchor/lean/v20261201", "anchor/vip/v20261201"):
             policy = read_json(ROOT / "prompts" / preset / "step_final_policy.json")
             self.assertEqual(policy["matching_detail"], "full", preset)
 
@@ -205,6 +205,54 @@ class LeanContractTests(unittest.TestCase):
             self.assertEqual(_director(run, state), revised)
             self.assertEqual(state["steps"]["step4"]["review"]["status"], "completed")
 
+    def test_step5_redo_updates_revision_and_director(self):
+        import run_pipeline as pipeline
+        from video_stage import _director, attempt_blocks_new_prepare
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "attempts/step4").mkdir(parents=True)
+            (run / "attempts/step4/director.md").write_text("旧导演稿", encoding="utf-8")
+            attempt = run / "attempts/step5-x"
+            attempt.mkdir()
+            save_json(run / "input.json", {"制作参数": dict(PRODUCTION)})
+            state = {"run_id": "ads-00000000000000ff",
+                     "steps": {"step4": {"status": "completed", "attempt": "attempts/step4"},
+                               "step5": {"status": "completed", "attempt": "attempts/step5-x"}},
+                     "stage_chain": {"spec": "v2", "redo": "step5"}}
+            pipeline.adopt_text(run, state, "step5", json.dumps(
+                {"详细分镜剧本": "新导演稿", "重做反馈落实情况": []}, ensure_ascii=False))
+            self.assertEqual(state["redo_revision"], 1)
+            self.assertEqual(state["steps"]["step5"]["revision"], 1)
+            self.assertEqual((attempt / "director.md").read_text(encoding="utf-8"), "新导演稿")
+            self.assertEqual(_director(run, state), "新导演稿")
+            self.assertTrue(attempt_blocks_new_prepare({"status": "completed", "revision": 0}, 0))
+            self.assertFalse(attempt_blocks_new_prepare({"status": "completed", "revision": 0}, 1))
+            self.assertFalse(attempt_blocks_new_prepare({"status": "submitted"}, 5))
+
+    def test_v2_interface_payloads(self):
+        import run_pipeline as pipeline
+        original = {"商品详情": "连体坐垫", "创作要求": "演示安装", "搭配要求": "搭配木椅",
+                    "制作参数": dict(PRODUCTION)}
+        brief = {"客户要求": [{"内容": "演示安装", "类型": "要求", "原文": "演示安装", "来源": "创作要求"}],
+                 "搭配要求": [{"内容": "搭配木椅", "来源": "搭配要求"}],
+                 "商品事实": [{"内容": "连体坐垫", "原文": "连体坐垫", "来源": "商品详情"}],
+                 "图片清单": [{"index": 1, "可见内容": "垫子", "颜色": "深灰", "暂定角色": "商品主体", "置信度": "高"}]}
+        product = {"商品": {"名称": "连体坐垫"}, "图片角色": {"搭配参考": [{"对象": "木椅", "图片序号": [2]}]}}
+        step0 = pipeline.stage_input("step0", original, {}, spec="v2")
+        self.assertEqual(set(step0), {"商品详情", "创作要求", "搭配要求", "是否人脸遮盖"})
+        self.assertEqual(step0["是否人脸遮盖"], "否")
+        step1 = pipeline.stage_input("step1", original, {"step0": brief}, spec="v2")
+        self.assertEqual(step1["客户要求"], brief["客户要求"])
+        self.assertEqual(step1["搭配要求"], brief["搭配要求"])
+        step2 = pipeline.stage_input("step2", original, {"step0": brief, "step1": product}, spec="v2")
+        self.assertEqual(step2["商品事实"], product["商品"])
+        self.assertEqual(step2["图片角色"], product["图片角色"])
+        self.assertEqual(step2["搭配要求"], brief["搭配要求"])
+        self.assertEqual(step2["制作参数"]["视频时长"], PRODUCTION["视频时长"])
+        self.assertEqual(pipeline.validate_output("step2", {"本片设定": {}, "本片展示搭配": [], "镜头": [],
+                                                          "创作资产补充建议": []},
+                                                 prompt_set="anchor/lean/v20261206"), "completed")
+
     def test_lean_writer_reaches_480p_video_preparation(self):
         from test_matching import MatchingTests, PreparedVideoClient, arrangement
         with tempfile.TemporaryDirectory() as folder:
@@ -222,7 +270,7 @@ class LeanContractTests(unittest.TestCase):
             state["selection"] = {"主播": "Z001", "穿搭": "C002", "场地": "P001"}
             state["production_rules"] = "anchor-four-v1"
             state["prompt_set"] = "lean_20261201"
-            state["prompt_policy"] = read_json(ROOT / "prompts/lean_20261201/step_final_policy.json")
+            state["prompt_policy"] = read_json(ROOT / "prompts/anchor/lean/v20261201/step_final_policy.json")
             state["video_settings"] = video_settings(production)
             state["locked_production"] = {key: production[key] for key in ("视频时长", "清晰度", "画幅", "语音语言")}
             writer = writer_fixture()

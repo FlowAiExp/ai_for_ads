@@ -4,7 +4,7 @@ Shares PE files, payload assembly, contracts and on-disk artifacts with the DSH
 path; only "hand the prompt to a model and read the reply" differs. Skill and
 reference profiles that DSH reads through tools are injected as prompt text.
 
-Scope: text stages only (step0/1/2/review/4). Video stays on the YY route — its
+Scope: text stages only (step0/1/2/review/4/5). Video stays on the YY route — its
 prepare/submit/collect already upload to TOS and reference public URLs without
 DSH. Ark Seedance video needs the DSH plugin and is intentionally unsupported on
 this backend; run_pipeline rejects that combination at init time.
@@ -20,7 +20,7 @@ import run_pipeline as rp
 from direct_llm import DirectError, create_direct_client
 from skill_loader import load_stage_skills
 
-SUPPORTED_STAGES = ("step0", "step1", "step2", "step4")
+SUPPORTED_STAGES = ("step0", "step1", "step2", "step4", "step5")
 
 STEP4_CLOSING = (
     "请严格遵循系统指令第五节「输出要求」，**只输出**包含以下两个键的合法 JSON 对象"
@@ -30,6 +30,10 @@ STEP4_CLOSING = (
     '2. `"创作资产补充建议"`：数组（无补充建议时输出 `[]`）。'
 )
 DEFAULT_CLOSING = "请严格遵循系统指令，直接输出本阶段要求的 JSON 对象。"
+STEP5_CLOSING = (
+    "请严格遵循系统指令，**只输出**包含 `详细分镜剧本` 和 `重做反馈落实情况` 两个键的合法 JSON 对象；"
+    "前者是完整 Markdown 字符串，后者按反馈逐条写处理结果。"
+)
 
 
 def _materialize_images_local(run_dir: Path, state: dict, attempt: Path) -> None:
@@ -73,7 +77,7 @@ def _compose_user_text(payload: dict, skill_context: str, stage: str) -> str:
         "## 本阶段业务输入（JSON）\n\n```json\n"
         + json.dumps(payload, ensure_ascii=False, indent=2)
         + "\n```\n\n"
-        + (STEP4_CLOSING if stage == "step4" else DEFAULT_CLOSING)
+        + (STEP4_CLOSING if stage == "step4" else STEP5_CLOSING if stage == "step5" else DEFAULT_CLOSING)
     )
     return "\n\n".join(parts)
 
@@ -95,19 +99,37 @@ def _post_process(run_dir: Path, state: dict, stage: str, step: dict, value, tex
                 step["issues"].append("制作参数调整未采用：" + str(exc))
         rp.save_json(attempt / "effective-production.json", effective)
         step["effective_production"] = str((attempt / "effective-production.json").relative_to(run_dir))
-    if stage == "step4" and isinstance(value, dict):
+    if stage in {"step4", "step5"} and isinstance(value, dict):
         document = value.get("详细分镜剧本")
         if isinstance(document, str) and document.strip():
             (attempt / "director.md").write_text(rp.unescape_text(document), encoding="utf-8")
+        if stage == "step5":
+            state["redo_revision"] = int(state.get("redo_revision", 0)) + 1
+            step["revision"] = state["redo_revision"]
 
 
 def run_direct_stage(run_dir: Path, state: dict, stage: str, save_json=rp.save_json) -> None:
     if stage not in SUPPORTED_STAGES:
         raise rp.DshError("direct 后端暂不支持该阶段：" + stage)
 
+    if stage == "step5":
+        if (state.get("stage_chain") or {}).get("redo") != "step5":
+            raise rp.DshError("This prompt set has no step5 redo stage")
+        feedback = state.get("redo_feedback") or rp.read_json(run_dir / "input.json").get("重做反馈")
+        if not isinstance(feedback, str) or not feedback.strip():
+            raise rp.DshError("step5 requires a non-empty 重做反馈；用 --feedback 传入")
+        state["redo_feedback"] = feedback.strip()
+        if state["steps"].get("step4", {}).get("status") != "completed":
+            raise rp.DshError("step5 requires a completed step4 director script")
+        pending = state["steps"].get("step5") or {}
+        if pending.get("status") in {"submitted", "submission-unknown"}:
+            raise rp.DshError("上一次 step5 可能仍在运行；先 collect step5，不要重提")
     rp.require_previous(state, stage)
-    rp.require_unsubmitted_text(state, stage)
-    if any(key > stage for key in state["steps"]):
+    if stage != "step5":
+        rp.require_unsubmitted_text(state, stage)
+    if stage == "step5" and state["steps"].get("step5"):
+        state.setdefault("redo_history", []).append(dict(state["steps"]["step5"]))
+    if stage != "step5" and any(key > stage for key in state["steps"]):
         raise rp.DshError("Later stages already exist; initialize a new run for upstream revisions")
     rp.checked_product_files(run_dir, state, require_effective=stage == "step1")
 
@@ -214,9 +236,11 @@ def run_direct_review(run_dir: Path, state: dict, stage: str, save_json=rp.save_
     if step.get("review", {}).get("status") == "completed":
         print("阶段 %s 的审修已完成，跳过" % stage, flush=True)
         return
-    prompt_path = rp.prompt_dir_for(state) / "step3_一次审修.md"
-    if not prompt_path.is_file():
-        raise rp.DshError("缺少审修提示词：" + str(prompt_path))
+    prompt_dir = rp.prompt_dir_for(state)
+    prompt_name = rp.step3_prompt_name(prompt_dir)
+    if not prompt_name:
+        raise rp.DshError("缺少审修提示词：" + str(prompt_dir / rp.STEP3_PROMPT_NAMES[0]))
+    prompt_path = prompt_dir / prompt_name
     prompt = prompt_path.read_text(encoding="utf-8")
     payload = rp.review_input(run_dir, state, stage)
     review_dir = run_dir / step["attempt"] / "review"

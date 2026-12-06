@@ -425,7 +425,7 @@ class PipelineTests(unittest.TestCase):
             validate_output("step2", silent_writer, production=silent)
 
     def test_writer_prompt_connects_behavior_speech_and_cuts(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/step2_编剧.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/anchor/vip/v20261201/step2_编剧.md").read_text(encoding="utf-8")
         behavior = prompt.split("### Step 3：", 1)[1].split("### Step 4：", 1)[0]
         speech = prompt.split("### Step 4：", 1)[1].split("### Step 5：", 1)[0]
         cuts = prompt.split("### Step 5：", 1)[1].split("### Step 6：", 1)[0]
@@ -445,7 +445,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("实际停口才收口，不因切镜停口", cuts)
 
     def test_director_prompt_connects_shots_without_rewriting_core_events(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/step4_导演.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/anchor/vip/v20261201/step4_导演.md").read_text(encoding="utf-8")
         actions = prompt.split("### Step 2：", 1)[1].split("### Step 3：", 1)[0]
         camera = prompt.split("### Step 3：", 1)[1].split("### Step 4：", 1)[0]
         review = prompt.split("### Step 6：", 1)[1].split("## 五、输出要求", 1)[0]
@@ -462,7 +462,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("修正时同步前后镜与词段", review)
 
     def test_director_prompt_preserves_mid_sentence_speech_across_cuts(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/step4_导演.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/anchor/vip/v20261201/step4_导演.md").read_text(encoding="utf-8")
         speech = prompt.split("### Step 4：", 1)[1].split("### Step 5：", 1)[0]
         review = prompt.split("### Step 6：", 1)[1].split("## 五、输出要求", 1)[0]
         output = prompt.split("### 3. 每镜三项的细度", 1)[1].split("### 4. 资产建议字段", 1)[0]
@@ -479,7 +479,7 @@ class PipelineTests(unittest.TestCase):
             self.assertNotIn(obsolete, prompt)
 
     def test_director_prompt_selects_needed_actions_before_detail(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/step4_导演.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/anchor/vip/v20261201/step4_导演.md").read_text(encoding="utf-8")
         actions = prompt.split("### Step 2：", 1)[1].split("### Step 3：", 1)[0]
         self.assertLess(actions.index("本镜要让观众看懂什么"), actions.index("确定动作后"))
         self.assertIn("保留编剧已定的核心动作、必要操作和互动强度", actions)
@@ -489,7 +489,7 @@ class PipelineTests(unittest.TestCase):
         self.assertIn("先调整允许的取景范围", actions)
 
     def test_director_prompt_reconciles_frame_descriptions_before_delivery(self):
-        prompt = (Path(__file__).resolve().parents[1] / "prompts/vip_20261201/step4_导演.md").read_text(encoding="utf-8")
+        prompt = (Path(__file__).resolve().parents[1] / "prompts/anchor/vip/v20261201/step4_导演.md").read_text(encoding="utf-8")
         camera = prompt.split("### Step 3：", 1)[1].split("### Step 4：", 1)[0]
         review = prompt.split("### Step 6：", 1)[1].split("## 五、输出要求", 1)[0]
         self.assertIn("完整可见、只露一部分或不入画", camera)
@@ -535,7 +535,8 @@ class PipelineTests(unittest.TestCase):
             with self.subTest(prompt_set=name):
                 directory = pipeline.resolve_prompt_set(name)
                 chains[name] = pipeline.load_chain(directory, name)
-                for filename in pipeline.PE_NAMES.values():
+                for stage_name in pipeline.CHAIN_STAGES:
+                    filename = pipeline.PE_NAMES[stage_name]
                     self.assertTrue((directory / filename).is_file(), filename)
                 self.assertTrue((directory / "step3_一次审修.md").is_file())
         self.assertEqual(chains["vip_20261201"], chains["lean_20261201"])
@@ -960,7 +961,8 @@ class PipelineTests(unittest.TestCase):
         prompt, references = render_user_prompt(template, assets, ["product-02", "product-03"])
         self.assertIn("以图片1中的主播", prompt)
         self.assertIn("@图片4、@图片5 ：拍摄场地", prompt)
-        self.assertIn("@图片2、@图片3 ：商品参考", prompt)
+        self.assertIn("@图片2 ：商品主参考", prompt)
+        self.assertIn("@图片3 ：商品补充参考", prompt)
         self.assertIn("@音频1 ：主播音色参考", prompt)
         self.assertEqual([x["assetId"] for x in references], ["Z001-C002-look-image", "product-02", "product-03", "P001-room-image", "P002-room-image", "Z001-voice-audio"])
         self.assertNotIn(".png", prompt)
@@ -1335,7 +1337,7 @@ class PipelineTests(unittest.TestCase):
             root = Path(directory)
             run = root / "runs/ads-0123456789abcdef"
             (run / "attempts/step2-first").mkdir(parents=True)
-            prompt = root / "prompts/vip_20261201/step4_导演.md"
+            prompt = root / "prompts/anchor/vip/v20261201/step4_导演.md"
             prompt.parent.mkdir(parents=True)
             prompt.write_text("通用导演测试提示词")
             original = {"制作参数": production_fixture()}

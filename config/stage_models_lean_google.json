@@ -23,5 +23,10 @@
     "provider": "google",
     "model": "gemini-3.1-pro-preview",
     "reasoning_effort": "high"
+  },
+  "step5": {
+    "provider": "google",
+    "model": "gemini-3.1-pro-preview",
+    "reasoning_effort": "high"
   }
 }

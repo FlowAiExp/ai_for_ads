@@ -23,5 +23,10 @@
     "provider": "volcengine-ark",
     "model": "deepseek-v4-1-flash-261017",
     "reasoning_effort": "high"
+  },
+  "step5": {
+    "provider": "volcengine-ark",
+    "model": "deepseek-v4-1-flash-261017",
+    "reasoning_effort": "high"
   }
 }

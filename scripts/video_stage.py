@@ -45,8 +45,16 @@ def _review_enabled(state, stage):
     return "step2" in state.get("review_stages", ["step2"])
 
 
+def attempt_blocks_new_prepare(previous, redo_revision: int = 0) -> bool:
+    """A completed video attempt only blocks a new prepare until a newer redo is adopted."""
+    return bool(previous and previous.get("status") == "completed"
+                and previous.get("revision", 0) >= redo_revision)
+
+
 def _director(run_dir: Path, state: dict) -> str:
-    step = state.get("steps", {}).get("step4", {})
+    step = state.get("steps", {}).get("step5") or {}
+    if step.get("status") != "completed":
+        step = state.get("steps", {}).get("step4", {})
     if step.get("status") != "completed":
         raise DshError("step4 must complete before preparing video")
     attempt = run_dir / step["attempt"]
@@ -244,7 +252,9 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
     if rooms:
         lines.append(f"- {'、'.join(rooms)} ：拍摄场地参考；只参考结构、材质、自然光，不带入图中没有的人物或道具。")
     if products:
-        lines.append(f"- {'、'.join(products)} ：商品参考，只参考商品、结构与位置；颜色按导演稿，不带入配色、模特、椅子、背景、文字或尺寸。")
+        lines.append(f"- {products[0]} ：商品主参考，本片使用的颜色与外观以此图为准；只参考商品、结构与位置，不带入配色、模特、椅子、背景、文字或尺寸。")
+        if len(products) > 1:
+            lines.append(f"- {'、'.join(products[1:])} ：商品补充参考，只参考其展示的结构、固定方式与部件位置；颜色以主参考和导演稿为准，不带入图中配色、文字、尺寸数字、模特、椅子或背景。")
     if voices:
         lines.append(f"- {voices[0]} ：主播音色参考；只参考音色、吐字，表演按导演稿执行。")
     for item in references:
@@ -286,8 +296,35 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
     return prompt, references
 
 
+def _v2_matching_writer(writer, offset: int, ids: list):
+    """v2 编号口径：搭配参考图接在商品图之后，引用写全片图片序号；转回 matching-NN 供快照使用。"""
+    import copy
+    mapped = copy.deepcopy(writer)
+    rows = mapped.get("本片展示搭配") if isinstance(mapped, dict) else None
+    if not isinstance(rows, list):
+        return mapped
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("参考素材"), list):
+            continue
+        numbers = []
+        for item in row["参考素材"]:
+            number = item if isinstance(item, int) else (int(item) if isinstance(item, str) and item.strip().isdigit() else None)
+            if number is None:
+                numbers.append(item)
+            elif number <= offset:
+                continue  # 商品图自己的序号，不是搭配素材
+            elif number - offset <= len(ids):
+                numbers.append(ids[number - offset - 1])
+            else:
+                numbers.append(item)
+        row["参考素材"] = numbers
+    return mapped
+
+
 def matching_for_video(run_dir, state, writer, supplemental_file=None):
     effective = checked_matching_files(run_dir, state)
+    if (state.get("stage_chain") or {}).get("spec") == "v2" and isinstance(writer, dict):
+        writer = _v2_matching_writer(writer, len(state.get("images", [])), [x["id"] for x in effective])
     if len(effective) != len(state.get("matching_images", [])):
         raise DshError("Stage step0 has no complete effective matching image list")
     by_id = {x["id"]: x for x in effective}
@@ -475,11 +512,11 @@ def _prepare_yy_attempt(root: Path, run_dir: Path, state: dict, config: dict, pr
                 previous["status"] = "submission-unknown"
                 save_state(run_dir / "state.json", state)
                 raise DshError("已有 YY 提交记录，先用 collect 查询原任务，不能重选或重发")
-        if previous.get("status") == "completed":
+        if attempt_blocks_new_prepare(previous, state.get("redo_revision", 0)):
             raise DshError("Stage step_final is already complete; start a new run to preserve that result")
         if previous.get("status") in {"submitted", "submission-unknown"}:
             raise DshError("Stage step_final submission may still be running; use collect, not reselect")
-        if previous.get("status") not in {"prepared", "failed", "cancelled", "expired", "abandoned"}:
+        if previous.get("status") not in {"prepared", "failed", "cancelled", "expired", "abandoned", "completed"}:
             raise DshError("Stage step_final is active; use collect")
         if previous.get("status") == "prepared" and not reselect:
             raise DshError("Stage step_final is prepared; use prepare step_final --reselect to change it")
@@ -526,6 +563,7 @@ def _prepare_yy_attempt(root: Path, run_dir: Path, state: dict, config: dict, pr
     step = {"status": "prepared", "attempt": str(attempt.relative_to(run_dir)), "server_managed": False,
             "settings": model_settings, "creative_assets": selected_assets, "product_indices": selected,
             "provider": "yy", "model": spec.model_id, "model_key": spec.key,
+            "revision": state.get("redo_revision", 0),
             "model_source": model_source,
             "video_profile": profile.name, "request_hash": prepared["request_hash"]}
     state.setdefault("steps", {})["step_final"] = step
@@ -556,7 +594,7 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         raise DshError("Run video settings differ from the customer-chosen lock values")
     previous = state.get("steps", {}).get("step_final")
     if previous:
-        if previous.get("status") == "completed":
+        if attempt_blocks_new_prepare(previous, state.get("redo_revision", 0)):
             raise DshError("Stage step_final is already complete; start a new run to preserve that result")
         if previous.get("status") in {"prepared", "preparation-unknown"}:
             if not reselect:
@@ -565,7 +603,7 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
                 raise DshError("Cannot reselect a submitted video attempt; use collect")
             if not previous.get("server_managed") and previous.get("provider") != "yy":
                 raise DshError("Cannot reselect an unmanaged video attempt; use collect")
-        elif previous.get("status") not in {"failed", "cancelled", "expired", "abandoned"}:
+        elif previous.get("status") not in {"failed", "cancelled", "expired", "abandoned", "completed"}:
             raise DshError("Stage step_final may be active or its submission is unknown; use collect, not reselect")
     config = _video_config(root)
     profile = resolve_profile(root, {**config, "video_profile": state.get("video_profile") or config.get("video_profile")})
@@ -580,6 +618,9 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         raise DshError("A selected product index is outside this run's input images")
     if len(state.get("effective_images", [])) != len(state["images"]):
         raise DshError("Stage step0 has no complete effective image list")
+    # The first index is the on-screen color; every other customer product image still ships as a
+    # structure/fixing reference so the model can see parts the chosen color photo does not show.
+    selected = [*selected, *(index for index in range(1, len(state["images"]) + 1) if index not in selected)]
     writer_step = state["steps"]["step2"]
     writer = {}
     if writer_step.get("result"):
@@ -662,7 +703,7 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
     step = {"status": "preparing", "attempt": str(attempt.relative_to(run_dir)), "server_managed": False,
             "settings": settings, "creative_assets": selected_assets, "product_indices": selected,
             "provider": config["provider"], "model": config["model"],
-            "video_profile": profile.name}
+            "video_profile": profile.name, "revision": state.get("redo_revision", 0)}
     state.setdefault("steps", {})["step_final"] = step
     save_state(run_dir / "state.json", state)
     media = {"director": director, "template": template, "prompt": prompt, "references": references}

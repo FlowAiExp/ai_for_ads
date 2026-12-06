@@ -496,7 +496,7 @@ class PipelineRunner:
             "--case",
             str(case_path),
             "--prompt-set",
-            "lean_20261201",
+            "anchor/lean/v20261201",
         ]
         if self.settings.dsh_server_cwd_root:
             ws_container = self.settings.runs_dir / run_id / "workspace"
