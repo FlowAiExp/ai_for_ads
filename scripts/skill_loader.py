@@ -23,11 +23,13 @@ LOCATION_PROFILES = {
     "P002": "references/outdoor/lakeside-wooden-dock/profile.md",
 }
 
+# Direct runs cannot follow links, so ship the method plus one calibration
+# example and skip the index and provenance table: both only make sense with a
+# reader that can open the files they point at.
 WRITER_CORE_FILES = (
     "SKILL.md",
     "references/overseas-ecommerce/general-product-demonstration.md",
-    "references/overseas-ecommerce/knowledge/index.md",
-    "references/overseas-ecommerce/methodology-sources.md",
+    "references/overseas-ecommerce/knowledge/stories/table-color-choice/profile.md",
 )
 
 DIRECTOR_LEAN_FILES = (
@@ -117,7 +119,9 @@ def load_stage_skills(
     else:
         header = (
             "## 已预加载的 Skill 与档案正文\n\n"
-            "以下为本次任务已选主播、基础穿搭、拍摄场地及对应创作方法论的完整档案正文，"
-            "请直接依据以下正文执行创作，无需再调用外部工具读取文件。\n\n"
+            "以下为本次任务已选主播、基础穿搭、拍摄场地及对应创作方法论的正文，"
+            "请直接依据以下正文执行创作。\n\n"
+            "本次只提供以下材料，无法再读取任何其他文件或链接；"
+            "材料未覆盖的部分按已有方法与任务条件独立创作，不要声称读过未提供的文件。\n\n"
         )
     return header + "\n---\n\n".join(sections)
