@@ -74,6 +74,12 @@ class PipelineRunner:
         env["PYTHONUNBUFFERED"] = "1"
         env["RUNS_DIR"] = str(self.settings.runs_dir)
         env["ASSETS_CACHE_DIR"] = str(self.settings.assets_cache_dir)
+        env["TEXT_BACKEND"] = self.settings.text_backend
+        env["DIRECT_PROVIDER"] = self.settings.direct_provider
+        if self.settings.ark_api_key:
+            env["ARK_API_KEY"] = self.settings.ark_api_key
+        if self.settings.ark_base_url:
+            env["ARK_BASE_URL"] = self.settings.ark_base_url
         env["DSH_BASE_URL"] = self.settings.dsh_base_url
         env["DSH_COOKIE_FILE"] = str(self.settings.dsh_cookie_file)
         if self.settings.dsh_login_token:

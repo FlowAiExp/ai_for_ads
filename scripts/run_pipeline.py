@@ -327,6 +327,11 @@ def load_case(path):
     return resource(spec["input"]), [resource(value) for value in spec["images"]]
 
 
+def direct_enabled() -> bool:
+    """TEXT_BACKEND=direct switches text stages to a local model call (no DSH)."""
+    return (os.environ.get("TEXT_BACKEND") or "dsh").strip().lower() == "direct"
+
+
 def prepare_workspace(run_dir, url, server_cwd=None):
     workspace = run_dir / "workspace"
     workspace.mkdir(mode=0o700)
@@ -1161,6 +1166,12 @@ def main(argv=None):
         if not 0 < args.wait <= 86400:
             raise DshError("--wait must be between 0 and 86400 seconds")
         stage = args.stage
+        if args.command == "run" and direct_enabled():
+            from direct_stage import SUPPORTED_STAGES, run_direct_stage
+            if stage not in SUPPORTED_STAGES:
+                raise DshError("direct 后端暂只支持 step0/step1；" + stage + " 请改用 DSH 后端")
+            run_direct_stage(run_dir, state, stage, save_json)
+            return
         require_previous(state, stage)
         if stage == "step4" and args.command == "run":
             ensure_effective_production(run_dir, state)

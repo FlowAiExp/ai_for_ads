@@ -41,6 +41,10 @@ class Settings:
     dsh_cookie_file: Path
     dsh_login_token: str
     dsh_server_cwd_root: str
+    text_backend: str
+    direct_provider: str
+    ark_api_key: str
+    ark_base_url: str
     tos_bucket: str
     tos_region: str
     tos_endpoint: str
@@ -80,6 +84,10 @@ def load_settings() -> Settings:
         dsh_cookie_file=dsh_cookie_file,
         dsh_login_token=(os.environ.get("DSH_LOGIN_TOKEN") or os.environ.get("DSH_LOGIN_LINK") or "").strip(),
         dsh_server_cwd_root=(os.environ.get("DSH_SERVER_CWD_ROOT") or "").strip(),
+        text_backend=(os.environ.get("TEXT_BACKEND") or "dsh").strip().lower(),
+        direct_provider=(os.environ.get("DIRECT_PROVIDER") or "google").strip().lower(),
+        ark_api_key=(os.environ.get("ARK_API_KEY") or "").strip(),
+        ark_base_url=(os.environ.get("ARK_BASE_URL") or "").strip(),
         tos_bucket=(os.environ.get("TOS_BUCKET") or "").strip(),
         tos_region=(os.environ.get("TOS_REGION") or "cn-beijing").strip(),
         tos_endpoint=(os.environ.get("TOS_ENDPOINT") or "https://tos-cn-beijing.volces.com").strip(),
