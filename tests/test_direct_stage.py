@@ -114,10 +114,13 @@ class SkillContextTests(unittest.TestCase):
         self.assertIn("编剧 Skill", text)
         self.assertIn("已预加载的 Skill 与档案正文", text)
 
-    def test_step4_injects_director_skill_only(self):
+    def test_step4_injects_director_skill_methods_and_example(self):
         text = direct_stage._skill_context(ROOT, self.state(), "step4")
         self.assertIn("导演 Skill", text)
-        self.assertIn("已预加载的导演 Skill 入口", text)
+        self.assertIn("director-methods.md", text)
+        self.assertIn("director-examples.md", text)
+        self.assertIn("已预加载的导演 Skill 正文", text)
+        self.assertIn("无法再读取任何其他文件", text)
         self.assertNotIn("主播档案", text)
         self.assertNotIn("拍摄场地档案", text)
 

@@ -32,13 +32,16 @@ WRITER_CORE_FILES = (
     "references/overseas-ecommerce/knowledge/stories/table-color-choice/profile.md",
 )
 
+# The director PE requires SKILL.md, the methods and one full example before a
+# first draft. DSH opens them on demand; a direct call has to carry them.
 DIRECTOR_LEAN_FILES = (
     "SKILL.md",
+    "references/overseas-ecommerce/director-methods.md",
+    "references/overseas-ecommerce/director-examples.md",
 )
 
-DIRECTOR_FULL_FILES = (
-    "SKILL.md",
-    "references/overseas-ecommerce/director-methods.md",
+DIRECTOR_FULL_FILES = DIRECTOR_LEAN_FILES + (
+    "references/overseas-ecommerce/director-handbook.md",
 )
 
 
@@ -111,10 +114,12 @@ def load_stage_skills(
         return ""
     if stage == "step4":
         header = (
-            "## 已预加载的导演 Skill 入口（Lean 精简模式）\n\n"
-            "以下为本次导演阶段所需的 `overseas-ecommerce-director/SKILL.md` 正文。"
+            "## 已预加载的导演 Skill 正文\n\n"
+            "以下为本次导演阶段所需的 `overseas-ecommerce-director` 入口、导演方法与完整分镜示例。"
             "人物身份、完整造型与场地均以输入 JSON 中的 `编剧稿` 为准，请严格按照系统指令第五节输出"
-            "仅含 `详细分镜剧本`（Markdown 字符串）与 `创作资产补充建议`（数组）两键的 JSON，无需再调用外部工具。\n\n"
+            "仅含 `详细分镜剧本`（Markdown 字符串）与 `创作资产补充建议`（数组）两键的 JSON。\n\n"
+            "本次只提供以下材料，无法再读取任何其他文件或链接；"
+            "材料未覆盖的部分按已有方法与任务条件独立创作，不要声称读过未提供的文件。\n\n"
         )
     else:
         header = (
