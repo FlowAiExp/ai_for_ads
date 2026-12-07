@@ -207,39 +207,33 @@ def _matching_line(text: str) -> str:
 
 
 def _pool_lines(pool: list, references: list, marker) -> list:
-    """Short reference lines for the v2 mixed pool: one group per role, one note per image."""
+    """Keep each product view's purpose visible in the v2 reference list."""
     def marks(rows):
         wanted = {row["index"] for row in rows}
         return "、".join(marker(item) for item in references
                          if item["label"] == "pool" and item.get("index") in wanted)
-
-    def short(value, limit=0):
-        text = str(value or "").strip()
-        if not text:
-            return ""
-        return text if not limit or len(text) <= limit else text
 
     def matching_subject(row):
         note = str(row.get("note") or "")
         if "参考对象：" in note:
             note = note.split("参考对象：", 1)[1]
         note = re.sub(r"（[^）]*）", "", note.split("。")[0]).strip(" ，、")
-        return short(note, 20)
+        return note
 
     lines = []
     products = [row for row in pool if set(row["roles"]) & {"primary", "supplement"}]
-    if products:
-        lines.append(f"- {marks(products)} ：商品图，颜色与外观以此为准。")
     for row in products:
-        notes = []
-        usage = short(row.get("usage"))
-        if usage:
-            notes.append(usage)
+        role = "商品主参考" if "primary" in row["roles"] else "商品补充参考"
+        notes = [role]
+        # Step1 owns the image's visible side and limits. Step2 notes are only a
+        # fallback for older runs, so the final list does not repeat both.
+        for value in (row.get("product_note") or row.get("usage"),):
+            if isinstance(value, str) and value.strip():
+                notes.append(value.strip().rstrip("。； "))
         subject = matching_subject(row) if "matching" in row["roles"] else ""
         if subject:
             notes.append("图里的" + subject + "是本片搭配物")
-        if notes:
-            lines.append(f"- {marks([row])} ：{'；'.join(notes)}。")
+        lines.append(f"- {marks([row])} ：{'；'.join(notes)}。")
     others = [row for row in pool if "other" in row["roles"]]
     if others:
         lines.append(f"- {marks(others)} ：环境参考，不作为商品或搭配依据。")
@@ -517,6 +511,27 @@ def v2_pool_roles(run_dir: Path, state: dict):
             if parts:
                 usage[number] = "。".join(parts) + "。"
 
+    product_notes: dict[int, str] = {}
+    product_note_rows = roles.get("商品图说明") or []
+    if not isinstance(product_note_rows, list):
+        issues.append("step1 图片角色.商品图说明 不是数组，未采用")
+        product_note_rows = []
+    for row in product_note_rows:
+        if not isinstance(row, dict):
+            issues.append("step1 图片角色.商品图说明 有一项不是对象，未采用")
+            continue
+        numbers = _pool_numbers([row.get("图片序号")], count, "step1 图片角色.商品图说明", issues)
+        if not numbers:
+            continue
+        number = numbers[0]
+        if number not in product_numbers:
+            issues.append(f"商品图说明 {number} 不在 step1 商品参考图里，未采用")
+            continue
+        parts = [str(row[key]).strip().rstrip("。； ") for key in ("用途", "限制")
+                 if isinstance(row.get(key), str) and row[key].strip()]
+        if parts:
+            product_notes[number] = "；".join(parts)
+
     visible = {}
     for row in brief.get("图片清单") or []:
         if not isinstance(row, dict):
@@ -543,6 +558,7 @@ def v2_pool_roles(run_dir: Path, state: dict):
         pool.append({"index": index, "roles": row_roles,
                      "note": " ".join(matching_notes.get(index, [])),
                      "visible": visible.get(index, ""),
+                     "product_note": product_notes.get(index, ""),
                      "usage": usage.get(index, "")})
     return pool, issues
 

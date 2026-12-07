@@ -622,8 +622,19 @@ def _v2_findings(stage, value, context):
                 issues.append("step1 商品.卖点 的客户需求标记无效")
                 break
         roles = value.get("图片角色") if isinstance(value.get("图片角色"), dict) else {}
-        _v2_numbers(roles.get("商品参考图"), count, "step1 图片角色.商品参考图", issues)
+        product_numbers = set(_v2_numbers(roles.get("商品参考图"), count, "step1 图片角色.商品参考图", issues))
         _v2_numbers(roles.get("其他"), count, "step1 图片角色.其他", issues)
+        product_note_rows = roles.get("商品图说明") or []
+        if not isinstance(product_note_rows, list):
+            issues.append("step1 图片角色.商品图说明 不是数组")
+            product_note_rows = []
+        for row in product_note_rows:
+            if not isinstance(row, dict):
+                issues.append("step1 图片角色.商品图说明 有一项不是对象")
+                continue
+            numbers = _v2_numbers([row.get("图片序号")], count, "step1 图片角色.商品图说明", issues)
+            if numbers and numbers[0] not in product_numbers:
+                issues.append(f"商品图说明 {numbers[0]} 不在 step1 图片角色.商品参考图 里")
         for row in roles.get("搭配参考") or []:
             if isinstance(row, dict):
                 _v2_numbers(row.get("图片序号"), count, "step1 图片角色.搭配参考.图片序号", issues)

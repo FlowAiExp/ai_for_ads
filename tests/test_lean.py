@@ -452,9 +452,10 @@ class V2ChainTests(unittest.TestCase):
                 [{"assetId": "Z001-C002-original-image", "label": "host", "role": "reference_image"},
                  {"assetId": "P002-room-image", "label": "room", "role": "reference_image"}],
                 [], pool=pool)
-            self.assertIn("@图片2、@图片3 ：商品图，颜色与外观以此为准。", prompt)
-            self.assertIn("@图片3 ：图里的木椅是本片搭配物", prompt)
+            self.assertIn("@图片2 ：商品主参考。", prompt)
+            self.assertIn("@图片3 ：商品补充参考；图里的木椅是本片搭配物。", prompt)
             self.assertIn("@图片4 ：环境参考，不作为商品或搭配依据。", prompt)
+            self.assertNotIn("颜色与外观以此为准", prompt)
             self.assertNotIn("原始序号", prompt)
             self.assertEqual([item["label"] for item in references], ["host", "pool", "pool", "pool", "room"])
 
@@ -466,8 +467,40 @@ class V2ChainTests(unittest.TestCase):
             "{参考素材清单}",
             [{"assetId": "P002-room-image", "label": "room", "role": "reference_image"}],
             [], pool=pool)
-        self.assertIn("商品图，颜色与外观以此为准", prompt)
+        self.assertIn("商品主参考", prompt)
         self.assertIn("图里的木椅是本片搭配物", prompt)
+
+    def test_back_view_note_does_not_become_front_appearance_reference(self):
+        from video_stage import render_user_prompt, v2_pool_roles
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            for name in ("step0", "step1", "step2"):
+                (run / name).mkdir()
+            save_json(run / "step0/result.json", {"图片清单": [
+                {"index": 1, "可见内容": "坐垫装在木椅上的正面"},
+                {"index": 2, "可见内容": "坐垫背面有横带"}]})
+            product = self.context()["step1"]
+            product["图片角色"]["其他"] = []
+            product["图片角色"]["搭配参考"] = []
+            product["图片角色"]["商品图说明"] = [
+                {"图片序号": 1, "用途": "装椅完成态与正面外观", "限制": ""},
+                {"图片序号": 2, "用途": "背面固定结构", "限制": "横带只在背面，正面不出现"}]
+            save_json(run / "step1/result.json", product)
+            writer = self.writer()
+            writer["本片展示搭配"] = []
+            writer["本片设定"]["参考图说明"] = [
+                {"图片序号": 2, "用途": "重复的背面说明", "限制": "无需再写一次"}]
+            save_json(run / "step2/result.json", writer)
+            state = {"images": ["inputs/1.jpg", "inputs/2.jpg"],
+                     "steps": {name: {"status": "completed", "result": f"{name}/result.json"}
+                               for name in ("step0", "step1", "step2")}}
+            pool, issues = v2_pool_roles(run, state)
+            self.assertEqual(issues, [])
+            prompt, _ = render_user_prompt("{参考素材清单}", [], [], pool=pool, require_room=False)
+            self.assertIn("@图片1 ：商品主参考；装椅完成态与正面外观。", prompt)
+            self.assertIn("@图片2 ：商品补充参考；背面固定结构；横带只在背面，正面不出现。", prompt)
+            self.assertNotIn("重复的背面说明", prompt)
+            self.assertNotIn("@图片1、@图片2", prompt)
 
     def test_director_with_speech_in_every_shot_passes_the_three_item_check(self):
         """口播变量曾覆盖导演稿变量，导致第 2 镜起误报缺三项。"""
