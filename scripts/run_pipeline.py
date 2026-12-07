@@ -921,8 +921,8 @@ def video_provider() -> str:
 def video_client(client):
     """Direct text backend is DSH-free end to end; YY video needs no DSH client."""
     if direct_enabled():
-        if video_provider() != "yy":
-            raise DshError("direct 后端目前只支持 YY 视频路线；请把 config/video_stage.json 的 provider 设为 yy")
+        if video_provider() not in {"yy", "haomao"}:
+            raise DshError("direct 后端只支持 YY / 好猫（haomao）视频路线；请把 config/video_stage.json 的 provider 设为 yy 或 haomao")
         return None
     return client
 
@@ -1309,9 +1309,9 @@ def main(argv=None):
                           "providers": [{"id": group["id"], "models": [model["id"] for model in group["models"]]} for group in catalog["groups"]]}, ensure_ascii=False, indent=2))
         return
     if args.command == "init":
-        if direct_enabled() and video_provider() != "yy":
+        if direct_enabled() and video_provider() not in {"yy", "haomao"}:
             raise DshError(
-                "direct 后端只支持 YY 视频路线；config/video_stage.json 的 provider 需为 yy，"
+                "direct 后端只支持 YY / 好猫（haomao）视频路线；config/video_stage.json 的 provider 需为 yy 或 haomao，"
                 "方舟 Seedance 请使用 DSH 后端"
             )
         matching = []

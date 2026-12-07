@@ -20,6 +20,7 @@ import model_router
 from video_models import reference_token, resolve_profile
 from input_stage import checked_product_files
 import yy_video as yy_route
+import haomao_video as haomao_route
 
 
 def read_json(path: Path):
@@ -29,7 +30,7 @@ def read_json(path: Path):
 def _video_config(root: Path):
     value = read_json(root / "config" / "video_stage.json")
     provider = value.get("provider")
-    if provider not in {"volcengine-ark", "yy"} or not value.get("model"):
+    if provider not in {"volcengine-ark", "yy", "haomao"} or not value.get("model"):
         raise DshError("Invalid video-stage provider/model configuration")
     env_bucket = (os.environ.get("TOS_BUCKET") or "").strip()
     if env_bucket:
@@ -662,10 +663,34 @@ def _yy_reference_paths(root: Path, run_dir: Path, selected_assets: list, produc
     return [*host, *product_files, *room, *matching_files], voice
 
 
+LOCAL_PROVIDERS = ("yy", "haomao")
+
+
+def _local_route(provider: str):
+    """Provider module for the routes ai_for_ads can submit to without the DSH server."""
+    if provider == "yy":
+        return yy_route
+    if provider == "haomao":
+        return haomao_route
+    raise DshError(f"Unsupported local video provider: {provider}")
+
+
+def _local_client(provider: str, root: Path):
+    route = _local_route(provider)
+    config = route.load_config(root)
+    key = route._api_key(SimpleNamespace(api_key=None), config)
+    if provider == "haomao":
+        return route.client_from_config(config, key)
+    return route.YYClient(config["base_url"], key)
+
+
 def _yy_client(root: Path):
-    config = yy_route.load_config(root)
-    key = yy_route._api_key(SimpleNamespace(api_key=None), config)
-    return yy_route.YYClient(config["base_url"], key)
+    return _local_client("yy", root)
+
+
+def _client_for(provider: str, root: Path):
+    """Keep the YY client hook (`_yy_client`) patchable for existing callers and tests."""
+    return _yy_client(root) if provider == "yy" else _local_client(provider, root)
 
 
 def _prepare_yy_attempt(root: Path, run_dir: Path, state: dict, profile, selected_assets: list,
@@ -751,6 +776,70 @@ def _prepare_yy_attempt(root: Path, run_dir: Path, state: dict, profile, selecte
     print(f"step_final 已准备（YY）：{attempt}\n{len(full_prompt)} 字符，{len(images)} 图 + {len(audios)} 音频，TOS；尚未提交。\n确认后运行：run {state['run_id']} step_final")
 
 
+def _prepare_haomao_attempt(root: Path, run_dir: Path, state: dict, profile, selected_assets: list,
+                             products: list, selected: list, matching: list, prompt: str, director: str,
+                             settings: dict, save_state, reselect: bool, model_id: str | None = None,
+                             preferred_model: str | None = None):
+    """Prepare a Haomao (volc route) attempt: TOS references + content[] body, no generation call."""
+    previous = state.get("steps", {}).get("step_final")
+    if previous:
+        if previous.get("provider") == "haomao" and previous.get("status") == "prepared":
+            probe = run_dir / previous["attempt"] / "haomao"
+            if any((probe / name).exists() for name in ("task.json", "submission.json", "submit-error.json")):
+                previous["status"] = "submission-unknown"
+                save_state(run_dir / "state.json", state)
+                raise DshError("已有好猫提交记录，先用 collect 查询原任务，不能重选或重发")
+        if attempt_blocks_new_prepare(previous, state.get("redo_revision", 0)):
+            raise DshError("Stage step_final is already complete; start a new run to preserve that result")
+        if previous.get("status") in {"submitted", "submission-unknown"}:
+            raise DshError("Stage step_final submission may still be running; use collect, not reselect")
+        if previous.get("status") not in {"prepared", "failed", "cancelled", "expired", "abandoned", "completed"}:
+            raise DshError("Stage step_final is active; use collect")
+        if previous.get("status") == "prepared" and not reselect:
+            raise DshError("Stage step_final is prepared; use prepare step_final --reselect to change it")
+        history = state.setdefault("video_history", [])
+        if not any(row.get("attempt") == previous.get("attempt") for row in history):
+            history.append(dict(previous))
+        previous["status"] = "abandoned"
+        save_state(run_dir / "state.json", state)
+
+    hm_config = haomao_route.load_config(root)
+    director_prompt = compact_paragraphs(public_reference_text(director))
+    user_prompt = public_reference_text(prompt)
+    full_prompt = f"{director_prompt}\n\n{user_prompt}"
+    manifests = {
+        "ecommerce-hosts": read_json(root / ".agents" / "skills" / "ecommerce-hosts" / "assets.json"),
+        "ecommerce-locations": read_json(root / ".agents" / "skills" / "ecommerce-locations" / "assets.json"),
+    }
+    images, audios = _yy_reference_paths(root, run_dir, selected_assets, products, selected, matching, manifests)
+    tos = haomao_route._tos_for(SimpleNamespace(inline=False, tos_expires=None), hm_config)
+    spec = haomao_route.resolve_model(hm_config, model_id or preferred_model or hm_config.get("default_model"))
+    model_settings = spec.settings(settings["duration"], settings["ratio"], settings["resolution"])
+    body = haomao_route.build_body(spec, full_prompt, settings["duration"], settings["ratio"],
+                                   settings["resolution"], images=images, audios=audios, tos=tos,
+                                   generate_audio=bool(settings.get("generate_audio", True)))
+    attempt = run_dir / "attempts" / ("step_final-haomao-" + uuid.uuid4().hex[:12])
+    attempt.mkdir(parents=True, mode=0o700)
+    prepared = haomao_route.prepare_attempt(root, state["run_id"], attempt.name, spec, full_prompt, body)
+    (attempt / "prompt.txt").write_text(full_prompt, encoding="utf-8")
+    save_state(attempt / "prepare-request.json", {
+        "provider": "haomao", "model": spec.model_id, "model_key": spec.key,
+        "settings": model_settings, "images": len(images), "audios": len(audios),
+        "transport": "tos", "request_hash": prepared["request_hash"],
+    })
+    step = {"status": "prepared", "attempt": str(attempt.relative_to(run_dir)), "server_managed": False,
+            "settings": model_settings, "creative_assets": selected_assets, "product_indices": selected,
+            "provider": "haomao", "model": spec.model_id, "model_key": spec.key,
+            "revision": state.get("redo_revision", 0),
+            "model_source": "explicit" if model_id else "config",
+            "preferred_model": preferred_model or None,
+            "video_profile": profile.name, "request_hash": prepared["request_hash"]}
+    state.setdefault("steps", {})["step_final"] = step
+    save_state(run_dir / "state.json", state)
+    print(f"step_final 已准备（好猫）：{attempt}\n{len(full_prompt)} 字符，{len(images)} 图 + {len(audios)} 音频，"
+          f"{spec.model_id} {model_settings['resolution']}；尚未提交。\n确认后运行：run {state['run_id']} step_final")
+
+
 def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indices, prompt_file, save_state, matching_assets_file=None, reselect=False, model_id=None, preferred_model=None):
     """Upload client-owned products and snapshot installed skill assets; no generation call.
 
@@ -785,15 +874,17 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
                 raise DshError("Stage step_final is prepared; use prepare step_final --reselect to change unsubmitted references")
             if previous.get("task_id"):
                 raise DshError("Cannot reselect a submitted video attempt; use collect")
-            if not previous.get("server_managed") and previous.get("provider") != "yy":
+            if not previous.get("server_managed") and previous.get("provider") not in LOCAL_PROVIDERS:
                 raise DshError("Cannot reselect an unmanaged video attempt; use collect")
         elif previous.get("status") not in {"failed", "cancelled", "expired", "abandoned", "completed"}:
             raise DshError("Stage step_final may be active or its submission is unknown; use collect, not reselect")
     config = _video_config(root)
     profile = resolve_profile(root, {**config, "video_profile": state.get("video_profile") or config.get("video_profile")})
-    is_yy = config.get("provider") == "yy" or profile.provider == "yy"
-    health = {} if is_yy else client.rpc("video/health", {}, channel="ads-video")
-    if not is_yy and profile.provider == "volcengine-ark" and health.get("tosBucket") != config["tosBucket"]:
+    route_provider = config.get("provider") if config.get("provider") in LOCAL_PROVIDERS else profile.provider
+    is_yy = route_provider == "yy"
+    is_local = route_provider in LOCAL_PROVIDERS
+    health = {} if is_local else client.rpc("video/health", {}, channel="ads-video")
+    if not is_local and profile.provider == "volcengine-ark" and health.get("tosBucket") != config["tosBucket"]:
         raise DshError("DSH TOS bucket differs from config/video_stage.json; fix the configuration drift before preparing")
     v2 = (state.get("stage_chain") or {}).get("spec") == "v2"
     pool = None
@@ -856,7 +947,7 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
     image_count = sum(x["role"] == "reference_image" for x in selected_assets) + len(selected) + len(matching)
     if image_count > profile.max_images:
         raise DshError(f"Selected references exceed {profile.max_images} images for {profile.name}")
-    if not is_yy and matching and health.get("matchingReferences") is not True:
+    if not is_local and matching and health.get("matchingReferences") is not True:
         raise DshError("DSH plugin lacks matching reference support; install the current plugin and restart the existing Web instance")
     if not settings["generate_audio"] and any(item["role"] == "reference_audio" for item in selected_assets):
         raise DshError("Video audio is disabled but the writer included spoken lines")
@@ -876,6 +967,11 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
         _prepare_yy_attempt(root, run_dir, state, profile, selected_assets,
                             product_versions, selected, matching, prompt, director, settings, save_state, reselect,
                             model_id=model_id, preferred_model=preferred_model)
+        return
+    if route_provider == "haomao":
+        _prepare_haomao_attempt(root, run_dir, state, profile, selected_assets,
+                                product_versions, selected, matching, prompt, director, settings, save_state,
+                                reselect, model_id=model_id, preferred_model=preferred_model)
         return
     if previous and previous.get("status") in {"prepared", "preparation-unknown"}:
         if health.get("preparationReselection") is not True:
@@ -914,19 +1010,22 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
 
 def submit_video(client, run_dir: Path, state: dict, save_state):
     step = state.get("steps", {}).get("step_final", {})
-    if step.get("provider") == "yy":
+    provider = step.get("provider")
+    if provider in LOCAL_PROVIDERS:
+        label = "YY" if provider == "yy" else "好猫"
+        route = _local_route(provider)
         if step.get("status") != "prepared":
-            raise DshError("Submit only a prepared YY attempt; pending or unknown attempts require collect")
+            raise DshError(f"Submit only a prepared {label} attempt; pending or unknown attempts require collect")
         attempt_id = Path(step["attempt"]).name
-        yy_client = _yy_client(run_dir.parents[1])
+        local_client = _client_for(provider, run_dir.parents[1])
         step["status"] = "submission-unknown"
         save_state(run_dir / "state.json", state)
-        task = yy_route.submit_attempt(yy_client, run_dir.parents[1], state["run_id"], attempt_id)
+        task = route.submit_attempt(local_client, run_dir.parents[1], state["run_id"], attempt_id)
         step["status"] = task.get("status", "queued")
         step["task_id"] = task["id"]
-        step["provider"] = "yy"
+        step["provider"] = provider
         save_state(run_dir / "state.json", state)
-        print(f"step_final 已提交（YY）：{step['status']}；task_id {step['task_id']}")
+        print(f"step_final 已提交（{label}）：{step['status']}；task_id {step['task_id']}")
         return
     if step.get("status") != "prepared" or not step.get("server_managed"):
         raise DshError("Submit only a confirmed prepared attempt; pending or unknown attempts require collect step_final first")
@@ -950,8 +1049,8 @@ def submit_video(client, run_dir: Path, state: dict, save_state):
 def reconcile_video(client, run_dir: Path, state: dict, task_id, confirmed, save_state):
     """Bind an explicitly verified existing provider task; never submit generation."""
     step = state.get("steps", {}).get("step_final", {})
-    if step.get("provider") == "yy":
-        raise DshError("YY attempts are resumed with status/collect by task_id; reconcile is only for DSH tasks")
+    if step.get("provider") in LOCAL_PROVIDERS:
+        raise DshError("Local provider attempts are resumed with status/collect by task_id; reconcile is only for DSH tasks")
     if not confirmed:
         raise DshError("Verify the provider task against this attempt's time, model, settings and prompt; then use --confirm")
     if not isinstance(task_id, str) or not re.fullmatch(r"cgt-[a-zA-Z0-9-]+", task_id):
@@ -976,43 +1075,46 @@ def reconcile_video(client, run_dir: Path, state: dict, task_id, confirmed, save
 def collect_video(client, run_dir: Path, state: dict, save_state, wait: float = 0):
     """Read the video task once, or poll it until it ends when ``wait`` seconds are given."""
     step = state.get("steps", {}).get("step_final", {})
-    if step.get("provider") == "yy":
+    provider = step.get("provider")
+    if provider in LOCAL_PROVIDERS:
+        label = "YY" if provider == "yy" else "好猫"
+        route = _local_route(provider)
         if not step.get("attempt"):
-            raise DshError("No YY video attempt exists; prepare stage step_final first")
+            raise DshError(f"No {label} video attempt exists; prepare stage step_final first")
         attempt_id = Path(step["attempt"]).name
         root = run_dir.parents[1]
-        yy_dir = run_dir / step["attempt"] / "yy"
-        submitted = any((yy_dir / name).exists() for name in ("task.json", "submission.json", "submit-error.json"))
+        provider_dir = run_dir / step["attempt"] / provider
+        submitted = any((provider_dir / name).exists() for name in ("task.json", "submission.json", "submit-error.json"))
         if step.get("status") == "prepared" and not submitted:
-            print(f"step_final 已准备但尚未提交（YY）：{run_dir / step['attempt']}；运行 run {state['run_id']} step_final 提交")
+            print(f"step_final 已准备但尚未提交（{label}）：{run_dir / step['attempt']}；运行 run {state['run_id']} step_final 提交")
             return
-        yy_client = _yy_client(root)
+        local_client = _client_for(provider, root)
         try:
-            interval = float(yy_route.load_config(root).get("poll_interval_seconds", 30))
-        except (DshError, yy_route.YYError, OSError, ValueError):
+            interval = float(route.load_config(root).get("poll_interval_seconds", 30))
+        except (DshError, route.YYError, OSError, ValueError):
             interval = 30.0
         deadline = time.monotonic() + max(0.0, float(wait))
         while True:
-            current = yy_route.status_attempt(yy_client, root, state["run_id"], attempt_id)
+            current = route.status_attempt(local_client, root, state["run_id"], attempt_id)
             step["status"] = current.get("status", step.get("status"))
             step["task_id"] = current.get("id", step.get("task_id"))
             if step["status"] in {"completed", "succeeded"}:
-                result = yy_route.collect_attempt(yy_client, root, state["run_id"], attempt_id)
+                result = route.collect_attempt(local_client, root, state["run_id"], attempt_id)
                 step["status"] = "completed"
                 step["task_id"] = result.get("task_id", step.get("task_id"))
-                step["result"] = str((run_dir / step["attempt"] / "yy" / "result.json").relative_to(run_dir))
+                step["result"] = str((run_dir / step["attempt"] / provider / "result.json").relative_to(run_dir))
                 save_state(run_dir / "state.json", state)
-                print(f"step_final 已完成（YY）：{result['file']}\nSHA256: {result['sha256']}")
+                print(f"step_final 已完成（{label}）：{result['file']}\nSHA256: {result['sha256']}")
                 return
             ended = step["status"] in {"failed", "cancelled", "expired", "abandoned"}
             save_state(run_dir / "state.json", state)
             remaining = deadline - time.monotonic()
             if ended or remaining <= 0:
                 suffix = "" if ended else f"；{int(interval)} 秒后重试 collect"
-                print(f"step_final {'已结束' if ended else '仍在运行'}（YY）：{step['status']}；"
+                print(f"step_final {'已结束' if ended else '仍在运行'}（{label}）：{step['status']}；"
                       f"task_id {step.get('task_id')}{suffix}")
                 return
-            print(f"step_final 仍在运行（YY）：{step['status']}，进度 {current.get('progress')}%；"
+            print(f"step_final 仍在运行（{label}）：{step['status']}，进度 {current.get('progress')}%；"
                   f"{int(interval)} 秒后重试……", flush=True)
             time.sleep(min(interval, remaining))
     if not step.get("server_managed") or not step.get("attempt"):
