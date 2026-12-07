@@ -173,6 +173,8 @@ class MatchingTests(unittest.TestCase):
             root = Path(folder); (root / 'config').mkdir()
             shutil.copyfile(PROJECT / 'config/stage_models.json', root / 'config/stage_models.json')
             shutil.copyfile(PROJECT / 'config/video_stage.json', root / 'config/video_stage.json')
+            (root / 'config/yy').mkdir()
+            shutil.copyfile(PROJECT / 'config/yy/models.json', root / 'config/yy/models.json')
             case = root / 'cases/demo'; (case / 'matching').mkdir(parents=True)
             (case / 'product.png').write_bytes(IMAGE); (case / 'matching/ref.png').write_bytes(IMAGE)
             production = {'视频时长': 15, '画幅': '9:16', '清晰度': '720p', '语音语言': '英文'}

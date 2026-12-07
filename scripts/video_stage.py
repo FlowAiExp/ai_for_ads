@@ -13,7 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from dsh_web import DshError
-from production import effective_production, enhance_production, locked_production, normalize_production, selection_of, video_settings
+from production import enhance_production, locked_production, selection_of, video_settings
 from matching import checked_matching_files, runtime_matching_rows, record_content_issues
 import model_router
 from video_models import reference_token, resolve_profile
@@ -195,7 +195,7 @@ def _matching_line(text: str) -> str:
         head = text[:end] if end >= 0 else text
         tail = text[end:] if end >= 0 else ""
         head = head.replace("（客户指定）", "（客户指定的搭配物，非售卖商品）")
-        if "客户指定的搭配物" not in head:
+        if "客户指定的搭配物" not in head and "自主选配的搭配物" not in head:
             head += "（客户指定的搭配物，非售卖商品）"
         text = head + tail
     elif "本片用法：" in text:
@@ -205,17 +205,80 @@ def _matching_line(text: str) -> str:
     return text
 
 
+def _pool_lines(pool: list, references: list, marker) -> list:
+    """Reference lines for the v2 mixed pool, grouped by the role each image plays."""
+    def marks(rows):
+        wanted = {row["index"] for row in rows}
+        return "、".join(marker(item) for item in references
+                         if item["label"] == "pool" and item.get("index") in wanted)
+
+    def usage(row):
+        return (" " + row["usage"]) if row.get("usage") else ""
+
+    def primary_limits(row):
+        if "matching" in row["roles"]:
+            # The same image is also the matching reference; do not exclude that object.
+            return "只参考商品、结构与位置，不带入模特、背景、文字或尺寸，以及搭配说明里没有提到的物件。"
+        return "只参考商品、结构与位置，不带入模特、椅子、背景、文字或尺寸。"
+
+    lines = []
+    primary = [row for row in pool if "primary" in row["roles"]
+               and not row.get("usage") and "matching" not in row["roles"]]
+    if primary:
+        tail = "以这些图为准" if len(primary) > 1 else "以此图为准"
+        lines.append(f"- {marks(primary)} ：商品主参考，本片使用的颜色与外观{tail}；{primary_limits(primary[0])}")
+    for row in pool:
+        if "primary" in row["roles"] and (row.get("usage") or "matching" in row["roles"]):
+            lines.append(f"- {marks([row])} ：商品主参考，本片使用的颜色与外观以此图为准；"
+                         f"{primary_limits(row)}{usage(row)}")
+    supplement = [row for row in pool if row["roles"] == ["supplement"] and not row.get("usage")]
+    if supplement:
+        lines.append(f"- {marks(supplement)} ：商品补充参考，只参考其展示的结构、固定方式与部件位置；"
+                     "颜色以主参考和导演稿为准，不带入图中配色、文字、尺寸数字、模特、椅子或背景。")
+    for row in pool:
+        if "supplement" not in row["roles"]:
+            continue
+        if "matching" in row["roles"]:
+            # The image is uploaded once; the product line must not exclude the matching object.
+            lines.append(f"- {marks([row])} ：商品补充参考，只参考其展示的结构、固定方式与部件位置；"
+                         "颜色以主参考和导演稿为准，不带入图中配色、文字、尺寸数字，"
+                         f"以及搭配说明里没有提到的模特、椅子、背景等物件。{usage(row)}")
+        elif row.get("usage"):
+            lines.append(f"- {marks([row])} ：商品补充参考，只参考其展示的结构、固定方式与部件位置；"
+                         "颜色以主参考和导演稿为准，不带入图中配色、文字、尺寸数字、模特、椅子或背景。"
+                         f"{row['usage']}")
+    for row in pool:
+        if "matching" in row["roles"]:
+            lines.append(f"- {marks([row])} ：{_matching_line(row.get('note', ''))}"
+                         "；只参考其结构与外观，不带入图中其他人物、道具、背景或文字。")
+    for row in pool:
+        if "other" in row["roles"]:
+            visible = row.get("visible") or "资料未描述"
+            lines.append(f"- {marks([row])} ：其他参考图（不作为商品或搭配依据）。可见内容：{visible}。"
+                         f"仅供环境与质感参考，不带入图中文字、人物或未提及的物件。{usage(row)}")
+    return lines
+
+
 def render_user_prompt(template: str, creative_assets: list, product_ids: list, matching_assets=(), host_kind=None,
-                       matching_details=False, profile=None, node_ids=None, require_room=True):
-    """Render references in the fixed customer-facing order and wording."""
+                       matching_details=False, profile=None, node_ids=None, require_room=True, pool=None):
+    """Render references in the fixed customer-facing order and wording.
+
+    ``pool`` is the v2 mixed image pool: every image ships once, in pool order,
+    and its line states the role step1/step2 gave it.
+    """
     creative = [*creative_assets]
     host_assets = [x for x in creative if x["label"] == "host" and x["role"] == "reference_image"]
     room_assets = [x for x in creative if x["label"] == "room" and x["role"] == "reference_image"]
     voice_assets = [x for x in creative if x["label"] == "voice"]
-    product_assets = [{"assetId": item, "label": "product", "role": "reference_image"} for item in product_ids]
-    matching_items = [{"assetId": x["id"], "label": "matching", "role": "reference_image", "说明": x["说明"]}
-                      for x in matching_assets]
-    ordered = [*host_assets, *product_assets, *room_assets, *matching_items, *voice_assets]
+    if pool is None:
+        product_assets = [{"assetId": item, "label": "product", "role": "reference_image"} for item in product_ids]
+        matching_items = [{"assetId": x["id"], "label": "matching", "role": "reference_image", "说明": x["说明"]}
+                          for x in matching_assets]
+        ordered = [*host_assets, *product_assets, *room_assets, *matching_items, *voice_assets]
+    else:
+        pool_items = [{"assetId": f"product-{row['index']:02d}", "label": "pool", "role": "reference_image",
+                       "index": row["index"]} for row in pool]
+        ordered = [*host_assets, *pool_items, *room_assets, *voice_assets]
     references = []
     image_number = audio_number = 0
     for asset in ordered:
@@ -226,7 +289,8 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
             audio_number += 1
             medium, number = "音频", audio_number
         references.append({"assetId": asset["assetId"], "label": asset["label"], "medium": medium, "number": number,
-                           **({"说明": asset["说明"]} if "说明" in asset else {})})
+                           **({"说明": asset["说明"]} if "说明" in asset else {}),
+                           **({"index": asset["index"]} if "index" in asset else {})})
     def token(item):
         return reference_token(profile, item, node_ids)
 
@@ -238,6 +302,8 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
         return [marker(item) for item in references if item["label"] == label and item["medium"] == medium]
     hosts, rooms, products, voices = (indices(label, medium) for label, medium in
                                       (("host", "图片"), ("room", "图片"), ("product", "图片"), ("voice", "音频")))
+    if pool is not None:
+        products = [marker(item) for item in references if item["label"] == "pool"]
     if len(hosts) > 1 or not products or len(voices) > 1 or (require_room and not rooms):
         raise DshError("step_final needs product references, with at most one host and one voice reference")
     host_note = "参考图中的线稿笔触只用于识别，不带入成片。" if hosts and host_kind == "lineart" else ""
@@ -249,9 +315,11 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
     lines = []
     if hosts:
         lines.append(f"- {hosts[0]} ：主播身份与基础造型参考；仅参考身份、脸型、肤色、发型、体态，服装按导演稿{host_suffix}。")
+    if pool is not None:
+        lines += _pool_lines(pool, references, marker)
     if rooms:
         lines.append(f"- {'、'.join(rooms)} ：拍摄场地参考；只参考结构、材质、自然光，不带入图中没有的人物或道具。")
-    if products:
+    if pool is None and products:
         lines.append(f"- {products[0]} ：商品主参考，本片使用的颜色与外观以此图为准；只参考商品、结构与位置，不带入配色、模特、椅子、背景、文字或尺寸。")
         if len(products) > 1:
             lines.append(f"- {'、'.join(products[1:])} ：商品补充参考，只参考其展示的结构、固定方式与部件位置；颜色以主参考和导演稿为准，不带入图中配色、文字、尺寸数字、模特、椅子或背景。")
@@ -296,35 +364,9 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
     return prompt, references
 
 
-def _v2_matching_writer(writer, offset: int, ids: list):
-    """v2 编号口径：搭配参考图接在商品图之后，引用写全片图片序号；转回 matching-NN 供快照使用。"""
-    import copy
-    mapped = copy.deepcopy(writer)
-    rows = mapped.get("本片展示搭配") if isinstance(mapped, dict) else None
-    if not isinstance(rows, list):
-        return mapped
-    for row in rows:
-        if not isinstance(row, dict) or not isinstance(row.get("参考素材"), list):
-            continue
-        numbers = []
-        for item in row["参考素材"]:
-            number = item if isinstance(item, int) else (int(item) if isinstance(item, str) and item.strip().isdigit() else None)
-            if number is None:
-                numbers.append(item)
-            elif number <= offset:
-                continue  # 商品图自己的序号，不是搭配素材
-            elif number - offset <= len(ids):
-                numbers.append(ids[number - offset - 1])
-            else:
-                numbers.append(item)
-        row["参考素材"] = numbers
-    return mapped
-
-
 def matching_for_video(run_dir, state, writer, supplemental_file=None):
+    """v1 only: resolve the separate matching references a writer adopted."""
     effective = checked_matching_files(run_dir, state)
-    if (state.get("stage_chain") or {}).get("spec") == "v2" and isinstance(writer, dict):
-        writer = _v2_matching_writer(writer, len(state.get("images", [])), [x["id"] for x in effective])
     if len(effective) != len(state.get("matching_images", [])):
         raise DshError("Stage step0 has no complete effective matching image list")
     by_id = {x["id"]: x for x in effective}
@@ -394,6 +436,128 @@ def matching_for_video(run_dir, state, writer, supplemental_file=None):
             adopted_supplemental.append(row)
         matching += adopted_supplemental
     return matching, adopted
+
+
+def _stage_result(run_dir: Path, state: dict, stage: str) -> dict:
+    step = state.get("steps", {}).get(stage) or {}
+    if not step.get("result"):
+        return {}
+    try:
+        value = read_json(run_dir / step["result"])
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _pool_numbers(values, count: int, where: str, issues: list) -> list:
+    """Keep the in-range image numbers; record every reference that cannot be used."""
+    result = []
+    for item in values if isinstance(values, list) else []:
+        number = item if type(item) is int else (int(item) if isinstance(item, str) and item.strip().isdigit() else None)
+        if number is None or not 1 <= number <= count:
+            issues.append(f"{where} 引用了无效图片序号 {item!r}，未采用")
+            continue
+        if number not in result:
+            result.append(number)
+    return result
+
+
+def _v2_matching_note(row: dict) -> str:
+    obj = str(row.get("对象", "")).strip() or "指定搭配物"
+    source_label = ("自主选配的搭配物，非售卖商品" if row.get("选择来源") == "自主选配"
+                    else "客户指定的搭配物，非售卖商品")
+    details = list(dict.fromkeys(part.strip("；。 ") for part in
+                                 (row.get("使用关系"), row.get("初始状态"), row.get("变化安排"))
+                                 if isinstance(part, str) and part.strip("；。 ")))
+    note = f"参考对象：{obj}（{source_label}）。" + (f"本片用法：{'；'.join(details)}。" if details else "")
+    requirements = list(dict.fromkeys(part.strip() for part in row.get("保持要求") or []
+                                      if isinstance(part, str) and part.strip()))
+    if requirements:
+        note += "保持要求：" + "；".join(requirements) + "。"
+    return note
+
+
+def v2_pool_roles(run_dir: Path, state: dict):
+    """Group every image of the v2 mixed pool for step_final; never blocks the run.
+
+    Roles come from step1 (商品参考图/搭配参考/其他) and step2 (主参考图片序号 and
+    本片展示搭配.参考素材). Every pool image ships; problems become content issues.
+    """
+    count = len(state.get("images", []))
+    issues: list[str] = []
+    brief = _stage_result(run_dir, state, "step0")
+    product = _stage_result(run_dir, state, "step1")
+    writer = _stage_result(run_dir, state, "step2")
+    roles = product.get("图片角色") if isinstance(product.get("图片角色"), dict) else {}
+    product_numbers = _pool_numbers(roles.get("商品参考图"), count, "step1 图片角色.商品参考图", issues)
+    other_numbers = _pool_numbers(roles.get("其他"), count, "step1 图片角色.其他", issues)
+    allowed_matching: set[int] = set()
+    for row in roles.get("搭配参考") or []:
+        if isinstance(row, dict):
+            allowed_matching.update(_pool_numbers(row.get("图片序号"), count, "step1 图片角色.搭配参考", issues))
+
+    settings = writer.get("本片设定") if isinstance(writer.get("本片设定"), dict) else {}
+    primary_raw = settings.get("主参考图片序号")
+    if type(primary_raw) is int:
+        primary_raw = [primary_raw]
+    primary = [number for number in _pool_numbers(primary_raw, count, "step2 本片设定.主参考图片序号", issues)
+               if number in product_numbers]
+    if not primary and count:
+        primary = product_numbers[:1] or [1]
+        issues.append(f"step2 没有有效主参考图片序号，改用图片 {primary[0]}")
+
+    matching_notes: dict[int, list[str]] = {}
+    for row in writer.get("本片展示搭配") or []:
+        if not isinstance(row, dict):
+            issues.append("step2 本片展示搭配 有一项不是对象，未采用")
+            continue
+        for number in _pool_numbers(row.get("参考素材"), count, "step2 本片展示搭配.参考素材", issues):
+            if number not in allowed_matching:
+                issues.append(f"step2 搭配参考素材 {number} 不在 step1 图片角色.搭配参考 里，未采用")
+                continue
+            note = _v2_matching_note(row)
+            notes = matching_notes.setdefault(number, [])
+            if note not in notes:
+                notes.append(note)
+
+    usage: dict[int, str] = {}
+    for row in settings.get("参考图说明") or []:
+        if not isinstance(row, dict):
+            continue
+        parts = [f"{key}：{row[key]}" for key in ("用途", "限制")
+                 if isinstance(row.get(key), str) and row[key].strip()]
+        for number in _pool_numbers([row.get("图片序号")], count, "step2 本片设定.参考图说明", issues):
+            if parts:
+                usage[number] = "本片" + "；".join(parts) + "。"
+
+    visible = {}
+    for row in brief.get("图片清单") or []:
+        if not isinstance(row, dict):
+            continue
+        for number in _pool_numbers([row.get("index")], count, "", []):
+            visible[number] = str(row.get("可见内容", "")).strip()
+
+    pool = []
+    for index in range(1, count + 1):
+        row_roles = []
+        if index in primary:
+            row_roles.append("primary")
+        elif index in product_numbers:
+            row_roles.append("supplement")
+        if index in matching_notes:
+            if index in other_numbers:
+                issues.append(f"图片 {index} 被 step1 判为其他，未作为搭配参考")
+            else:
+                row_roles.append("matching")
+        if not row_roles:
+            row_roles.append("other")
+            if index not in other_numbers:
+                issues.append(f"图片 {index} 没有被 step1 分类，按其他参考图处理")
+        pool.append({"index": index, "roles": row_roles,
+                     "note": " ".join(matching_notes.get(index, [])),
+                     "visible": visible.get(index, ""),
+                     "usage": usage.get(index, "")})
+    return pool, issues
 
 
 def _accept_prepared(reply, attempt, step, save_state, recovering=False):
@@ -501,9 +665,10 @@ def _yy_client(root: Path):
     return yy_route.YYClient(config["base_url"], key)
 
 
-def _prepare_yy_attempt(root: Path, run_dir: Path, state: dict, config: dict, profile, selected_assets: list,
+def _prepare_yy_attempt(root: Path, run_dir: Path, state: dict, profile, selected_assets: list,
                         products: list, selected: list, matching: list, prompt: str, director: str,
-                        settings: dict, save_state, reselect: bool, model_id: str | None = None):
+                        settings: dict, save_state, reselect: bool, model_id: str | None = None,
+                        preferred_model: str | None = None):
     previous = state.get("steps", {}).get("step_final")
     if previous:
         if previous.get("provider") == "yy" and previous.get("status") == "prepared":
@@ -527,28 +692,35 @@ def _prepare_yy_attempt(root: Path, run_dir: Path, state: dict, config: dict, pr
         save_state(run_dir / "state.json", state)
 
     yy_config = yy_route.load_config(root)
-    if model_id:
-        spec = yy_route.resolve_model(yy_config, model_id)
-        model_source = "explicit"
-    else:
-        try:
-            candidate = model_router.default_candidate(yy_config)
-        except model_router.RouterError as exc:
-            raise DshError("No eligible default YY model: " + str(exc)) from exc
-        spec = yy_route.resolve_model(yy_config, candidate.model_id)
-        model_source = "policy"
-    model_settings = spec.settings(settings["duration"], settings["ratio"], settings["resolution"])
     director_prompt = compact_paragraphs(public_reference_text(director))
     user_prompt = public_reference_text(prompt)
     full_prompt = f"{director_prompt}\n\n{user_prompt}"
-    if len(full_prompt) > spec.max_prompt_chars:
-        raise DshError(f"YY prompt is {len(full_prompt)} characters; {spec.model_id} max is {spec.max_prompt_chars}")
     manifests = {
         "ecommerce-hosts": read_json(root / ".agents" / "skills" / "ecommerce-hosts" / "assets.json"),
         "ecommerce-locations": read_json(root / ".agents" / "skills" / "ecommerce-locations" / "assets.json"),
     }
     images, audios = _yy_reference_paths(root, run_dir, selected_assets, products, selected, matching, manifests)
     tos = yy_route._tos_for(SimpleNamespace(inline=False, tos_expires=None), yy_config)
+    # The request decides which models can run it; the policy only orders the ones that can.
+    request = {"duration": settings["duration"], "ratio": settings["ratio"], "resolution": settings["resolution"],
+               "prompt_chars": len(full_prompt), "images": len(images), "audios": len(audios)}
+    try:
+        selection = model_router.plan(yy_config, explicit_model=model_id, preferred_model=preferred_model,
+                                      request=request)
+    except model_router.RouterError as exc:
+        raise DshError("YY 模型无法满足本次请求：" + str(exc)) from exc
+    if not selection["candidates"]:
+        raise DshError("没有支持本次请求的 YY 模型（" + json.dumps(request, ensure_ascii=False) + "）：\n"
+                       + model_router.describe(selection))
+    chosen = selection["candidates"][0]
+    spec = yy_route.resolve_model(yy_config, chosen.model_id)
+    if model_id:
+        model_source = "explicit"
+    elif selection["preferred"] and selection["preferred"]["accepted"]:
+        model_source = "preferred"
+    else:
+        model_source = "policy"
+    model_settings = spec.settings(settings["duration"], settings["ratio"], settings["resolution"])
     body = yy_route.build_body(spec, full_prompt, settings["duration"], settings["ratio"],
                                settings["resolution"], images=images, audios=audios, tos=tos)
     attempt = run_dir / "attempts" / ("step_final-yy-" + uuid.uuid4().hex[:12])
@@ -559,20 +731,29 @@ def _prepare_yy_attempt(root: Path, run_dir: Path, state: dict, config: dict, pr
         "provider": "yy", "model": spec.model_id, "model_key": spec.key,
         "settings": model_settings, "images": len(images), "audios": len(audios),
         "transport": "tos", "request_hash": prepared["request_hash"],
+        "model_plan": [item.model_id for item in selection["candidates"]],
     })
     step = {"status": "prepared", "attempt": str(attempt.relative_to(run_dir)), "server_managed": False,
             "settings": model_settings, "creative_assets": selected_assets, "product_indices": selected,
             "provider": "yy", "model": spec.model_id, "model_key": spec.key,
             "revision": state.get("redo_revision", 0),
             "model_source": model_source,
+            "preferred_model": preferred_model or None,
+            "model_plan": [{"model_id": item.model_id, "family": item.family, "price_yuan": item.price_yuan}
+                           for item in selection["candidates"]],
+            "model_rejected": selection["rejected"],
             "video_profile": profile.name, "request_hash": prepared["request_hash"]}
     state.setdefault("steps", {})["step_final"] = step
     save_state(run_dir / "state.json", state)
     print(f"step_final 已准备（YY）：{attempt}\n{len(full_prompt)} 字符，{len(images)} 图 + {len(audios)} 音频，TOS；尚未提交。\n确认后运行：run {state['run_id']} step_final")
 
 
-def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indices, prompt_file, save_state, matching_assets_file=None, reselect=False, model_id=None):
-    """Upload client-owned products and snapshot installed skill assets; no generation call."""
+def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indices, prompt_file, save_state, matching_assets_file=None, reselect=False, model_id=None, preferred_model=None):
+    """Upload client-owned products and snapshot installed skill assets; no generation call.
+
+    ``model_id`` is authoritative (one candidate, no fallback); ``preferred_model``
+    is the customer's 视频模型id and only moves to the front of the policy chain.
+    """
     source = read_json(run_dir / "input.json")
     for field, default in (("主播 skill", "ecommerce-hosts"), ("场地 skill", "ecommerce-locations")):
         value = source.get(field, default)
@@ -611,48 +792,56 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
     health = {} if is_yy else client.rpc("video/health", {}, channel="ads-video")
     if not is_yy and profile.provider == "volcengine-ark" and health.get("tosBucket") != config["tosBucket"]:
         raise DshError("DSH TOS bucket differs from config/video_stage.json; fix the configuration drift before preparing")
-    selected = product_indices or []
-    if not 1 <= len(selected) <= 7 or len(set(selected)) != len(selected):
-        raise DshError("Choose 1-7 distinct --product-index values")
-    if any(type(index) is not int or index < 1 or index > len(state.get("images", [])) for index in selected):
-        raise DshError("A selected product index is outside this run's input images")
+    v2 = (state.get("stage_chain") or {}).get("spec") == "v2"
+    pool = None
     if len(state.get("effective_images", [])) != len(state["images"]):
         raise DshError("Stage step0 has no complete effective image list")
-    # The first index is the on-screen color; every other customer product image still ships as a
-    # structure/fixing reference so the model can see parts the chosen color photo does not show.
-    selected = [*selected, *(index for index in range(1, len(state["images"]) + 1) if index not in selected)]
-    writer_step = state["steps"]["step2"]
-    writer = {}
-    if writer_step.get("result"):
-        try:
-            writer = read_json(run_dir / writer_step["result"])
-        except (DshError, OSError, ValueError):
-            writer = {}
-    if not isinstance(writer, dict):
+    if v2:
+        # One mixed pool: every image ships, step1/step2 decide the role of each one.
+        if product_indices:
+            state["product_index_ignored"] = list(product_indices)
+        pool, pool_issues = v2_pool_roles(run_dir, state)
+        if matching_assets_file:
+            pool_issues.append("v2 不使用 --matching-assets 补图清单，未采用")
+        record_content_issues(run_dir, state, pool_issues)
+        # Persist the findings now: a later failure must not lose them.
+        save_state(run_dir / "state.json", state)
+        selected = list(range(1, len(state["images"]) + 1))
+        matching, adopted = [], []
+    else:
+        selected = product_indices or []
+        if not 1 <= len(selected) <= 7 or len(set(selected)) != len(selected):
+            raise DshError("Choose 1-7 distinct --product-index values")
+        if any(type(index) is not int or index < 1 or index > len(state.get("images", [])) for index in selected):
+            raise DshError("A selected product index is outside this run's input images")
+        # The first index is the on-screen color; every other customer product image still ships as a
+        # structure/fixing reference so the model can see parts the chosen color photo does not show.
+        selected = [*selected, *(index for index in range(1, len(state["images"]) + 1) if index not in selected)]
+        writer_step = state["steps"]["step2"]
         writer = {}
-    product_step = state.get("steps", {}).get("step1", {})
-    product = None
-    if product_step.get("result"):
-        try:
-            product = read_json(run_dir / product_step["result"])
-        except (DshError, OSError, ValueError):
-            product = None
-    # Fall back only to identities explicitly selected by the customer; never invent media.
-    base = writer.setdefault("本片创作基础", {})
-    if not isinstance(base, dict):
-        base = writer["本片创作基础"] = {}
-    host_id = source.get("客户指定主播")
-    outfit_id = source.get("客户指定主播基础穿搭")
-    scene_id = source.get("场地名字")
-    if "主播" not in base and host_id:
-        base["主播"] = {"是否启用": "是", "编号": host_id}
-    if "基础穿搭" not in base and outfit_id:
-        base["基础穿搭"] = {"是否启用": "是", "编号": outfit_id, "归属主播编号": host_id}
-    if "场地" not in base and scene_id:
-        base["场地"] = {"编号": scene_id}
-    if "本片展示搭配" not in writer:
-        writer["本片展示搭配"] = []
-    matching, adopted = matching_for_video(run_dir, state, writer, matching_assets_file)
+        if writer_step.get("result"):
+            try:
+                writer = read_json(run_dir / writer_step["result"])
+            except (DshError, OSError, ValueError):
+                writer = {}
+        if not isinstance(writer, dict):
+            writer = {}
+        # Fall back only to identities explicitly selected by the customer; never invent media.
+        base = writer.setdefault("本片创作基础", {})
+        if not isinstance(base, dict):
+            base = writer["本片创作基础"] = {}
+        host_id = source.get("客户指定主播")
+        outfit_id = source.get("客户指定主播基础穿搭")
+        scene_id = source.get("场地名字")
+        if "主播" not in base and host_id:
+            base["主播"] = {"是否启用": "是", "编号": host_id}
+        if "基础穿搭" not in base and outfit_id:
+            base["基础穿搭"] = {"是否启用": "是", "编号": outfit_id, "归属主播编号": host_id}
+        if "场地" not in base and scene_id:
+            base["场地"] = {"编号": scene_id}
+        if "本片展示搭配" not in writer:
+            writer["本片展示搭配"] = []
+        matching, adopted = matching_for_video(run_dir, state, writer, matching_assets_file)
     local_manifests = {
         "ecommerce-hosts": read_json(root / ".agents" / "skills" / "ecommerce-hosts" / "assets.json"),
         "ecommerce-locations": read_json(root / ".agents" / "skills" / "ecommerce-locations" / "assets.json")
@@ -662,8 +851,8 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
                                                face_masking=state.get("face_masking", False),
                                                allow_empty=enhance)
     image_count = sum(x["role"] == "reference_image" for x in selected_assets) + len(selected) + len(matching)
-    if image_count > (30 if is_yy else 9):
-        raise DshError(f"Selected references exceed {30 if is_yy else 9} images")
+    if image_count > profile.max_images:
+        raise DshError(f"Selected references exceed {profile.max_images} images for {profile.name}")
     if not is_yy and matching and health.get("matchingReferences") is not True:
         raise DshError("DSH plugin lacks matching reference support; install the current plugin and restart the existing Web instance")
     if not settings["generate_audio"] and any(item["role"] == "reference_audio" for item in selected_assets):
@@ -677,13 +866,13 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
     matching_details = policy.get("matching_detail") == "full"
     prompt, references = render_user_prompt(
         template, selected_assets, product_ids, matching, host_kind=host_kind,
-        matching_details=matching_details, profile=profile, require_room=not enhance)
+        matching_details=matching_details, profile=profile, require_room=not enhance, pool=pool)
     director = _director(run_dir, state)
     product_versions = checked_product_files(run_dir, state, require_effective=True)
     if is_yy:
-        _prepare_yy_attempt(root, run_dir, state, config, profile, selected_assets,
+        _prepare_yy_attempt(root, run_dir, state, profile, selected_assets,
                             product_versions, selected, matching, prompt, director, settings, save_state, reselect,
-                            model_id=model_id)
+                            model_id=model_id, preferred_model=preferred_model)
         return
     if previous and previous.get("status") in {"prepared", "preparation-unknown"}:
         if health.get("preparationReselection") is not True:

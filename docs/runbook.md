@@ -16,6 +16,8 @@ python3 -B scripts/run_pipeline.py doctor
 
 `cases/<name>/case.json` 指向 `input.json` 和商品图，可选 `matching_images`。Anchor 必填时长、清晰度、画幅、语音语言；音频和主播出镜由脚本固定为“是”，其余设置补默认值，规则见 [架构](architecture.md#制作参数规则)。初始化后输入和图片会快照进新的 run，后续修改原 case 不改变已创建任务。
 
+仓库里的 `cases/*` 现在是 v2 形态：只有 `input` 和 `images`，搭配图也在 `images/` 里，`input.json` 不带 `补充文件`、`编剧名字`、`剧情构想数量`。用 v1 链路跑这些 case 时，v1 会把 `images/` 里的搭配图当商品图，需要另建带 `matching/` 的 case。`客户指定主播`、`客户指定主播基础穿搭`、`场地名字` 留空时回落到默认 Z001／C002／P002；`商品详情` 留空时 step0/step1 收不到该字段，只靠图片和创作要求。
+
 ```sh
 python3 -B scripts/run_pipeline.py init --case cases/cushion-1/case.json
 # Lean：在上条命令添加 --prompt-set anchor/lean/v20261201
@@ -30,6 +32,32 @@ python3 -B scripts/run_pipeline.py collect <run_id> step_final
 ```
 
 CLI 默认使用 `anchor/vip/v20261201`；运行 Lean 时在 init 加 `--prompt-set anchor/lean/v20261201`。每条 `run` 只执行一个阶段，step2 后自动进行一次 step3 审修，step4 没有独立审修。运行中断或等待超时，用 `collect <run_id> <stage>` 查询同一会话；不要重新提交。`prepare` 会检查有效商品图、已采用搭配图、主播／场地／音色（如适用）、提示词长度及模型素材上限，但不创建付费任务。模型和参考图选择变更后要重新准备；已提交的任务不得重选。
+
+### Lean v2（`anchor/lean/v20261206`）
+
+```sh
+python3 -B scripts/run_pipeline.py init --case cases/cushion-1/case.json --prompt-set anchor/lean/v20261206
+python3 -B scripts/run_pipeline.py run <run_id> step0
+python3 -B scripts/run_pipeline.py run <run_id> step1
+python3 -B scripts/run_pipeline.py run <run_id> step2
+python3 -B scripts/run_pipeline.py run <run_id> step4
+python3 -B scripts/run_pipeline.py prepare <run_id> step_final
+python3 -B scripts/run_pipeline.py run <run_id> step_final
+python3 -B scripts/run_pipeline.py collect <run_id> step_final
+# 重做：客户看完视频后写反馈，可重复多轮
+python3 -B scripts/run_pipeline.py run <run_id> step5 --feedback "第二镜动作太快，结果没看清"
+python3 -B scripts/run_pipeline.py prepare <run_id> step_final
+python3 -B scripts/run_pipeline.py run <run_id> step_final
+```
+
+与 v1 的差别：
+
+- `input.json` 必须有非空的 `商品名称`，否则 `init` 报错。
+- 图片是一个混合池，`case.json` 不写 `matching_images`（写了会被忽略并记入 `state.matching_images_ignored`）；`prepare` 不需要 `--product-index`，主参考由 step2 的 `本片设定.主参考图片序号` 决定。
+- `input.json` 可写 `视频模型id` 作为模型选择起点；`--model` 仍是权威值。
+- `init` 会在没有 YY 模型支持锁定设置时报错；`prepare` 按本次请求筛选能跑的模型并记录候选链。
+- 文本阶段可切到直连后端：`TEXT_BACKEND=direct`（`DIRECT_PROVIDER=google|ark`），此时人脸遮盖在本地完成。
+- v2 用 lean 家族的模型配置（`config/stage_models_lean.json` 或直连的 `_google`／`_ark` 变体），它们包含 step5；不要用 `config/stage_models.json` 跑 v2。
 
 ## 3. Enhance
 

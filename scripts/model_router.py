@@ -50,6 +50,8 @@ class Candidate:
     max_audios: int
     status: str
     billing: str = "per_video"
+    durations: tuple[int, ...] = ()
+    ratios: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -64,6 +66,8 @@ class Candidate:
             "max_audios": self.max_audios,
             "status": self.status,
             "billing": self.billing,
+            "durations": list(self.durations),
+            "ratios": list(self.ratios),
         }
 
 
@@ -85,6 +89,20 @@ def load_policy(path: Path = DEFAULT_POLICY_FILE) -> dict[str, Any]:
     return policy
 
 
+def _int_tuple(values: Any) -> tuple[int, ...]:
+    result = []
+    for item in values or ():
+        try:
+            result.append(int(item))
+        except (TypeError, ValueError):
+            continue
+    return tuple(result)
+
+
+def _str_tuple(values: Any) -> tuple[str, ...]:
+    return tuple(str(item) for item in (values or ()) if isinstance(item, (str, int, float)))
+
+
 def _candidate(family: str, row: dict[str, Any]) -> Candidate:
     return Candidate(
         model_id=str(row["id"]),
@@ -98,6 +116,8 @@ def _candidate(family: str, row: dict[str, Any]) -> Candidate:
         max_audios=int(row.get("max_audios") or 0),
         status=str(row.get("status") or ""),
         billing=str(row.get("billing") or "per_video"),
+        durations=_int_tuple(row.get("durations")),
+        ratios=_str_tuple(row.get("ratios")),
     )
 
 
@@ -119,72 +139,165 @@ def find_candidate(catalog: dict[str, Any], model_id: str) -> Candidate:
     return matches[0]
 
 
-def _eligible(item: Candidate, policy: dict[str, Any], min_prompt_chars: int) -> bool:
-    return (
-        item.status == "available"
-        and policy["price_min"] <= item.price_yuan <= policy["price_max"]
-        and item.max_prompt_chars >= min_prompt_chars
-        and item.max_images >= policy.get("min_images", 1)
-        and item.max_videos >= policy.get("min_videos", 1)
-        and item.max_audios >= policy.get("min_audios", 1)
-    )
+def policy_reasons(item: Candidate, policy: dict[str, Any], min_prompt_chars: int) -> list[str]:
+    """Why the commercial policy excludes this candidate; empty means allowed."""
+    reasons = []
+    if item.status != "available":
+        reasons.append("status " + (item.status or "unknown"))
+    if not policy["price_min"] <= item.price_yuan <= policy["price_max"]:
+        reasons.append(f"price {item.price_yuan:g} outside {policy['price_min']:g}-{policy['price_max']:g}")
+    if item.max_prompt_chars < min_prompt_chars:
+        reasons.append(f"prompt limit {item.max_prompt_chars} below policy {min_prompt_chars}")
+    for key, limit in (("images", item.max_images), ("videos", item.max_videos), ("audios", item.max_audios)):
+        floor = policy.get("min_" + key, 1)
+        if limit < floor:
+            reasons.append(f"{key} limit {limit} below policy {floor}")
+    return reasons
 
 
-def candidates(
+def request_reasons(item: Candidate, request: dict[str, Any]) -> list[str]:
+    """Why this candidate cannot run this specific request; empty means it can.
+
+    A model with no declared durations/ratios is treated as unusable for a
+    request that needs them, so an incomplete catalog entry can never be
+    selected by accident.
+    """
+    reasons = []
+    duration = request.get("duration")
+    if duration is not None and (not item.durations or duration not in item.durations):
+        reasons.append(f"duration {duration} unsupported")
+    ratio = request.get("ratio")
+    if ratio is not None and (not item.ratios or ratio not in item.ratios):
+        reasons.append(f"ratio {ratio} unsupported")
+    resolution = request.get("resolution")
+    if resolution and item.resolution != resolution:
+        reasons.append(f"resolution fixed to {item.resolution}")
+    prompt_chars = request.get("prompt_chars")
+    if prompt_chars is not None and prompt_chars > item.max_prompt_chars:
+        reasons.append(f"prompt {prompt_chars} over limit {item.max_prompt_chars}")
+    for key, limit in (("images", item.max_images), ("videos", item.max_videos), ("audios", item.max_audios)):
+        count = request.get(key)
+        if count is not None and count > limit:
+            reasons.append(f"{key} {count} over limit {limit}")
+    return reasons
+
+
+def rejection_reasons(item: Candidate, policy: dict[str, Any], min_prompt_chars: int,
+                      request: dict[str, Any] | None = None) -> list[str]:
+    reasons = policy_reasons(item, policy, min_prompt_chars)
+    if request:
+        reasons += request_reasons(item, request)
+    return reasons
+
+
+def _eligible(item: Candidate, policy: dict[str, Any], min_prompt_chars: int,
+              request: dict[str, Any] | None = None) -> bool:
+    return not rejection_reasons(item, policy, min_prompt_chars, request)
+
+
+def plan(
     catalog: dict[str, Any],
     policy: dict[str, Any] | None = None,
     explicit_model: str | None = None,
-) -> list[Candidate]:
-    """Return the ordered attempts for a request.
+    preferred_model: str | None = None,
+    request: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Ordered candidates for one request, plus why every other entry was dropped.
 
-    An explicit model id is authoritative and is the only candidate.  Without
-    one, the primary family is tried cheapest-first, then the configured
-    fallback families in order.
+    ``explicit_model`` is authoritative: it is the only candidate and an
+    unusable one is an error.  ``preferred_model`` is a starting point: it is
+    tried first when it can run the request and is skipped with a recorded
+    reason otherwise.  Without either, the primary family is tried
+    cheapest-first, then the configured fallback families in order.
     """
     policy = policy or load_policy()
+    primary = policy["primary_family"]
+    primary_min = int(policy["primary_min_prompt_chars"])
+    fallback_min = int(policy["fallback_min_prompt_chars"])
+
     if explicit_model:
         item = find_candidate(catalog, explicit_model)
-        if item.status != "available":
-            raise RouterError(f"{explicit_model} is unavailable")
-        return [item]
+        reasons = ([] if item.status == "available" else ["status " + (item.status or "unknown")])
+        if request:
+            reasons += request_reasons(item, request)
+        if reasons:
+            raise RouterError(f"{explicit_model} cannot serve this request: " + "; ".join(reasons))
+        return {"candidates": [item], "rejected": [], "preferred": None, "explicit": True}
 
-    primary = policy["primary_family"]
     ordered: list[Candidate] = []
-    by_family = {
-        family: [item for item in all_candidates(catalog) if item.family == family]
-        for family in [primary, *policy.get("fallback_families", [])]
-    }
-    primary_rows = [item for item in by_family[primary]
-                    if _eligible(item, policy, int(policy["primary_min_prompt_chars"]))]
-    primary_rows.sort(key=lambda item: (item.price_yuan, item.model_id))
-    ordered.extend(primary_rows)
+    notes: dict[str, list[str]] = {}
+    preferred: dict[str, Any] | None = None
+    if preferred_model:
+        try:
+            item = find_candidate(catalog, preferred_model)
+        except RouterError as exc:
+            preferred = {"model_id": preferred_model, "accepted": False, "reasons": [str(exc)]}
+        else:
+            reasons = rejection_reasons(item, policy, primary_min, request)
+            preferred = {"model_id": item.model_id, "accepted": not reasons, "reasons": reasons}
+            if not reasons:
+                ordered.append(item)
 
-    for family in policy.get("fallback_families", []):
-        rows = [item for item in by_family.get(family, [])
-                if _eligible(item, policy, int(policy["fallback_min_prompt_chars"]))]
-        rows.sort(key=lambda item: (item.price_yuan, item.model_id))
-        # Each fallback family contributes only its cheapest eligible model.
-        # This keeps the 3-error budget aligned with the 3-family chain.
-        if rows:
-            ordered.append(rows[0])
+    families = [primary, *policy.get("fallback_families", [])]
+    for family in families:
+        minimum = primary_min if family == primary else fallback_min
+        rows = [(item, rejection_reasons(item, policy, minimum, request))
+                for item in all_candidates(catalog) if item.family == family]
+        eligible = sorted((item for item, reasons in rows if not reasons),
+                          key=lambda item: (item.price_yuan, item.model_id))
+        for item, reasons in rows:
+            notes[item.model_id] = reasons
+        if family == primary:
+            ordered.extend(eligible)
+        elif eligible:
+            # Each fallback family contributes only its cheapest eligible model.
+            # This keeps the 3-error budget aligned with the 3-family chain.
+            ordered.append(eligible[0])
+            for item in eligible[1:]:
+                notes[item.model_id] = ["fallback family keeps only its cheapest eligible model"]
 
-    # Preserve first occurrence only.
     unique: list[Candidate] = []
     seen: set[str] = set()
     for item in ordered:
         if item.model_id not in seen:
             unique.append(item)
             seen.add(item.model_id)
-    return unique
+    rejected = []
+    for item in all_candidates(catalog):
+        if item.model_id in seen:
+            continue
+        reasons = notes.get(item.model_id)
+        if reasons is None:
+            reasons = rejection_reasons(item, policy, fallback_min, request) or ["family is outside the policy chain"]
+        rejected.append({"model_id": item.model_id, "family": item.family, "reasons": reasons})
+    return {"candidates": unique, "rejected": rejected, "preferred": preferred, "explicit": False}
+
+
+def describe(result: dict[str, Any]) -> str:
+    """One line per rejected catalog entry, for error messages and run records."""
+    return "\n".join(f"{row['model_id']}: " + "; ".join(row["reasons"])
+                     for row in result.get("rejected", []) if row.get("reasons"))
+
+
+def candidates(
+    catalog: dict[str, Any],
+    policy: dict[str, Any] | None = None,
+    explicit_model: str | None = None,
+    preferred_model: str | None = None,
+    request: dict[str, Any] | None = None,
+) -> list[Candidate]:
+    """Ordered attempts for a request; see plan() for the selection rules."""
+    return plan(catalog, policy, explicit_model, preferred_model, request)["candidates"]
 
 
 def default_candidate(
-    catalog: dict[str, Any], policy: dict[str, Any] | None = None
+    catalog: dict[str, Any], policy: dict[str, Any] | None = None,
+    request: dict[str, Any] | None = None,
 ) -> Candidate:
     policy = policy or load_policy()
     rows = [item for item in all_candidates(catalog)
             if item.family == policy["primary_family"]
-            and _eligible(item, policy, int(policy["primary_min_prompt_chars"]))]
+            and _eligible(item, policy, int(policy["primary_min_prompt_chars"]), request)]
     if not rows:
         raise RouterError("No eligible default model in " + policy["primary_family"])
     rows.sort(key=lambda item: (item.price_yuan, item.model_id))
@@ -223,13 +336,6 @@ def record_error(
         return True
     state["generation_status"] = "queued"
     return False
-
-
-def clear_pause(state: dict[str, Any]) -> None:
-    state.pop("generation_paused", None)
-    state.pop("generation_status", None)
-    state.pop("model_error_count", None)
-    state.pop("model_errors", None)
 
 
 def write_error_log(path: Path, state: dict[str, Any]) -> None:

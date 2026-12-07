@@ -7,11 +7,14 @@
 | 链路 | 提示词目录 | 当前入口 | 文本阶段 |
 | --- | --- | --- | --- |
 | 主播基础版 | `prompts/anchor/lean/v20261201/` | `run_pipeline.py init --prompt-set anchor/lean/v20261201` | step0 → step1 → step2 → step3 一次审修 → step4 |
+| 主播基础版 v2 | `prompts/anchor/lean/v20261206/` | `run_pipeline.py init --prompt-set anchor/lean/v20261206` | 同上；重做时 `run <run_id> step5 --feedback "..."` 再重新 `prepare` |
 | 主播 VIP | `prompts/anchor/vip/v20261201/` | `run_pipeline.py` CLI 默认 | 同上，使用 VIP 编剧与导演 PE |
 | 简易模式 | `prompts/easy/v20261201/` | `easy_video.py` | 无文本阶段；用户视频提示词和商品／搭配图直送 YY |
 | AI 剧本增强 | `prompts/enhance/v20261201/` | `run_pipeline.py init --prompt-set enhance/v20261201` | step0/step1 复用 Anchor Lean PE，step2/step3/step4 使用增强 PE；step_final 不带主播、场地或音色 |
 
 `chain.json` 定义阶段、审修目标和可选的 PE 引用；新 run 会把链路快照到 `state.json`。旧名称 `lean_20261201`、`vip_20261201` 等可作为别名读取，新 run 存规范目录名。四套 PE 的当前文字是创作要求的来源，运行脚本只负责输入传递、状态、资产与视频请求。
+
+v2（`anchor/lean/v20261206`）只有一个混合图片池：所有图一起上传，不使用 `matching_images`，编号就是上传顺序。step1／step2 决定每张图的角色，step_final 按角色分组描述；`prepare` 不再需要 `--product-index`。详见 [v2 实现口径](docs/lean-minimal-v2.md#13-v20261206-的实现口径)。
 
 ## 运行主播或增强链路
 
@@ -30,6 +33,8 @@ python3 -B scripts/run_pipeline.py prepare <run_id> step_final --product-index 1
 python3 -B scripts/run_pipeline.py run <run_id> step_final
 python3 -B scripts/run_pipeline.py collect <run_id> step_final
 ```
+
+上面的示例用默认 VIP 链路；`cases/*` 现在是 v2 形态（混合图片池，没有 `matching_images`），跑 v1 需要另建带 `matching/` 的 case。v2 的命令见 [运行指南](docs/runbook.md#lean-v2anchorleanv20261206)。
 
 增强链路需提供顶层 `分镜剧本` 和仅含 `视频时长`、`清晰度`、`画幅` 的 `制作参数`，在 `init` 时指定 `--prompt-set enhance/v20261201`。共享的 step0 按 `创作模式` 区分主播与增强模式，增强模式只读取三项规格。各阶段不会自动启动下一阶段；`prepare` 只准备素材，`run ... step_final` 才提交付费生成。等待超时使用 `collect` 查询原任务。默认视频配置是 [video_stage.json](config/video_stage.json) 中的 YY；`yy_router.py` 可按 [policy.json](config/yy/policy.json) 执行自动回退。模型目录见 [YY 路线说明](docs/yy-video-route.md)。
 

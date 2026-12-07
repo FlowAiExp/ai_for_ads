@@ -4,6 +4,7 @@
 
 | 链路 | 入口 | 阶段与 PE | 视频素材 |
 | --- | --- | --- | --- |
+| Anchor Lean v2 | `run_pipeline.py init --prompt-set anchor/lean/v20261206` | `anchor/lean/v20261206` 的 step0、step1、step2、step3 审修、step4，重做加 step5 | 混合图片池（不读 `matching_images`）、主播／场地／音色；`prepare` 不需要 `--product-index` |
 | Anchor Lean | `run_pipeline.py init --prompt-set anchor/lean/v20261201` | `anchor/lean/v20261201` 的 step0、step1、step2、step3 审修、step4 | 商品图、已采用搭配图、按身份解析的主播／场地／音色及可选补图 |
 | Anchor VIP | `run_pipeline.py` CLI 默认 | 同样阶段，VIP PE | 同 Anchor Lean |
 | Easy | `easy_video.py` | 无 DSH 文本阶段；用户提示词原样直送 YY | 商品图、搭配图；不带主播或场地 |

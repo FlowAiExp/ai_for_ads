@@ -209,8 +209,17 @@ def _run(
     if not prompt:
         raise RouterRunError("Prepared request has no prompt")
     catalog = _catalog()
+    # Only models that can actually run this request enter the chain, so a
+    # locked resolution or an over-long prompt never falls back to a model
+    # that would silently change it.
+    source = prepared.get("request", {})
+    request = {"duration": source.get("duration"), "ratio": source.get("ratio"),
+               "resolution": source.get("resolution"), "prompt_chars": len(prompt),
+               "images": len(source.get("images") or []), "videos": len(source.get("videos") or []),
+               "audios": len(source.get("audios") or [])}
     try:
-        plan = model_router.candidates(catalog, explicit_model=explicit_model)
+        plan = model_router.candidates(catalog, explicit_model=explicit_model,
+                                       preferred_model=step.get("preferred_model"), request=request)
     except model_router.RouterError as exc:
         raise RouterRunError(str(exc)) from exc
     if not plan:

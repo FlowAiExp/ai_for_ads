@@ -1,6 +1,6 @@
 # 项目文件与调用链盘点
 
-本文按“保留 / 可合并 / 可删除 / 数据问题”梳理当前仓库。当前有 Anchor Lean、Anchor VIP、Easy、Enhance 四条链路；网页仍是未接后端的设计稿。默认 step_final 已切到 YY，具体 variant 由 `config/yy/policy.json` 和当前模型目录选择。
+本文按“保留 / 可合并 / 可删除 / 数据问题”梳理当前仓库。当前有 Anchor Lean v1、Anchor Lean v2（`anchor/lean/v20261206`，混合图片池，不读 `matching_images`）、Anchor VIP、Easy、Enhance 五条链路；网页仍是未接后端的设计稿。默认 step_final 已切到 YY，具体 variant 由 `config/yy/policy.json` 和当前模型目录选择。
 
 ## 0. 契约入口
 
@@ -57,9 +57,11 @@ run_pipeline init
 | `config/video_stage.json` | step_final 默认 route：当前 `yy` / `seedance-2.5` / `yy-v-z02g` | 保留 |
 | `config/video_profiles.json` | DSH/YY 的 profile | 保留 |
 | `config/stage_models.json` | VIP 各阶段文本模型 | 保留 |
-| `config/stage_models_lean.json` | Lean 各阶段文本模型；step0～step4 与 VIP 相同，审修关闭深度思考（off） | 保留；与 VIP 的 high 不同，不宜合并 |
+| `config/stage_models_lean.json` | Lean 各阶段文本模型（含 step5）；审修关闭深度思考（off） | 保留；与 VIP 的 high 不同，不宜合并 |
+| `config/stage_models_google.json`、`config/stage_models_lean_google.json` | 直连后端（`TEXT_BACKEND=direct`）按 provider 选的模型配置 | 保留；`DIRECT_PROVIDER=ark` 时回落到无后缀的同名文件 |
 | `prompts/*/chain.json` | 阶段链、审修目标、可选的跨目录 PE 映射及模式 | 保留；四套入口各有用途 |
 | `.gitignore` | 忽略 runs、本地依赖和 skill 媒体 | 保留 `converted-jpg/` 规则，归档本体已移到 `~/Desktop/converted-jpg/` |
+| `.env.example` | DSH、YY、TOS 以及可选的直连后端变量（`TEXT_BACKEND`、`DIRECT_PROVIDER`、`GEMINI_*`、`ARK_*`） | 保留 |
 
 ## 3. DSH 插件
 

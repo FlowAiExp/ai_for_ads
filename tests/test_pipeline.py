@@ -633,6 +633,8 @@ class PipelineTests(unittest.TestCase):
             (base / "config").mkdir()
             shutil.copyfile(project / "config/stage_models.json", base / "config/stage_models.json")
             shutil.copyfile(project / "config/video_stage.json", base / "config/video_stage.json")
+            (base / "config/yy").mkdir()
+            shutil.copyfile(project / "config/yy/models.json", base / "config/yy/models.json")
             case = base / "cases/example"
             case.mkdir(parents=True)
             save_json(case / "input.json", {"制作参数": {"视频时长": 15, "画幅": "9:16", "清晰度": "720p", "是否生成音频": "是", "主播是否穿戴": "是", "语音语言": "英文", "主播是否口播": "是", "画风": "真人感", "全片听感": "现场听感"}, "创作要求": "", "商品详情": "", "补充文件": []})

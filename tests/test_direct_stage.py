@@ -107,7 +107,7 @@ class SkillContextTests(unittest.TestCase):
         }
 
     def test_step2_injects_host_outfit_location_and_writer_skill(self):
-        text = direct_stage._skill_context(ROOT, self.state(), "step2")
+        text = direct_stage._skill_context(self.state(), "step2")
         self.assertIn("主播档案（Z001）", text)
         self.assertIn("主播基础穿搭档案（Z001/C002）", text)
         self.assertIn("拍摄场地档案（P001）", text)
@@ -115,7 +115,7 @@ class SkillContextTests(unittest.TestCase):
         self.assertIn("已预加载的 Skill 与档案正文", text)
 
     def test_step4_injects_director_skill_methods_and_example(self):
-        text = direct_stage._skill_context(ROOT, self.state(), "step4")
+        text = direct_stage._skill_context(self.state(), "step4")
         self.assertIn("导演 Skill", text)
         self.assertIn("director-methods.md", text)
         self.assertIn("director-examples.md", text)
@@ -128,12 +128,12 @@ class SkillContextTests(unittest.TestCase):
         state = self.state()
         state["prompt_set"] = "anchor/enhance/v20261201"
         state["stage_chain"] = {"mode": "enhance"}
-        text = direct_stage._skill_context(ROOT, state, "step2")
+        text = direct_stage._skill_context(state, "step2")
         self.assertNotIn("主播档案", text)
         self.assertIn("编剧 Skill", text)
 
     def test_step0_has_no_skill_context(self):
-        self.assertEqual(direct_stage._skill_context(ROOT, self.state(), "step0"), "")
+        self.assertEqual(direct_stage._skill_context(self.state(), "step0"), "")
 
     def test_user_text_puts_skill_context_before_payload(self):
         text = direct_stage._compose_user_text({"a": 1}, "### 档案\n正文", "step2")
@@ -301,6 +301,90 @@ class NoNestedLockTests(unittest.TestCase):
         source = (ROOT / "scripts/direct_stage.py").read_text(encoding="utf-8")
         self.assertNotIn("file_lock", source)
         self.assertNotIn('run_dir / ".lock"', source)
+
+
+class DirectFaceMaskTests(unittest.TestCase):
+    """The direct backend masks faces locally instead of calling the DSH plugin."""
+
+    def make_run(self, folder):
+        import io
+
+        from PIL import Image
+
+        run = Path(folder) / "run"
+        (run / "inputs").mkdir(parents=True)
+        buffer = io.BytesIO()
+        Image.new("RGB", (200, 200), (200, 200, 200)).save(buffer, format="JPEG")
+        (run / "inputs/01.jpg").write_bytes(buffer.getvalue())
+        attempt = run / "attempts/step0-x"
+        attempt.mkdir(parents=True)
+        return run, attempt
+
+    def test_step0_masks_faces_and_keeps_run_checks_valid(self):
+        from PIL import Image
+
+        from input_stage import checked_product_files
+
+        with tempfile.TemporaryDirectory() as folder:
+            run, attempt = self.make_run(folder)
+            state = {"run_id": "ads-" + "a" * 16, "images": ["inputs/01.jpg"], "face_masking": True}
+            issues = direct_stage._materialize_images_local(
+                run, state, attempt, {"images": [{"index": 1, "faces": [[100, 100, 400, 400]]}]})
+            self.assertEqual(issues, [])
+            record = state["effective_product_images"][0]
+            self.assertTrue(record["changed"])
+            self.assertEqual(state["effective_images"], [record["effective"]])
+            with Image.open(run / record["effective"]) as masked:
+                pixels = masked.convert("RGB")
+                self.assertEqual(pixels.getpixel((50, 50)), (32, 32, 32))
+                self.assertEqual(pixels.getpixel((150, 150)), (200, 200, 200))
+            checked_product_files(run, state, require_effective=True)
+
+    def test_no_masking_without_the_flag_or_without_faces(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run, attempt = self.make_run(folder)
+            state = {"run_id": "ads-" + "a" * 16, "images": ["inputs/01.jpg"], "face_masking": False}
+            direct_stage._materialize_images_local(
+                run, state, attempt, {"images": [{"index": 1, "faces": [[100, 100, 400, 400]]}]})
+            self.assertEqual(state["effective_images"], ["inputs/01.jpg"])
+            state["face_masking"] = True
+            direct_stage._materialize_images_local(run, state, attempt, {"images": [{"index": 1, "faces": []}]})
+            self.assertEqual(state["effective_images"], ["inputs/01.jpg"])
+
+
+class DirectV2InitTests(unittest.TestCase):
+    def test_v2_init_requires_a_product_name(self):
+        self.assertEqual(run_pipeline.require_product_name({"商品名称": " 椅子坐垫 "}), "椅子坐垫")
+        for value in ({}, {"商品名称": ""}, {"商品名称": "  "}, {"商品名称": 3}):
+            with self.subTest(value=value), self.assertRaises(DshError):
+                run_pipeline.require_product_name(value)
+
+    def test_v2_init_ignores_separate_matching_images(self):
+        import contextlib
+        import io
+
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            case = base / "case"
+            (case / "images").mkdir(parents=True)
+            (case / "matching").mkdir()
+            shutil.copyfile(ROOT / "cases/cushion-1/images/商品图1.jpg", case / "images/p1.jpg")
+            shutil.copyfile(ROOT / "cases/cushion-1/images/搭配图1.jpg", case / "matching/m1.jpg")
+            shutil.copyfile(ROOT / "cases/cushion-1/input.json", case / "input.json")
+            (case / "case.json").write_text(json.dumps({
+                "input": "input.json", "images": ["images/p1.jpg"],
+                "matching_images": [{"id": "matching-01", "file": "matching/m1.jpg"}]}), encoding="utf-8")
+            runs = base / "runs"
+            env = {"TEXT_BACKEND": "direct", "DIRECT_PROVIDER": "google", "RUNS_DIR": str(runs),
+                   "ASSETS_CACHE_DIR": str(base / "cache")}
+            with patch.dict(os.environ, env), contextlib.redirect_stdout(io.StringIO()):
+                run_pipeline.main(["init", "--case", str(case / "case.json"),
+                                   "--prompt-set", "anchor/lean/v20261206"])
+            state = json.loads((next(runs.iterdir()) / "state.json").read_text(encoding="utf-8"))
+            self.assertEqual(state["stage_chain"]["spec"], "v2")
+            self.assertEqual(len(state["images"]), 1)
+            self.assertNotIn("matching_images", state)
+            self.assertEqual(state["matching_images_ignored"], ["matching-01"])
 
 
 if __name__ == "__main__":

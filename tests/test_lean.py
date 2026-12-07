@@ -231,19 +231,21 @@ class LeanContractTests(unittest.TestCase):
 
     def test_v2_interface_payloads(self):
         import run_pipeline as pipeline
-        original = {"商品详情": "连体坐垫", "创作要求": "演示安装", "搭配要求": "搭配木椅",
-                    "制作参数": dict(PRODUCTION)}
+        original = {"商品名称": "连体坐垫", "商品详情": "连体坐垫", "创作要求": "演示安装",
+                    "搭配要求": "搭配木椅", "制作参数": dict(PRODUCTION)}
         brief = {"客户要求": [{"内容": "演示安装", "类型": "要求", "原文": "演示安装", "来源": "创作要求"}],
                  "搭配要求": [{"内容": "搭配木椅", "来源": "搭配要求"}],
                  "商品事实": [{"内容": "连体坐垫", "原文": "连体坐垫", "来源": "商品详情"}],
                  "图片清单": [{"index": 1, "可见内容": "垫子", "颜色": "深灰", "暂定角色": "商品主体", "置信度": "高"}]}
         product = {"商品": {"名称": "连体坐垫"}, "图片角色": {"搭配参考": [{"对象": "木椅", "图片序号": [2]}]}}
         step0 = pipeline.stage_input("step0", original, {}, spec="v2")
-        self.assertEqual(set(step0), {"商品详情", "创作要求", "搭配要求", "是否人脸遮盖"})
+        self.assertEqual(set(step0), {"商品名称", "商品详情", "创作要求", "搭配要求", "是否人脸遮盖"})
+        self.assertEqual(step0["商品名称"], "连体坐垫")
         self.assertEqual(step0["是否人脸遮盖"], "否")
         step1 = pipeline.stage_input("step1", original, {"step0": brief}, spec="v2")
         self.assertEqual(step1["客户要求"], brief["客户要求"])
         self.assertEqual(step1["搭配要求"], brief["搭配要求"])
+        self.assertEqual(step1["商品名称"], "连体坐垫")
         step2 = pipeline.stage_input("step2", original, {"step0": brief, "step1": product}, spec="v2")
         self.assertEqual(step2["商品事实"], product["商品"])
         self.assertEqual(step2["图片角色"], product["图片角色"])
@@ -309,6 +311,225 @@ class LeanContractTests(unittest.TestCase):
             self.assertIn("本片用法", request["userPrompt"])
             self.assertIn("本片用法：与目标商品组合展示", request["matching"][0]["说明"])
             self.assertIn("### 镜头01", request["director"])
+
+
+class V2ChainTests(unittest.TestCase):
+    """anchor/lean/v20261206: one mixed pool, grouped references, findings without gates."""
+
+    def context(self):
+        return {"images": 3,
+                "production": {"视频时长": 10, "清晰度": "480p", "画幅": "9:16", "语音语言": "英文"},
+                "product_name": "连体椅子坐垫",
+                "rules": "anchor-four-v1",
+                "step1": {"图片角色": {"商品参考图": [1, 2],
+                                     "搭配参考": [{"对象": "木椅", "用途": "承托商品", "图片序号": [2]}],
+                                     "其他": [3]}}}
+
+    def writer(self):
+        return {"制作参数调整": {},
+                "本片设定": {"主参考图片序号": [1], "参考图说明": [],
+                          "配时预算": {"准备步骤镜号": [], "完整流程依据": "",
+                                     "客户结果窗口": [{"要求": "看清结果", "镜号": 2,
+                                                       "开始秒": 5, "结束秒": 9}]}},
+                "本片展示搭配": [{"对象": "木椅", "选择来源": "客户指定", "外观": "原木色",
+                               "使用关系": "承托商品", "初始状态": "已就位", "变化安排": "不变",
+                               "参考素材": [2], "保持要求": ["全片同一把椅子"]}],
+                "镜头": [{"镜号": 1, "开始秒": 0, "结束秒": 4, "作用": "看全貌",
+                        "画面": "商品在椅子上", "口播": [], "其他声画": "", "拍摄": "中景", "接续": "保持"},
+                       {"镜号": 2, "开始秒": 4, "结束秒": 10, "作用": "看结果",
+                        "画面": "商品保持", "口播": [], "其他声画": "", "拍摄": "近景", "接续": "片尾"}],
+                "创作资产补充建议": []}
+
+    def test_v2_payloads_carry_only_declared_fields(self):
+        import run_pipeline as pipeline
+        original = {"商品名称": "连体坐垫", "商品详情": "连体坐垫", "创作要求": "演示安装",
+                    "搭配要求": "搭配木椅", "重做反馈": "第二镜太快", "编剧名字": "x",
+                    "剧情构想数量": 3, "补充素材生图提示词": "是", "制作参数": dict(PRODUCTION)}
+        brief = {"客户要求": [], "搭配要求": [], "商品事实": [], "图片清单": []}
+        product = {"商品": {"名称": "连体坐垫"}, "图片角色": {"商品参考图": [1], "搭配参考": [], "其他": []}}
+        step0 = pipeline.stage_input("step0", original, {}, spec="v2", matching_refs=[{"素材编号": "matching-01"}])
+        self.assertEqual(set(step0), {"商品名称", "商品详情", "创作要求", "搭配要求", "是否人脸遮盖"})
+        step1 = pipeline.stage_input("step1", original, {"step0": brief}, spec="v2")
+        self.assertEqual(step1["商品名称"], "连体坐垫")
+        step2 = pipeline.stage_input("step2", original, {"step0": brief, "step1": product}, spec="v2")
+        self.assertEqual(set(step2), {"客户要求", "搭配要求", "商品事实", "图片角色", "主播", "主播基础穿搭",
+                                      "拍摄场地", "主播 skill", "场地 skill", "编剧 skill", "制作参数"})
+        step4 = pipeline.stage_input("step4", original,
+                                     {"step0": brief, "step1": product, "step2": {"本片设定": {}},
+                                      "有效制作参数": dict(PRODUCTION)}, spec="v2")
+        self.assertEqual(set(step4), {"编剧稿", "商品事实", "制作参数", "导演 skill"})
+
+    def test_review_draft_without_adjustments_keeps_the_adopted_ones(self):
+        import run_pipeline as pipeline
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            (run / "attempts/step2-x").mkdir(parents=True)
+            save_json(run / "input.json", {"制作参数": dict(PRODUCTION)})
+            state = {"run_id": "ads-00000000000000aa", "stage_chain": {"spec": "v2", "mode": "anchor"},
+                     "production_rules": "anchor-four-v1", "video_settings": video_settings(PRODUCTION),
+                     "steps": {"step2": {"status": "completed", "attempt": "attempts/step2-x"}}}
+            draft = dict(self.writer(), 制作参数调整={"口播量": "适中"})
+            pipeline.adopt_text(run, state, "step2", json.dumps(draft, ensure_ascii=False))
+            self.assertEqual(read_json(run / state["steps"]["step2"]["effective_production"])["口播量"], "适中")
+            revised = {key: value for key, value in self.writer().items() if key != "制作参数调整"}
+            pipeline.adopt_text(run, state, "step2", json.dumps(revised, ensure_ascii=False))
+            self.assertEqual(read_json(run / state["steps"]["step2"]["effective_production"])["口播量"], "适中")
+            self.assertEqual(pipeline.ensure_effective_production(run, state)["口播量"], "适中")
+
+    def test_v2_findings_are_reported_without_blocking(self):
+        from lean_contracts import lean_v2_issues
+        self.assertEqual(lean_v2_issues("step2", self.writer(), self.context()), [])
+        broken = self.writer()
+        broken["本片设定"]["主参考图片序号"] = [3]
+        broken["本片展示搭配"][0]["参考素材"] = [9]
+        broken["镜头"][1]["开始秒"] = 5
+        issues = lean_v2_issues("step2", broken, self.context())
+        self.assertTrue(any("主参考图片序号 3" in issue for issue in issues))
+        self.assertTrue(any("无效图片序号 9" in issue for issue in issues))
+        self.assertTrue(any("不连续" in issue for issue in issues))
+        locked = self.writer()
+        locked["制作参数调整"] = {"清晰度": "720p"}
+        self.assertTrue(any("制作参数调整未通过校验" in issue
+                            for issue in lean_v2_issues("step2", locked, self.context())))
+        step0 = {"商品名称": "改写过的名字", "images": [{"index": 1, "faces": []}, {"index": 2, "faces": []},
+                                            {"index": 3, "faces": []}],
+                 "客户要求": [], "商品事实": [], "卖点与声明": [], "操作流程": [],
+                 "图片清单": [], "搭配要求": [], "疑点": []}
+        self.assertTrue(any("商品名称 与客户输入不一致" in issue
+                            for issue in lean_v2_issues("step0", step0, self.context())))
+        step1 = {"商品": {"名称": ""}, "图片角色": {}, "疑点": []}
+        self.assertTrue(any("商品.名称 为空" in issue for issue in lean_v2_issues("step1", step1, self.context())))
+
+    def test_step0_operation_flow_needs_sequence_and_source(self):
+        from lean_contracts import lean_v2_issues
+        context = {"images": 2, "production": {"视频时长": 10, "清晰度": "480p", "画幅": "9:16", "语音语言": "英文"},
+                   "product_name": "连体椅子坐垫", "rules": "anchor-four-v1"}
+        good = {"商品名称": "连体椅子坐垫",
+                "images": [{"index": 1, "faces": []}, {"index": 2, "faces": []}],
+                "客户要求": [{"内容": "演示安装", "类型": "要求", "原文": "演示安装", "来源": "创作要求"}],
+                "商品事实": [{"内容": "连体", "原文": "连体", "来源": "商品图:1"}],
+                "卖点与声明": [], "操作流程": [
+                    {"步骤序号": 1, "操作对象": "弹力带", "动作与路径": "从顶部套过", "操作位置": "靠背",
+                     "完成状态": "收紧", "原文": "套过靠背", "来源": "商品详情", "资料缺口": []}],
+                "图片清单": [
+                    {"index": 1, "可见内容": "坐垫", "颜色": "深灰", "文字": "", "文字置信度": "低",
+                     "暂定角色": "商品主体", "置信度": "高"},
+                    {"index": 2, "可见内容": "木椅", "颜色": "原木", "文字": "", "文字置信度": "低",
+                     "暂定角色": "搭配物", "置信度": "高"}],
+                "搭配要求": [{"内容": "木椅", "来源": "创作要求"}], "疑点": []}
+        self.assertEqual(lean_v2_issues("step0", good, context), [])
+        bad = json.loads(json.dumps(good))
+        bad["操作流程"][0]["步骤序号"] = 2
+        bad["操作流程"][0]["来源"] = "创作要求"
+        bad["商品事实"][0]["来源"] = "商品图:x"
+        bad["搭配要求"][0]["来源"] = "商品详情"
+        issues = lean_v2_issues("step0", bad, context)
+        self.assertTrue(any("步骤序号应为 1" in issue for issue in issues))
+        self.assertTrue(any("操作流程 第1项的来源无效" in issue for issue in issues))
+        self.assertTrue(any("商品事实 第1项的来源无效" in issue for issue in issues))
+        self.assertTrue(any("搭配要求 第1项的来源无效" in issue for issue in issues))
+
+    def test_pool_roles_and_grouped_prompt(self):
+        from video_stage import render_user_prompt, v2_pool_roles
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            for name in ("step0", "step1", "step2"):
+                (run / name).mkdir()
+            save_json(run / "step0/result.json", {"图片清单": [
+                {"index": 1, "可见内容": "深灰坐垫"}, {"index": 2, "可见内容": "坐垫在木椅上"},
+                {"index": 3, "可见内容": "一张促销海报"}]})
+            save_json(run / "step1/result.json", self.context()["step1"])
+            save_json(run / "step2/result.json", self.writer())
+            state = {"images": ["inputs/1.jpg", "inputs/2.jpg", "inputs/3.jpg"],
+                     "steps": {name: {"status": "completed", "result": f"{name}/result.json"}
+                               for name in ("step0", "step1", "step2")}}
+            pool, issues = v2_pool_roles(run, state)
+            self.assertEqual(issues, [])
+            self.assertEqual({row["index"]: row["roles"] for row in pool},
+                             {1: ["primary"], 2: ["supplement", "matching"], 3: ["other"]})
+            prompt, references = render_user_prompt(
+                "{参考素材清单}",
+                [{"assetId": "Z001-C002-original-image", "label": "host", "role": "reference_image"},
+                 {"assetId": "P002-room-image", "label": "room", "role": "reference_image"}],
+                [], pool=pool)
+            self.assertIn("@图片2 ：商品主参考", prompt)
+            self.assertIn("@图片3 ：商品补充参考", prompt)
+            self.assertIn("搭配说明里没有提到的模特、椅子、背景等物件", prompt)
+            self.assertIn("@图片3 ：参考对象：木椅", prompt)
+            self.assertIn("@图片4 ：其他参考图", prompt)
+            self.assertIn("一张促销海报", prompt)
+            self.assertNotIn("原始序号", prompt)
+            self.assertEqual([item["label"] for item in references], ["host", "pool", "pool", "pool", "room"])
+
+    def test_primary_image_that_is_also_matching_keeps_the_matching_object(self):
+        from video_stage import render_user_prompt
+        pool = [{"index": 1, "roles": ["primary", "matching"], "note": "参考对象：木椅。本片用法：承托商品。",
+                 "visible": "坐垫在木椅上", "usage": ""}]
+        prompt, _ = render_user_prompt(
+            "{参考素材清单}",
+            [{"assetId": "P002-room-image", "label": "room", "role": "reference_image"}],
+            [], pool=pool)
+        self.assertIn("商品主参考", prompt)
+        self.assertIn("不带入模特、背景、文字或尺寸，以及搭配说明里没有提到的物件", prompt)
+        self.assertNotIn("不带入模特、椅子、背景", prompt)
+        self.assertIn("参考对象：木椅", prompt)
+
+    def test_budget_findings_are_reported_without_blocking(self):
+        from lean_contracts import lean_v2_issues
+        writer = self.writer()
+        self.assertEqual(lean_v2_issues("step2", writer, self.context()), [])
+        broken = self.writer()
+        broken["本片设定"]["配时预算"] = {
+            "准备步骤镜号": [1, 9],
+            "完整流程依据": "",
+            "客户结果窗口": [{"要求": "看清结果", "镜号": 1, "开始秒": 1, "结束秒": 99}],
+        }
+        issues = lean_v2_issues("step2", broken, self.context())
+        self.assertTrue(any("无效镜号 9" in issue for issue in issues))
+        self.assertTrue(any("超过片长四分之一" in issue for issue in issues))
+        self.assertTrue(any("没有落在对应镜头内" in issue for issue in issues))
+        self.assertTrue(any("落在准备步骤镜头上" in issue for issue in issues))
+        missing = self.writer()
+        missing["本片设定"].pop("配时预算")
+        self.assertTrue(any("配时预算 不是对象" in issue
+                            for issue in lean_v2_issues("step2", missing, self.context())))
+
+    def test_findings_never_raise_on_malformed_replies(self):
+        from lean_contracts import lean_v2_issues
+        context = self.context()
+        broken = self.writer()
+        broken["镜头"][0]["口播"] = "不是数组"
+        broken["镜头"][1]["口播"] = [{"文本": 123, "开始秒": None, "结束秒": None}]
+        self.assertTrue(lean_v2_issues("step2", broken, context))
+        director = {"详细分镜剧本": "### 全片设定\n\nx\n\n### 镜头01｜0.00–10.00 秒｜y\n\n"
+                                   "- 画面：a\n- 台词：b\n- 拍摄：c\n",
+                    "创作资产补充建议": []}
+        writer = self.writer()
+        writer["镜头"][0]["口播"] = [{"文本": 5, "开始秒": None, "结束秒": "x"}]
+        self.assertTrue(lean_v2_issues("step4", director, dict(context, step2=writer)))
+        self.assertTrue(lean_v2_issues("step0", {"images": [1, 2], "图片清单": "x"}, context))
+        self.assertTrue(lean_v2_issues("step2", None, context))
+
+    def test_pool_roles_report_unusable_references(self):
+        from video_stage import v2_pool_roles
+        with tempfile.TemporaryDirectory() as folder:
+            run = Path(folder)
+            for name in ("step0", "step1", "step2"):
+                (run / name).mkdir()
+            save_json(run / "step0/result.json", {"图片清单": []})
+            save_json(run / "step1/result.json", self.context()["step1"])
+            writer = self.writer()
+            writer["本片设定"]["主参考图片序号"] = []
+            writer["本片展示搭配"][0]["参考素材"] = [3, "x"]
+            save_json(run / "step2/result.json", writer)
+            state = {"images": ["inputs/1.jpg", "inputs/2.jpg", "inputs/3.jpg"],
+                     "steps": {name: {"status": "completed", "result": f"{name}/result.json"}
+                               for name in ("step0", "step1", "step2")}}
+            pool, issues = v2_pool_roles(run, state)
+            self.assertTrue(any("主参考图片序号" in issue for issue in issues))
+            self.assertTrue(any("不在 step1 图片角色.搭配参考" in issue for issue in issues))
+            self.assertTrue(any("无效图片序号" in issue for issue in issues))
+            self.assertEqual(pool[0]["roles"], ["primary"])
 
 
 if __name__ == "__main__":

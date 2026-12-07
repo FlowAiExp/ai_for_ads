@@ -97,6 +97,59 @@ class ModelRouterTests(unittest.TestCase):
         item = model_router.find_candidate(self.catalog, "yy-v-n82b")
         self.assertEqual(model_router.resolution_for(item), "1080p")
 
+    def test_request_keeps_only_models_that_can_run_it(self):
+        result = model_router.plan(self.catalog, request={
+            "duration": 15, "ratio": "9:16", "resolution": "720p",
+            "prompt_chars": 5000, "images": 3, "audios": 1,
+        })
+        self.assertEqual([item.model_id for item in result["candidates"]], ["yy-v-z02g", "yy-v-l15t"])
+        rejected = {row["model_id"]: row["reasons"] for row in result["rejected"]}
+        self.assertTrue(any("resolution" in reason for reason in rejected["yy-v-n82b"]))
+        self.assertTrue(any("price" in reason for reason in rejected["yy-v-z01f"]))
+
+    def test_request_no_model_supports_reports_every_reason(self):
+        result = model_router.plan(self.catalog, request={"duration": 15, "ratio": "9:16", "resolution": "480p"})
+        self.assertEqual(result["candidates"], [])
+        self.assertTrue(result["rejected"])
+        self.assertTrue(all(any("resolution" in reason for reason in row["reasons"]) for row in result["rejected"]))
+        self.assertIn("resolution", model_router.describe(result))
+
+    def test_prompt_and_reference_counts_are_request_limits(self):
+        long_prompt = model_router.plan(self.catalog, request={
+            "duration": 15, "ratio": "9:16", "resolution": "720p", "prompt_chars": 30000})
+        self.assertEqual([item.model_id for item in long_prompt["candidates"]], ["yy-v-z02g"])
+        many_images = model_router.plan(self.catalog, request={
+            "duration": 15, "ratio": "9:16", "resolution": "720p", "images": 12})
+        self.assertEqual([item.model_id for item in many_images["candidates"]], ["yy-v-z02g"])
+
+    def test_preferred_model_leads_when_eligible_and_is_skipped_otherwise(self):
+        request = {"duration": 15, "ratio": "9:16", "resolution": "720p", "prompt_chars": 5000}
+        accepted = model_router.plan(self.catalog, preferred_model="yy-v-l15t", request=request)
+        self.assertEqual(accepted["candidates"][0].model_id, "yy-v-l15t")
+        self.assertTrue(accepted["preferred"]["accepted"])
+        self.assertIn("yy-v-z02g", [item.model_id for item in accepted["candidates"]])
+
+        skipped = model_router.plan(self.catalog, preferred_model="yy-v-n82b", request=request)
+        self.assertFalse(skipped["preferred"]["accepted"])
+        self.assertEqual(skipped["candidates"][0].model_id, "yy-v-z02g")
+
+        unknown = model_router.plan(self.catalog, preferred_model="not-a-model", request=request)
+        self.assertFalse(unknown["preferred"]["accepted"])
+        self.assertEqual(unknown["candidates"][0].model_id, "yy-v-z02g")
+
+    def test_explicit_model_must_be_able_to_serve_the_request(self):
+        with self.assertRaises(model_router.RouterError):
+            model_router.plan(self.catalog, explicit_model="yy-v-n82b",
+                              request={"duration": 15, "ratio": "9:16", "resolution": "720p"})
+        kept = model_router.plan(self.catalog, explicit_model="yy-v-n93c",
+                                 request={"duration": 15, "ratio": "9:16", "resolution": "720p"})
+        self.assertEqual([item.model_id for item in kept["candidates"]], ["yy-v-n93c"])
+
+    def test_default_candidate_honours_the_request(self):
+        self.assertEqual(model_router.default_candidate(self.catalog).model_id, "yy-v-z02g")
+        with self.assertRaises(model_router.RouterError):
+            model_router.default_candidate(self.catalog, request={"duration": 15, "ratio": "9:16", "resolution": "1080p"})
+
 
 class RouterRunnerTests(unittest.TestCase):
     def test_three_errors_pause_and_keep_ui_queued(self):

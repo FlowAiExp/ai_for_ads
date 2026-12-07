@@ -13,11 +13,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import uuid
 from pathlib import Path
 
 import run_pipeline as rp
 from direct_llm import DirectError, create_direct_client
+from input_stage import _valid_boxes
 from skill_loader import load_stage_skills
 
 SUPPORTED_STAGES = ("step0", "step1", "step2", "step4", "step5")
@@ -36,28 +38,78 @@ STEP5_CLOSING = (
 )
 
 
-def _materialize_images_local(run_dir: Path, state: dict, attempt: Path) -> None:
-    """Record which images later stages may read, without any upload step."""
+def _mask_faces(source: Path, target: Path, faces: list) -> None:
+    """Cover every face box with a solid block; the original pixels are never kept."""
+    from PIL import Image, ImageDraw, ImageOps
+
+    with Image.open(source) as opened:
+        image = ImageOps.exif_transpose(opened).convert("RGB")
+    width, height = image.size
+    draw = ImageDraw.Draw(image)
+    for left, top, right, bottom in faces:
+        box = [round(left / 1000 * width), round(top / 1000 * height),
+               round(right / 1000 * width), round(bottom / 1000 * height)]
+        if box[2] > box[0] and box[3] > box[1]:
+            draw.rectangle(box, fill=(32, 32, 32))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    image.save(target, format="PNG")
+
+
+def _materialize_images_local(run_dir: Path, state: dict, attempt: Path, value=None) -> list:
+    """Record which images later stages may read, masking faces locally when asked.
+
+    Mirrors the DSH path's manifest and effective-image mapping so the same
+    run checks apply; a masking failure keeps the original and becomes an issue.
+    """
     images = list(state.get("images") or [])
     matching = list(state.get("matching_images") or [])
-    manifest = {
-        "images": [
-            {"index": idx, "file": name, "sha256": hashlib.sha256((run_dir / name).read_bytes()).hexdigest()}
-            for idx, name in enumerate(images, 1)
-        ],
-        "matching_images": [
-            {"id": row["id"], "file": row["file"],
-             "sha256": hashlib.sha256((run_dir / row["file"]).read_bytes()).hexdigest()}
-            for row in matching
-        ],
-    }
-    rp.save_json(attempt / "image-manifest.json", manifest)
-    state["effective_images"] = images
-    state["effective_product_images"] = images
-    state["effective_matching_images"] = matching
+    mask_faces = bool(state.get("face_masking")) and os.environ.get("ADS_SKIP_FACE_MASK") != "1"
+    issues: list[str] = []
+    boxes = {"images": [{"index": index, "faces": []} for index in range(1, len(images) + 1)],
+             "matching_images": [{"id": row["id"], "faces": []} for row in matching]}
+    if mask_faces and isinstance(value, dict):
+        for row in value.get("images") or []:
+            if isinstance(row, dict) and type(row.get("index")) is int and 1 <= row["index"] <= len(images):
+                boxes["images"][row["index"] - 1]["faces"] = _valid_boxes(row.get("faces"))
+        by_id = {row["id"]: row for row in boxes["matching_images"]}
+        for row in value.get("matching_images") or []:
+            if isinstance(row, dict) and row.get("id") in by_id:
+                by_id[row["id"]]["faces"] = _valid_boxes(row.get("faces"))
+
+    def process(original: str, asset_id: str, faces: list) -> dict:
+        source = run_dir / original
+        original_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+        chosen = source
+        if mask_faces and faces:
+            target = attempt / "processed" / f"{asset_id}.png"
+            try:
+                _mask_faces(source, target, faces)
+                chosen = target
+            except (OSError, ValueError, KeyError) as exc:
+                issues.append(f"{asset_id} 未遮脸：" + str(exc))
+                chosen = source
+        relative = str(chosen.relative_to(run_dir))
+        chosen_hash = hashlib.sha256(chosen.read_bytes()).hexdigest()
+        return {"original": original, "effective": relative, "faces": faces,
+                "original_sha256": original_hash, "changed": chosen_hash != original_hash,
+                "sha256": chosen_hash}
+
+    records, matching_records = [], []
+    for row in boxes["images"]:
+        records.append({"index": row["index"],
+                        **process(images[row["index"] - 1], f"product-{row['index']:02d}", row["faces"])})
+    for row, original in zip(boxes["matching_images"], matching):
+        record = process(original["file"], row["id"], row["faces"])
+        matching_records.append({"id": row["id"], "说明": original["说明"], "file": record["effective"], **record})
+    rp.save_json(attempt / "image-manifest.json", {"images": records, "matching_images": matching_records})
+    state["effective_images"] = [record["effective"] for record in records]
+    state["effective_product_images"] = records
+    if matching:
+        state["effective_matching_images"] = matching_records
+    return issues
 
 
-def _skill_context(run_dir: Path, state: dict, stage: str) -> str:
+def _skill_context(state: dict, stage: str) -> str:
     """Profile text DSH would have read with tools, injected for direct calls."""
     if stage not in {"step2", "step4"}:
         return ""
@@ -82,21 +134,13 @@ def _compose_user_text(payload: dict, skill_context: str, stage: str) -> str:
     return "\n\n".join(parts)
 
 
-def _post_process(run_dir: Path, state: dict, stage: str, step: dict, value, text: str, attempt: Path) -> None:
+def _post_process(run_dir: Path, state: dict, stage: str, step: dict, value, attempt: Path) -> None:
     """Mirror the DSH path's per-stage side effects."""
     if stage == "step0":
-        _materialize_images_local(run_dir, state, attempt)
+        step["issues"] = list(dict.fromkeys([*step.get("issues", []),
+                                             *_materialize_images_local(run_dir, state, attempt, value)]))
     if stage == "step2":
-        original = rp.read_json(run_dir / "input.json")["制作参数"]
-        mode = rp.run_mode(state)
-        effective = rp.normalized_for_mode(original, mode, state.get("production_rules", "legacy-ten"))
-        if isinstance(value, dict) and isinstance(value.get("制作参数调整"), dict):
-            try:
-                effective = rp.effective_for_mode(
-                    original, value["制作参数调整"], mode, state.get("production_rules", "legacy-ten")
-                )
-            except (rp.DshError, KeyError, TypeError, ValueError) as exc:
-                step["issues"].append("制作参数调整未采用：" + str(exc))
+        effective = rp.resolve_effective_production(run_dir, state, step, value)
         rp.save_json(attempt / "effective-production.json", effective)
         step["effective_production"] = str((attempt / "effective-production.json").relative_to(run_dir))
     if stage in {"step4", "step5"} and isinstance(value, dict):
@@ -136,7 +180,7 @@ def run_direct_stage(run_dir: Path, state: dict, stage: str, save_json=rp.save_j
     selection = rp.model_for_stage(state, stage)
     payload = rp.build_stage_payload(run_dir, state, stage)
     prompt = rp.stage_prompt_file(state, stage).read_text(encoding="utf-8")
-    skill_context = _skill_context(run_dir, state, stage)
+    skill_context = _skill_context(state, stage)
 
     attempt = run_dir / "attempts" / (stage + "-direct-" + uuid.uuid4().hex[:10])
     attempt.mkdir(parents=True)
@@ -216,7 +260,7 @@ def run_direct_stage(run_dir: Path, state: dict, stage: str, save_json=rp.save_j
             if value.get("状态") == "不正常":
                 step["issues"].append("模型返回不正常状态；保留原稿供后续和日志核对")
         step["status"] = "completed"
-        _post_process(run_dir, state, stage, step, value, text, attempt)
+        _post_process(run_dir, state, stage, step, value, attempt)
         if stage == "step2" and rp.review_enabled(state, stage):
             save_json(run_dir / "state.json", state)
             run_direct_review(run_dir, state, stage, save_json)

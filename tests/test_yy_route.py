@@ -42,7 +42,6 @@ class YYRouteTests(unittest.TestCase):
             with mock.patch.object(yy_video, "_tos_for", return_value=None):
                 video_stage._prepare_yy_attempt(
                     root, run, state,
-                    {"provider": "yy", "model": "seedance-2.5", "yy_model": "yy-v-z02g"},
                     SimpleNamespace(name="seedance-2.5-yy", provider="yy"),
                     [{"skill": "ecommerce-locations", "assetId": "P001", "role": "reference_image", "label": "room"}],
                     [{"index": 1, "file": "inputs/p.png"}], [1],
@@ -83,6 +82,90 @@ class YYRouteTests(unittest.TestCase):
                 video_stage.collect_video(None, run, state, lambda path, value: saved.append((path, value)))
             self.assertEqual(state["steps"]["step_final"]["status"], "completed")
             self.assertEqual(state["steps"]["step_final"]["result"], "attempts/step_final-yy-test/yy/result.json")
+
+    def test_prepare_records_the_plan_and_honours_the_preferred_model(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "config/yy").mkdir(parents=True)
+            (root / "config/yy/models.json").write_bytes((ROOT / "config/yy/models.json").read_bytes())
+            run = root / "runs/ads-00000000000000ac"
+            for name in ("p.png", "m.png"):
+                (run / "inputs").mkdir(parents=True, exist_ok=True)
+                (run / "inputs" / name).write_bytes(png_bytes())
+            (root / ".agents/skills/ecommerce-hosts").mkdir(parents=True)
+            (root / ".agents/skills/ecommerce-hosts/assets.json").write_text('{"assets": {}}')
+            (root / ".agents/skills/ecommerce-locations").mkdir(parents=True)
+            (root / ".agents/skills/ecommerce-locations/assets.json").write_text(json.dumps({
+                "assets": {"P001": {"file": "room.png", "sha256": "x", "bytes": 1}}
+            }))
+            (root / ".agents/skills/ecommerce-locations/room.png").write_bytes(png_bytes())
+            state = {"run_id": run.name, "steps": {}}
+            with mock.patch.object(yy_video, "_tos_for", return_value=None):
+                video_stage._prepare_yy_attempt(
+                    root, run, state,
+                    SimpleNamespace(name="seedance-2.5-yy", provider="yy"),
+                    [{"skill": "ecommerce-locations", "assetId": "P001", "role": "reference_image", "label": "room"}],
+                    [{"index": 1, "file": "inputs/p.png"}], [1],
+                    [{"file": "inputs/m.png"}], "### 全片设定\n测试", "# 本次参考素材\n测试",
+                    {"duration": 15, "ratio": "9:16", "resolution": "720p"},
+                    lambda path, value: path.write_text(json.dumps(value)),
+                    False, None, "yy-v-l15t",
+                )
+            step = state["steps"]["step_final"]
+            self.assertEqual(step["model"], "yy-v-l15t")
+            self.assertEqual(step["model_source"], "preferred")
+            self.assertEqual(step["preferred_model"], "yy-v-l15t")
+            self.assertEqual([row["model_id"] for row in step["model_plan"]], ["yy-v-l15t", "yy-v-z02g"])
+            self.assertTrue(any(row["model_id"] == "yy-v-n82b" for row in step["model_rejected"]))
+
+    def test_prepare_rejects_settings_no_model_supports(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "config/yy").mkdir(parents=True)
+            (root / "config/yy/models.json").write_bytes((ROOT / "config/yy/models.json").read_bytes())
+            run = root / "runs/ads-00000000000000ad"
+            (run / "inputs").mkdir(parents=True)
+            (run / "inputs" / "p.png").write_bytes(png_bytes())
+            (root / ".agents/skills/ecommerce-hosts").mkdir(parents=True)
+            (root / ".agents/skills/ecommerce-hosts/assets.json").write_text('{"assets": {}}')
+            (root / ".agents/skills/ecommerce-locations").mkdir(parents=True)
+            (root / ".agents/skills/ecommerce-locations/assets.json").write_text(json.dumps({
+                "assets": {"P001": {"file": "room.png", "sha256": "x", "bytes": 1}}
+            }))
+            (root / ".agents/skills/ecommerce-locations/room.png").write_bytes(png_bytes())
+            state = {"run_id": run.name, "steps": {}}
+            with mock.patch.object(yy_video, "_tos_for", return_value=None), \
+                 self.assertRaises(video_stage.DshError) as caught:
+                video_stage._prepare_yy_attempt(
+                    root, run, state,
+                    SimpleNamespace(name="seedance-2.5-yy", provider="yy"),
+                    [{"skill": "ecommerce-locations", "assetId": "P001", "role": "reference_image", "label": "room"}],
+                    [{"index": 1, "file": "inputs/p.png"}], [1],
+                    [], "### 全片设定\n测试", "# 本次参考素材\n测试",
+                    {"duration": 15, "ratio": "9:16", "resolution": "480p"},
+                    lambda path, value: path.write_text(json.dumps(value)),
+                    False,
+                )
+            self.assertIn("480p", str(caught.exception))
+            self.assertNotIn("step_final", state["steps"])
+
+
+class InitModelCheckTests(unittest.TestCase):
+    def test_init_rejects_locked_settings_no_yy_model_supports(self):
+        import run_pipeline
+
+        run_pipeline.require_yy_model_for({"duration": 15, "ratio": "9:16", "resolution": "720p"})
+        with self.assertRaises(run_pipeline.DshError) as caught:
+            run_pipeline.require_yy_model_for({"duration": 15, "ratio": "9:16", "resolution": "480p"})
+        self.assertIn("480p", str(caught.exception))
+
+    def test_preferred_video_model_reads_the_customer_field(self):
+        import run_pipeline
+
+        self.assertIsNone(run_pipeline.preferred_video_model({}))
+        self.assertEqual(run_pipeline.preferred_video_model({"视频模型id": " yy-v-l15t "}), "yy-v-l15t")
+        with self.assertRaises(run_pipeline.DshError):
+            run_pipeline.preferred_video_model({"视频模型id": "  "})
 
 
 if __name__ == "__main__":
