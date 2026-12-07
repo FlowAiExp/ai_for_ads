@@ -1517,7 +1517,7 @@ def main(argv=None):
             return
         if stage == "step_final":
             if args.command == "collect":
-                collect_video(video_client(client), run_dir, state, save_json)
+                collect_video(video_client(client), run_dir, state, save_json, wait=args.wait)
             else:
                 ensure_effective_production(run_dir, state)
                 submit_video(video_client(client), run_dir, state, save_json)

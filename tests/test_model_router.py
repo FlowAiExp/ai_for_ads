@@ -102,7 +102,7 @@ class ModelRouterTests(unittest.TestCase):
             "duration": 15, "ratio": "9:16", "resolution": "720p",
             "prompt_chars": 5000, "images": 3, "audios": 1,
         })
-        self.assertEqual([item.model_id for item in result["candidates"]], ["yy-v-z02g", "yy-v-l15t"])
+        self.assertEqual([item.model_id for item in result["candidates"]], ["yy-v-z02g", "yy-v-s72d"])
         rejected = {row["model_id"]: row["reasons"] for row in result["rejected"]}
         self.assertTrue(any("resolution" in reason for reason in rejected["yy-v-n82b"]))
         self.assertTrue(any("price" in reason for reason in rejected["yy-v-z01f"]))
@@ -261,7 +261,7 @@ class RouterBodyTests(unittest.TestCase):
         yy_router._CATALOG_CACHE = self.catalog
 
     def test_body_uses_candidate_resolution_and_keeps_references(self):
-        candidate = model_router.find_candidate(self.catalog, "yy-v-n82b")
+        candidate = model_router.find_candidate(self.catalog, "yy-v-p51f")
         prepared = {"request": {
             "prompt": "hello",
             "duration": 5,
@@ -271,7 +271,7 @@ class RouterBodyTests(unittest.TestCase):
             "audios": ["https://example.com/a.wav"],
         }}
         body = yy_router._body_for(candidate, prepared, "hello")
-        self.assertEqual(body["model"], "yy-v-n82b")
+        self.assertEqual(body["model"], "yy-v-p51f")
         self.assertEqual(body["resolution"], "1080p")
         self.assertEqual(body["images"], ["https://example.com/a.jpg"])
         self.assertEqual(body["audios"], ["https://example.com/a.wav"])

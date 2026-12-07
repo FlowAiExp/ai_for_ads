@@ -72,11 +72,11 @@ class YYVideoTests(unittest.TestCase):
         self.live = resolve_model(self.config, "yy-v-z01f")
 
     def test_model_catalog_matches_provider_rules(self):
-        self.assertEqual(self.config["models"]["magi-2"]["variants"][0]["status"], "available")
-        self.assertEqual(self.magi.model_id, "yy-v-n82b")
+        self.assertEqual(self.magi.model_id, "yy-v-k1mg")
         self.assertEqual(self.magi.resolution, "1080p")
-        self.assertEqual(self.magi.max_prompt_chars, 20000)
+        self.assertEqual(self.magi.max_prompt_chars, 15000)
         self.assertEqual(self.magi.max_images, 10)
+        self.assertEqual(self.magi.durations, tuple(range(4, 13)))
         self.assertEqual(self.fast.model_id, "yy-v-n93c")
         self.assertEqual(self.fast.max_prompt_chars, 5000)
         self.assertEqual(self.fast.durations, tuple(range(4, 16)))
@@ -88,7 +88,7 @@ class YYVideoTests(unittest.TestCase):
         self.assertEqual(self.full.credits, 35)
         self.assertEqual(resolve_model(self.config, "yy-v-z07g").price_yuan, 9.4)
         self.assertEqual(resolve_model(self.config, "seedance-2.0").model_id, "yy-v-n93c")
-        self.assertEqual(resolve_model(self.config, "magi-2").model_id, "yy-v-n82b")
+        self.assertEqual(resolve_model(self.config, "magi-2").model_id, "yy-v-k1mg")
         j933 = next(v for v in self.config["models"]["seedance-2.0"]["variants"] if v["id"] == "yy-v-j933")
         self.assertEqual(j933["status"], "unavailable")
         self.assertEqual(self.default25.model_id, "yy-v-z02g")
@@ -113,13 +113,15 @@ class YYVideoTests(unittest.TestCase):
         self.assertEqual(len(body["prompt"]), 15000)
 
     def test_settings_enforce_model_duration_resolution_and_ratio(self):
-        self.assertEqual(self.magi.settings(15, "9:16")["resolution"], "1080p")
+        self.assertEqual(self.magi.settings(10, "9:16")["resolution"], "1080p")
         with self.assertRaises(YYError):
             self.magi.settings(3, "9:16")
         with self.assertRaises(YYError):
-            self.magi.settings(15, "2:1")
+            self.magi.settings(15, "9:16")
         with self.assertRaises(YYError):
-            self.magi.settings(15, "9:16", "720p")
+            self.magi.settings(10, "2:1")
+        with self.assertRaises(YYError):
+            self.magi.settings(10, "9:16", "720p")
         with self.assertRaises(YYError):
             self.fast.settings(16, "9:16")
         with self.assertRaises(YYError):

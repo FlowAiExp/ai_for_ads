@@ -452,12 +452,9 @@ class V2ChainTests(unittest.TestCase):
                 [{"assetId": "Z001-C002-original-image", "label": "host", "role": "reference_image"},
                  {"assetId": "P002-room-image", "label": "room", "role": "reference_image"}],
                 [], pool=pool)
-            self.assertIn("@图片2 ：商品主参考", prompt)
-            self.assertIn("@图片3 ：商品补充参考", prompt)
-            self.assertIn("搭配说明里没有提到的模特、椅子、背景等物件", prompt)
-            self.assertIn("@图片3 ：参考对象：木椅", prompt)
-            self.assertIn("@图片4 ：其他参考图", prompt)
-            self.assertIn("一张促销海报", prompt)
+            self.assertIn("@图片2、@图片3 ：商品图，颜色与外观以此为准。", prompt)
+            self.assertIn("@图片3 ：图里的木椅是本片搭配物", prompt)
+            self.assertIn("@图片4 ：环境参考，不作为商品或搭配依据。", prompt)
             self.assertNotIn("原始序号", prompt)
             self.assertEqual([item["label"] for item in references], ["host", "pool", "pool", "pool", "room"])
 
@@ -469,10 +466,23 @@ class V2ChainTests(unittest.TestCase):
             "{参考素材清单}",
             [{"assetId": "P002-room-image", "label": "room", "role": "reference_image"}],
             [], pool=pool)
-        self.assertIn("商品主参考", prompt)
-        self.assertIn("不带入模特、背景、文字或尺寸，以及搭配说明里没有提到的物件", prompt)
-        self.assertNotIn("不带入模特、椅子、背景", prompt)
-        self.assertIn("参考对象：木椅", prompt)
+        self.assertIn("商品图，颜色与外观以此为准", prompt)
+        self.assertIn("图里的木椅是本片搭配物", prompt)
+
+    def test_director_with_speech_in_every_shot_passes_the_three_item_check(self):
+        """口播变量曾覆盖导演稿变量，导致第 2 镜起误报缺三项。"""
+        from lean_contracts import lean_v2_issues
+        writer = self.writer()
+        for number, shot in enumerate(writer["镜头"], 1):
+            shot["口播"] = [{"文本": f"Line {number}.", "开始秒": shot["开始秒"] + 0.5,
+                           "结束秒": shot["结束秒"] - 0.5, "声画方式": "出镜同步"}]
+        text = "### 全片设定\n\n测试。\n\n"
+        for shot in writer["镜头"]:
+            spoken = "；".join(f"{row['开始秒']:.2f}–{row['结束秒']:.2f}秒：{row['文本']}" for row in shot["口播"])
+            text += (f"### 镜头{shot['镜号']:02d}｜{shot['开始秒']:.2f}–{shot['结束秒']:.2f}秒｜{shot['作用']}\n\n"
+                     f"- 画面：{shot['画面']}\n- 台词：{spoken}\n- 拍摄：{shot['拍摄']}\n\n")
+        director = {"详细分镜剧本": text, "创作资产补充建议": []}
+        self.assertEqual(lean_v2_issues("step4", director, dict(self.context(), step2=writer)), [])
 
     def test_budget_findings_are_reported_without_blocking(self):
         from lean_contracts import lean_v2_issues

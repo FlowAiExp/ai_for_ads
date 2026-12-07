@@ -507,13 +507,13 @@ def _v2_director(value, context, issues):
             for segment in speech if isinstance(speech, list) else []:
                 if not isinstance(segment, dict):
                     continue
-                text = segment.get("文本")
+                spoken = segment.get("文本")
                 start, end = segment.get("开始秒"), segment.get("结束秒")
-                if not isinstance(text, str) or not all(type(item) in (int, float) for item in (start, end)):
+                if not isinstance(spoken, str) or not all(type(item) in (int, float) for item in (start, end)):
                     issues.append(f"编剧稿镜头{index} 的口播缺文本或时间，无法与导演稿核对")
                     continue
                 matched = any(
-                    text in parts[1][stamp.end():stamps[position + 1].start() if position + 1 < len(stamps) else len(parts[1])]
+                    spoken in parts[1][stamp.end():stamps[position + 1].start() if position + 1 < len(stamps) else len(parts[1])]
                     and math.isclose(float(stamp[1]), float(start), abs_tol=1e-8)
                     and math.isclose(float(stamp[2]), float(end), abs_tol=1e-8)
                     for position, stamp in enumerate(stamps))

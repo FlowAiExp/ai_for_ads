@@ -8,6 +8,7 @@ import mimetypes
 import os
 import re
 import shutil
+import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
@@ -206,56 +207,42 @@ def _matching_line(text: str) -> str:
 
 
 def _pool_lines(pool: list, references: list, marker) -> list:
-    """Reference lines for the v2 mixed pool, grouped by the role each image plays."""
+    """Short reference lines for the v2 mixed pool: one group per role, one note per image."""
     def marks(rows):
         wanted = {row["index"] for row in rows}
         return "、".join(marker(item) for item in references
                          if item["label"] == "pool" and item.get("index") in wanted)
 
-    def usage(row):
-        return (" " + row["usage"]) if row.get("usage") else ""
+    def short(value, limit=0):
+        text = str(value or "").strip()
+        if not text:
+            return ""
+        return text if not limit or len(text) <= limit else text
 
-    def primary_limits(row):
-        if "matching" in row["roles"]:
-            # The same image is also the matching reference; do not exclude that object.
-            return "只参考商品、结构与位置，不带入模特、背景、文字或尺寸，以及搭配说明里没有提到的物件。"
-        return "只参考商品、结构与位置，不带入模特、椅子、背景、文字或尺寸。"
+    def matching_subject(row):
+        note = str(row.get("note") or "")
+        if "参考对象：" in note:
+            note = note.split("参考对象：", 1)[1]
+        note = re.sub(r"（[^）]*）", "", note.split("。")[0]).strip(" ，、")
+        return short(note, 20)
 
     lines = []
-    primary = [row for row in pool if "primary" in row["roles"]
-               and not row.get("usage") and "matching" not in row["roles"]]
-    if primary:
-        tail = "以这些图为准" if len(primary) > 1 else "以此图为准"
-        lines.append(f"- {marks(primary)} ：商品主参考，本片使用的颜色与外观{tail}；{primary_limits(primary[0])}")
-    for row in pool:
-        if "primary" in row["roles"] and (row.get("usage") or "matching" in row["roles"]):
-            lines.append(f"- {marks([row])} ：商品主参考，本片使用的颜色与外观以此图为准；"
-                         f"{primary_limits(row)}{usage(row)}")
-    supplement = [row for row in pool if row["roles"] == ["supplement"] and not row.get("usage")]
-    if supplement:
-        lines.append(f"- {marks(supplement)} ：商品补充参考，只参考其展示的结构、固定方式与部件位置；"
-                     "颜色以主参考和导演稿为准，不带入图中配色、文字、尺寸数字、模特、椅子或背景。")
-    for row in pool:
-        if "supplement" not in row["roles"]:
-            continue
-        if "matching" in row["roles"]:
-            # The image is uploaded once; the product line must not exclude the matching object.
-            lines.append(f"- {marks([row])} ：商品补充参考，只参考其展示的结构、固定方式与部件位置；"
-                         "颜色以主参考和导演稿为准，不带入图中配色、文字、尺寸数字，"
-                         f"以及搭配说明里没有提到的模特、椅子、背景等物件。{usage(row)}")
-        elif row.get("usage"):
-            lines.append(f"- {marks([row])} ：商品补充参考，只参考其展示的结构、固定方式与部件位置；"
-                         "颜色以主参考和导演稿为准，不带入图中配色、文字、尺寸数字、模特、椅子或背景。"
-                         f"{row['usage']}")
-    for row in pool:
-        if "matching" in row["roles"]:
-            lines.append(f"- {marks([row])} ：{_matching_line(row.get('note', ''))}"
-                         "；只参考其结构与外观，不带入图中其他人物、道具、背景或文字。")
-    for row in pool:
-        if "other" in row["roles"]:
-            visible = row.get("visible") or "资料未描述"
-            lines.append(f"- {marks([row])} ：其他参考图（不作为商品或搭配依据）。可见内容：{visible}。"
-                         f"仅供环境与质感参考，不带入图中文字、人物或未提及的物件。{usage(row)}")
+    products = [row for row in pool if set(row["roles"]) & {"primary", "supplement"}]
+    if products:
+        lines.append(f"- {marks(products)} ：商品图，颜色与外观以此为准。")
+    for row in products:
+        notes = []
+        usage = short(row.get("usage"))
+        if usage:
+            notes.append(usage)
+        subject = matching_subject(row) if "matching" in row["roles"] else ""
+        if subject:
+            notes.append("图里的" + subject + "是本片搭配物")
+        if notes:
+            lines.append(f"- {marks([row])} ：{'；'.join(notes)}。")
+    others = [row for row in pool if "other" in row["roles"]]
+    if others:
+        lines.append(f"- {marks(others)} ：环境参考，不作为商品或搭配依据。")
     return lines
 
 
@@ -524,11 +511,11 @@ def v2_pool_roles(run_dir: Path, state: dict):
     for row in settings.get("参考图说明") or []:
         if not isinstance(row, dict):
             continue
-        parts = [f"{key}：{row[key]}" for key in ("用途", "限制")
+        parts = [str(row[key]).strip().rstrip("。") for key in ("用途", "限制")
                  if isinstance(row.get(key), str) and row[key].strip()]
         for number in _pool_numbers([row.get("图片序号")], count, "step2 本片设定.参考图说明", issues):
             if parts:
-                usage[number] = "本片" + "；".join(parts) + "。"
+                usage[number] = "。".join(parts) + "。"
 
     visible = {}
     for row in brief.get("图片清单") or []:
@@ -970,7 +957,8 @@ def reconcile_video(client, run_dir: Path, state: dict, task_id, confirmed, save
     print(f"step_final 已绑定核对过的任务 {task_id}；未创建新生成。继续使用 collect {state['run_id']} step_final。")
 
 
-def collect_video(client, run_dir: Path, state: dict, save_state):
+def collect_video(client, run_dir: Path, state: dict, save_state, wait: float = 0):
+    """Read the video task once, or poll it until it ends when ``wait`` seconds are given."""
     step = state.get("steps", {}).get("step_final", {})
     if step.get("provider") == "yy":
         if not step.get("attempt"):
@@ -983,20 +971,34 @@ def collect_video(client, run_dir: Path, state: dict, save_state):
             print(f"step_final 已准备但尚未提交（YY）：{run_dir / step['attempt']}；运行 run {state['run_id']} step_final 提交")
             return
         yy_client = _yy_client(root)
-        current = yy_route.status_attempt(yy_client, root, state["run_id"], attempt_id)
-        step["status"] = current.get("status", step.get("status"))
-        if step["status"] in {"completed", "succeeded"}:
-            result = yy_route.collect_attempt(yy_client, root, state["run_id"], attempt_id)
-            step["status"] = "completed"
-            step["task_id"] = result.get("task_id", step.get("task_id"))
-            step["result"] = str((run_dir / step["attempt"] / "yy" / "result.json").relative_to(run_dir))
+        try:
+            interval = float(yy_route.load_config(root).get("poll_interval_seconds", 30))
+        except (DshError, yy_route.YYError, OSError, ValueError):
+            interval = 30.0
+        deadline = time.monotonic() + max(0.0, float(wait))
+        while True:
+            current = yy_route.status_attempt(yy_client, root, state["run_id"], attempt_id)
+            step["status"] = current.get("status", step.get("status"))
+            step["task_id"] = current.get("id", step.get("task_id"))
+            if step["status"] in {"completed", "succeeded"}:
+                result = yy_route.collect_attempt(yy_client, root, state["run_id"], attempt_id)
+                step["status"] = "completed"
+                step["task_id"] = result.get("task_id", step.get("task_id"))
+                step["result"] = str((run_dir / step["attempt"] / "yy" / "result.json").relative_to(run_dir))
+                save_state(run_dir / "state.json", state)
+                print(f"step_final 已完成（YY）：{result['file']}\nSHA256: {result['sha256']}")
+                return
+            ended = step["status"] in {"failed", "cancelled", "expired", "abandoned"}
             save_state(run_dir / "state.json", state)
-            print(f"step_final 已完成（YY）：{result['file']}\nSHA256: {result['sha256']}")
-            return
-        step["task_id"] = current.get("id", step.get("task_id"))
-        save_state(run_dir / "state.json", state)
-        print(f"step_final 仍在运行（YY）：{step['status']}；task_id {step.get('task_id')}")
-        return
+            remaining = deadline - time.monotonic()
+            if ended or remaining <= 0:
+                suffix = "" if ended else f"；{int(interval)} 秒后重试 collect"
+                print(f"step_final {'已结束' if ended else '仍在运行'}（YY）：{step['status']}；"
+                      f"task_id {step.get('task_id')}{suffix}")
+                return
+            print(f"step_final 仍在运行（YY）：{step['status']}，进度 {current.get('progress')}%；"
+                  f"{int(interval)} 秒后重试……", flush=True)
+            time.sleep(min(interval, remaining))
     if not step.get("server_managed") or not step.get("attempt"):
         raise DshError("No DSH-managed video attempt exists; prepare stage step_final first")
     args = {"runId": state["run_id"], "sessionId": state["session_id"],

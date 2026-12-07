@@ -115,7 +115,8 @@ class YYRouteTests(unittest.TestCase):
             self.assertEqual(step["model"], "yy-v-l15t")
             self.assertEqual(step["model_source"], "preferred")
             self.assertEqual(step["preferred_model"], "yy-v-l15t")
-            self.assertEqual([row["model_id"] for row in step["model_plan"]], ["yy-v-l15t", "yy-v-z02g"])
+            self.assertEqual([row["model_id"] for row in step["model_plan"]],
+                         ["yy-v-l15t", "yy-v-z02g", "yy-v-s72d"])
             self.assertTrue(any(row["model_id"] == "yy-v-n82b" for row in step["model_rejected"]))
 
     def test_prepare_rejects_settings_no_model_supports(self):
