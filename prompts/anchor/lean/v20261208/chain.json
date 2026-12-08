@@ -1,0 +1,12 @@
+{
+  "mode": "anchor",
+  "stages": [
+    "step0",
+    "step1",
+    "step2",
+    "step4"
+  ],
+  "review": [],
+  "spec": "v2",
+  "redo": "step5"
+}

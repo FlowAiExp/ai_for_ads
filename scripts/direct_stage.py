@@ -20,7 +20,7 @@ from pathlib import Path
 import run_pipeline as rp
 from direct_llm import DirectError, create_direct_client
 from input_stage import _valid_boxes
-from skill_loader import load_stage_skills
+from skill_loader import load_stage_skills, load_v1208_skills
 
 SUPPORTED_STAGES = ("step0", "step1", "step2", "step4", "step5")
 
@@ -114,6 +114,11 @@ def _skill_context(state: dict, stage: str) -> str:
     if stage not in {"step2", "step4"}:
         return ""
     prompt_set = str(state.get("prompt_set") or "anchor/lean/v20261201")
+    if prompt_set == "anchor/lean/v20261208":
+        try:
+            return load_v1208_skills(rp.ROOT, stage, state.get("selection") or {})
+        except ValueError as exc:
+            raise rp.DshError(str(exc)) from exc
     lean = "lean" in prompt_set
     include_host = (state.get("stage_chain") or {}).get("mode") != "enhance"
     return load_stage_skills(
@@ -210,6 +215,11 @@ def run_direct_stage(run_dir: Path, state: dict, stage: str, save_json=rp.save_j
         images = [run_dir / name for name in state.get("effective_images", [])]
         images += [run_dir / row["file"] for row in state.get("effective_matching_images", [])]
 
+    (attempt / "user-prompt.txt").write_text(user_text, encoding="utf-8")
+
+    # Validate credentials/provider before marking a request as possibly sent.
+    client = create_direct_client(selection.get("provider"))
+
     step = {
         "status": "submission-unknown",
         "attempt": str(attempt.relative_to(run_dir)),
@@ -220,7 +230,6 @@ def run_direct_stage(run_dir: Path, state: dict, stage: str, save_json=rp.save_j
     state["steps"][stage] = step
     save_json(run_dir / "state.json", state)
 
-    client = create_direct_client(selection.get("provider"))
     try:
         reply = client.generate(
             model=selection["model"],
@@ -239,6 +248,7 @@ def run_direct_stage(run_dir: Path, state: dict, stage: str, save_json=rp.save_j
         "provider": selection.get("provider"),
         "model": selection["model"],
         "reasoning_effort": selection.get("reasoning_effort"),
+        "effective_reasoning_effort": reply.get("effective_reasoning_effort"),
         "used_model": reply.get("model"),
         "usage": reply.get("usage"),
         "finish_reason": reply.get("finish_reason"),
@@ -262,7 +272,8 @@ def run_direct_stage(run_dir: Path, state: dict, stage: str, save_json=rp.save_j
         step["status"] = "completed"
         _post_process(run_dir, state, stage, step, value, attempt)
         if stage == "step2" and rp.review_enabled(state, stage):
-            save_json(run_dir / "state.json", state)
+            # The shared review payload reads adopted.txt, just as on the DSH path.
+            rp.adopt_text(run_dir, state, stage, text, step.get("issues", []))
             run_direct_review(run_dir, state, stage, save_json)
             return
     except rp.DshError as exc:
@@ -275,8 +286,18 @@ def run_direct_stage(run_dir: Path, state: dict, stage: str, save_json=rp.save_j
 
 
 def run_direct_review(run_dir: Path, state: dict, stage: str, save_json=rp.save_json) -> None:
-    """One review turn for the given stage, mirroring submit_review's artifacts."""
+    """One review turn for the given stage, mirroring submit_review's artifacts.
+
+    口播链路已停用编剧快修：STEP3 只在链路声明 review 时才跑。这里再挡一道，
+    避免调用方误调时白花钱，也保证“step3 产出 = step2 产出”这一语义。
+    """
     step = state["steps"][stage]
+    if not rp.review_enabled(state, stage):
+        step["review"] = {"status": "completed", "skipped": True,
+                          "reason": "该链路已停用编剧快修，直接沿用初稿"}
+        save_json(run_dir / "state.json", state)
+        print("阶段 %s 未启用审修，直接沿用初稿" % stage, flush=True)
+        return
     if step.get("review", {}).get("status") == "completed":
         print("阶段 %s 的审修已完成，跳过" % stage, flush=True)
         return
@@ -298,6 +319,7 @@ def run_direct_review(run_dir: Path, state: dict, stage: str, save_json=rp.save_
         + json.dumps(payload, ensure_ascii=False, indent=2)
         + "\n```\n\n请按审修指令审核并直接输出修订后的完整 JSON 稿件。"
     )
+    (review_dir / "user-prompt.txt").write_text(user_text, encoding="utf-8")
     client = create_direct_client(selection.get("provider"))
     try:
         reply = client.generate(
@@ -336,6 +358,8 @@ def run_direct_review(run_dir: Path, state: dict, stage: str, save_json=rp.save_
     save_json(review_dir / "model.json", {
         "provider": selection.get("provider"),
         "model": selection["model"],
+        "reasoning_effort": selection.get("reasoning_effort"),
+        "effective_reasoning_effort": reply.get("effective_reasoning_effort"),
         "used_model": reply.get("model"),
         "usage": reply.get("usage"),
         "finish_reason": reply.get("finish_reason"),

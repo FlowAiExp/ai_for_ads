@@ -14,11 +14,11 @@
 
 `chain.json` 定义阶段、审修目标和可选的 PE 引用；新 run 会把链路快照到 `state.json`。旧名称 `lean_20261201`、`vip_20261201` 等可作为别名读取，新 run 存规范目录名。四套 PE 的当前文字是创作要求的来源，运行脚本只负责输入传递、状态、资产与视频请求。
 
-v2（`anchor/lean/v20261206`）只有一个混合图片池：所有图一起上传，不使用 `matching_images`，编号就是上传顺序。step1／step2 决定每张图的角色，step_final 按角色分组描述；`prepare` 不再需要 `--product-index`。详见 [v2 实现口径](docs/lean-minimal-v2.md#13-v20261206-的实现口径)。
+v2（`anchor/lean/v20261206` 与当前默认的 `anchor/lean/v20261208`）只有一个混合图片池：所有图一起上传，不使用 `matching_images`，编号就是上传顺序。step1／step2 决定每张图的角色，step_final 按角色分组描述；`prepare` 不再需要 `--product-index`。详见 [v2 实现口径](docs/lean-minimal-v2.md#13-v20261206-的实现口径)。
 
 ## 运行主播或增强链路
 
-需要已有的 DSH Web、已安装的插件与相关 skills。默认本机地址为 `http://127.0.0.1:63646/`。先看 [运行指南](docs/runbook.md) 完成环境检查。
+文本阶段默认直连（`TEXT_BACKEND=direct`），按阶段调用模型，不需要 DSH。把 `TEXT_BACKEND` 设为 `dsh` 才走 DSH Web，此时需要已安装的插件与相关 skills，默认地址为 `http://127.0.0.1:63646/`。直连使用 `DIRECT_PROVIDER`（默认 google）与对应的 key，详见 [直连文本后端](docs/direct-backend.md)。先看 [运行指南](docs/runbook.md) 完成环境检查。
 
 ```sh
 python3 -B scripts/run_pipeline.py login

@@ -3,6 +3,7 @@ import base64
 from functools import partial
 import contextlib
 import copy
+import os
 import hashlib
 import io
 import json
@@ -199,7 +200,8 @@ class MatchingTests(unittest.TestCase):
                     if method == 'session/create': return {'sessionId': args['sessionId']}
                     if method == 'skills/list': return {'skills': [{'name': x} for x in pipeline.SKILLS]}
                     raise AssertionError(method)
-            with patch.object(pipeline, 'ROOT', root), patch.object(pipeline, 'DshWeb', Client), contextlib.redirect_stdout(io.StringIO()):
+            with patch.object(pipeline, 'ROOT', root), patch.object(pipeline, 'DshWeb', Client), \
+                    patch.dict(os.environ, {'TEXT_BACKEND': 'dsh'}), contextlib.redirect_stdout(io.StringIO()):
                 pipeline.main(['init', '--case', str(case / 'case.json')])
             run = next((root / 'runs').iterdir()); state = pipeline.read_json(run / 'state.json')
             self.assertEqual(state['matching_images'][0]['说明'], '只用指定物件')

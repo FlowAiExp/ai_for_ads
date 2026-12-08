@@ -375,7 +375,7 @@ def _create_and_enqueue_run(
     run = store.create_run(
         mode=norm_mode,
         chain=chain,
-        chain_version="v20261201",
+        chain_version="v20261208" if chain == "lean" else "v20261201",
         product_id=product["id"],
         inputs=inputs,
         stages=stages,

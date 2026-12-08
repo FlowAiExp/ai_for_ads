@@ -359,8 +359,8 @@ def load_case(path):
 
 
 def direct_enabled() -> bool:
-    """TEXT_BACKEND=direct switches text stages to a local model call (no DSH)."""
-    return (os.environ.get("TEXT_BACKEND") or "dsh").strip().lower() == "direct"
+    """Text stages call the model directly by default; TEXT_BACKEND=dsh opts back into DSH."""
+    return (os.environ.get("TEXT_BACKEND") or "direct").strip().lower() != "dsh"
 
 
 def require_yy_model_for(settings):
@@ -455,7 +455,7 @@ def default_model_file(prompt_set: str) -> Path:
     family = prompt_family(prompt_set)
     base = "stage_models_lean.json" if family == "lean" else "stage_models.json"
     if direct_enabled():
-        provider = (os.environ.get("DIRECT_PROVIDER") or "google").strip().lower()
+        provider = (os.environ.get("DIRECT_PROVIDER") or "volcengine-ark").strip().lower()
         suffix = "ark" if provider in {"ark", "volcengine-ark", "volcengine"} else "google"
         candidate = ROOT / "config" / base.replace(".json", "_" + suffix + ".json")
         if candidate.is_file():
@@ -1402,7 +1402,8 @@ def main(argv=None):
                                        "file": str(destination.relative_to(run_dir)),
                                        "sha256": hashlib.sha256(destination.read_bytes()).hexdigest()})
         # The server is authoritative: persist the returned identity, never replace it later.
-        created = client.request("session/create", {"cwd": server_cwd, "sessionId": run_id + "-step0"})
+        created = ({"sessionId": run_id + "-step0"} if direct_enabled() else
+                   client.request("session/create", {"cwd": server_cwd, "sessionId": run_id + "-step0"}))
         state = {"run_id": run_id, "session_id": created["sessionId"],
                  "sessions": {"step0": created["sessionId"]},
                  "selection": selection_of(original) if chain["mode"] == "anchor" else {},
@@ -1422,6 +1423,8 @@ def main(argv=None):
         save_json(run_dir / "state.json", state)
         required_skills = set(SKILLS) if chain["mode"] == "anchor" else {"overseas-ecommerce-writer", "overseas-ecommerce-director"}
         if direct_enabled():
+            if prompt_set == "anchor/lean/v20261208":
+                required_skills -= {"overseas-ecommerce-writer", "overseas-ecommerce-director"}
             # Direct runs read skills from the repository, not from a DSH installation.
             skills_dir = ROOT / ".agents" / "skills"
             missing = sorted(name for name in required_skills if not (skills_dir / name).is_dir())
@@ -1517,10 +1520,10 @@ def main(argv=None):
             return
         if stage == "step_final":
             if args.command == "collect":
-                collect_video(video_client(client), run_dir, state, save_json, wait=args.wait)
+                collect_video(video_client(client), run_dir, state, save_json, wait=args.wait, root=ROOT)
             else:
                 ensure_effective_production(run_dir, state)
-                submit_video(video_client(client), run_dir, state, save_json)
+                submit_video(video_client(client), run_dir, state, save_json, root=ROOT)
             return
         if stage == "step5":
             if (state.get("stage_chain") or {}).get("redo") != "step5":

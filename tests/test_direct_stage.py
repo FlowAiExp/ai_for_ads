@@ -79,6 +79,34 @@ class DirectStageTests(unittest.TestCase):
             self.assertEqual(sent["model"], state["stage_models"]["step0"]["model"])
             expected_images = len(state["images"]) + len(state.get("matching_images") or [])
             self.assertEqual(len(sent["images"]), expected_images)
+            self.assertEqual((attempt / "user-prompt.txt").read_text(encoding="utf-8"), sent["user_text"])
+
+    def test_missing_credentials_does_not_mark_request_as_sent(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run, state = self.prepare(folder)
+            with patch.object(direct_stage, "create_direct_client", side_effect=direct_llm.DirectError("missing key")):
+                with self.assertRaises(direct_llm.DirectError):
+                    direct_stage.run_direct_stage(run, state, "step0")
+            self.assertNotIn("step0", state["steps"])
+            self.assertNotIn("step0", run_pipeline.read_json(run / "state.json")["steps"])
+
+    def test_writer_draft_exists_before_automatic_review(self):
+        with tempfile.TemporaryDirectory() as folder:
+            run, state = self.prepare(folder)
+            for stage in ("step0", "step1"):
+                attempt = run / "attempts" / stage
+                attempt.mkdir(parents=True, exist_ok=True)
+                run_pipeline.save_json(attempt / "result.json", {})
+                state["steps"][stage] = {"status": "completed", "attempt": str(attempt.relative_to(run)),
+                                          "result": str((attempt / "result.json").relative_to(run))}
+            state["review_stages"] = ["step2"]
+            state["workflow_mode"] = "review-once"
+            writer, review = FakeClient('{"制作参数调整":{}}'), FakeClient('{"制作参数调整":{}}')
+            with patch.object(direct_stage, "create_direct_client", side_effect=[writer, review]):
+                direct_stage.run_direct_stage(run, state, "step2")
+            self.assertEqual(state["steps"]["step2"]["review"]["status"], "completed")
+            self.assertIn("稿件文本", review.calls[0]["user_text"])
+            self.assertIn("制作参数调整", review.calls[0]["user_text"])
 
     def test_unsupported_stage_is_refused_explicitly(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -147,6 +175,49 @@ class SkillContextTests(unittest.TestCase):
         self.assertIn("严禁输出", text)
 
 
+class V1208ContextTests(unittest.TestCase):
+    def state(self, outfit="C003", location="P001"):
+        return {"prompt_set": "anchor/lean/v20261208", "stage_chain": {"mode": "anchor"},
+                "selection": {"主播": "Z001", "穿搭": outfit, "场地": location}}
+
+    def test_selected_descriptions_and_methods_without_cases(self):
+        text = direct_stage._skill_context(self.state(), "step2")
+        for expected in ("Z001/C003", "蓝灰色细横纹短袖连衣裙", "裸粉色后带细跟鞋", "P001",
+                         "室内灯具处于关闭状态", "未试听", "goal-to-choice", "process-to-result",
+                         "information-sharing", "没有文件工具"):
+            self.assertIn(expected, text)
+        for omitted in ("细腻的局部例子", "table-color-choice", "定妆参考图构图", "SKILL.md",
+                        "资产标识", "## 二、整套匹配参考"):
+            self.assertNotIn(omitted, text)
+        self.assertLess(len(text), 8000)
+
+    def test_all_profile_combinations_resolve(self):
+        for outfit in ("C001", "C002", "C003"):
+            for location in ("P001", "P002"):
+                with self.subTest(outfit=outfit, location=location):
+                    text = direct_stage._skill_context(self.state(outfit, location), "step2")
+                    self.assertIn(f"Z001/{outfit}", text)
+                    self.assertIn(f"场地档案（{location}）", text)
+
+    def test_director_and_other_stages_have_no_external_context(self):
+        for stage in ("step0", "step1", "step4", "step5"):
+            self.assertEqual(direct_stage._skill_context(self.state(), stage), "")
+
+    def test_unknown_or_missing_profile_is_explicit(self):
+        with self.assertRaisesRegex(DshError, "没有所选档案映射"):
+            direct_stage._skill_context(self.state("C999"), "step2")
+        with tempfile.TemporaryDirectory() as folder, patch.object(run_pipeline, "ROOT", Path(folder)):
+            with self.assertRaisesRegex(DshError, "缺少正文"):
+                direct_stage._skill_context(self.state(), "step2")
+
+    def test_profile_section_changes_are_not_silent(self):
+        from skill_loader import _extract_sections
+        with self.assertRaisesRegex(ValueError, "缺少章节"):
+            _extract_sections("## 新标题\n正文", ("## 原标题",), Path("profile.md"))
+        with self.assertRaisesRegex(ValueError, "章节为空"):
+            _extract_sections("## 标题\n\n## 后文\n正文", ("## 标题",), Path("profile.md"))
+
+
 class VideoClientRoutingTests(unittest.TestCase):
     """Direct backend must not need a DSH client for the YY video route."""
 
@@ -191,6 +262,45 @@ class InitGuardTests(unittest.TestCase):
                 with self.assertRaises(DshError) as caught:
                     run_pipeline.main(["init", "--input", "missing.json"])
                 self.assertIn("YY", str(caught.exception))
+
+
+class DirectRequestTests(unittest.TestCase):
+    def test_ark_serializes_effort_and_keeps_system_separate(self):
+        response = {"choices": [{"message": {"content": '{"ok":true}'}, "finish_reason": "stop"}]}
+        with patch.object(direct_llm, "_client"), patch.object(direct_llm.ArkClient, "_post", return_value=response) as post:
+            client = direct_llm.ArkClient(api_key="test-only")
+            self.assertGreaterEqual(client.timeout, 600)
+            for effort in ("high", "off"):
+                client.generate(model="deepseek-v4-1-flash-261017", system_instruction="系统", user_text="输入",
+                                reasoning_effort=effort)
+                body = post.call_args.args[2]
+                self.assertEqual(body["messages"][0], {"role": "system", "content": "系统"})
+                self.assertEqual(body["thinking"]["type"], "enabled" if effort == "high" else "disabled")
+                if effort == "high":
+                    self.assertEqual(body["reasoning_effort"], "high")
+                else:
+                    self.assertNotIn("reasoning_effort", body)
+
+    def test_gemini_serializes_effort_and_excludes_thought_parts(self):
+        response = {"candidates": [{"content": {"parts": [
+            {"text": "摘要", "thought": True}, {"text": '{"ok":true}'}]}, "finishReason": "STOP"}]}
+        with patch.object(direct_llm, "_client"), patch.object(direct_llm.GeminiClient, "_post", return_value=response) as post:
+            client = direct_llm.GeminiClient(api_key="test-only")
+            for model, requested, expected in (("gemini-3.1-pro-preview", "high", "high"),
+                                                ("gemini-3.8-flash", "medium", "medium"),
+                                                ("gemini-3.8-flash", "off", "low")):
+                with self.subTest(model=model, requested=requested):
+                    reply = client.generate(model=model, system_instruction="系统", user_text="输入",
+                                            reasoning_effort=requested)
+                    body = post.call_args.args[2]
+                    self.assertEqual(body["generationConfig"]["thinkingConfig"], {"thinkingLevel": expected.upper()})
+                    self.assertEqual(body["systemInstruction"]["parts"], [{"text": "系统"}])
+                    self.assertEqual(reply["effective_reasoning_effort"], expected)
+                    self.assertEqual(reply["text"], '{"ok":true}')
+
+    def test_unknown_provider_does_not_fall_through_to_google(self):
+        with self.assertRaisesRegex(direct_llm.DirectError, "Unsupported direct provider"):
+            direct_llm.create_direct_client("unknown-provider")
 
 
 class ModelScheduleTests(unittest.TestCase):

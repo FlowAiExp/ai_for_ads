@@ -25,6 +25,8 @@ except ImportError:  # pragma: no cover - httpx is a declared requirement
 ARK_BASE_URL = "https://ark.cn-beijing.volces.com/api/v3"
 MAX_VISION_EDGE = 2048
 MAX_INLINE_IMAGE_BYTES = 4 * 1024 * 1024
+DEFAULT_TIMEOUT_SECONDS = 600.0
+RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DISABLED_EFFORTS = {"off", "none", "disabled", ""}
 
@@ -91,7 +93,7 @@ def _client(timeout: float):
 class _BaseClient:
     provider = ""
 
-    def __init__(self, timeout: float = 240.0):
+    def __init__(self, timeout: float = DEFAULT_TIMEOUT_SECONDS):
         self.timeout = timeout
         self._http = _client(timeout)
 
@@ -117,6 +119,11 @@ class _BaseClient:
                     detail = json.dumps(resp.json().get("error"), ensure_ascii=False)
                 except Exception:  # noqa: BLE001
                     detail = resp.text[:300]
+                # The relay occasionally drops a long generation with 5xx or rate-limits it;
+                # a fresh attempt usually completes quickly, so retry before failing the stage.
+                if resp.status_code in RETRYABLE_STATUS and attempt < max_attempts:
+                    time.sleep(min(2.0 * (2 ** (attempt - 1)), 12.0))
+                    continue
                 raise DirectError("%s HTTP %d: %s" % (self.provider, resp.status_code, detail))
             return resp.json()
         raise DirectError("%s network error after %d attempts: %s" % (self.provider, max_attempts, last_exc))
@@ -133,11 +140,11 @@ class ArkClient(_BaseClient):
 
     provider = "volcengine-ark"
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float = 240.0):
-        super().__init__(timeout)
+    def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float = DEFAULT_TIMEOUT_SECONDS):
         self.api_key = (api_key if api_key is not None else os.environ.get("ARK_API_KEY") or "").strip()
         if not self.api_key:
             raise DirectError("ARK_API_KEY is not configured")
+        super().__init__(timeout)
         self.base_url = ((base_url or os.environ.get("ARK_BASE_URL") or ARK_BASE_URL).strip()).rstrip("/")
 
     def health(self, live: bool = False) -> dict[str, Any]:
@@ -187,6 +194,8 @@ class ArkClient(_BaseClient):
         }
         if response_json:
             body["response_format"] = {"type": "json_object"}
+        if (reasoning_effort or "").strip().lower() not in DISABLED_EFFORTS:
+            body["reasoning_effort"] = reasoning_effort.strip().lower()
 
         payload = self._post(
             self.base_url + "/chat/completions",
@@ -217,11 +226,11 @@ class GeminiClient(_BaseClient):
 
     provider = "google"
 
-    def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float = 240.0):
-        super().__init__(timeout)
+    def __init__(self, api_key: str | None = None, base_url: str | None = None, timeout: float = DEFAULT_TIMEOUT_SECONDS):
         self.api_key = (api_key if api_key is not None else os.environ.get("GEMINI_API_KEY") or "").strip()
         if not self.api_key:
             raise DirectError("GEMINI_API_KEY is not configured")
+        super().__init__(timeout)
         self.base_url = ((base_url or os.environ.get("GEMINI_BASE_URL") or GEMINI_BASE_URL).strip()).rstrip("/")
 
     def _headers(self) -> dict[str, str]:
@@ -264,6 +273,16 @@ class GeminiClient(_BaseClient):
         parts.append({"text": user_text})
 
         generation: dict[str, Any] = {"temperature": temperature, "maxOutputTokens": max_output_tokens}
+        # Gemini 3 uses levels; current Pro/3.8 models cannot fully disable thinking.
+        # https://ai.google.dev/gemini-api/docs/thinking
+        effort = (reasoning_effort or "").strip().lower()
+        effective_effort = effort
+        if model.startswith("gemini-3"):
+            if effort in DISABLED_EFFORTS:
+                effective_effort = "low" if "pro" in model or model.startswith("gemini-3.8-") else "minimal"
+            elif model.startswith("gemini-3-pro") and effort == "medium":
+                effective_effort = "high"
+            generation["thinkingConfig"] = {"thinkingLevel": effective_effort.upper()}
         if response_json:
             generation["responseMimeType"] = "application/json"
             if response_schema:
@@ -278,7 +297,7 @@ class GeminiClient(_BaseClient):
         if not candidates:
             raise DirectError("google returned no candidates")
         text_parts = (candidates[0].get("content") or {}).get("parts") or []
-        text = "".join(part.get("text") or "" for part in text_parts)
+        text = "".join(part.get("text") or "" for part in text_parts if not part.get("thought"))
         if not text.strip():
             raise DirectError("google returned empty text")
         usage = payload.get("usageMetadata") or {}
@@ -291,11 +310,14 @@ class GeminiClient(_BaseClient):
             },
             "model": model,
             "finish_reason": candidates[0].get("finishReason"),
+            "effective_reasoning_effort": effective_effort if model.startswith("gemini-3") else None,
         }
 
 
 def create_direct_client(provider: str | None = None) -> _BaseClient:
-    name = (provider or os.environ.get("DIRECT_PROVIDER") or "google").strip().lower()
+    name = (provider or os.environ.get("DIRECT_PROVIDER") or "volcengine-ark").strip().lower()
     if name in {"ark", "volcengine-ark", "volcengine"}:
         return ArkClient()
-    return GeminiClient()
+    if name == "google":
+        return GeminiClient()
+    raise DirectError("Unsupported direct provider: " + name)

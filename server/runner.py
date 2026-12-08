@@ -38,6 +38,13 @@ VOICE_MAP = {
     "中文": "中文",
 }
 
+# Lean/v20261208 is the talking-head (口播) preset shared with video_gen: its step0..step4
+# PEs are the ones the direct backend loads per stage, and its image pool is mixed
+# (product and matching images uploaded together), so matching assets join rel_images.
+ANCHOR_PROMPT_SET = "anchor/lean/v20261208"
+MIXED_POOL_PROMPT_SETS = {ANCHOR_PROMPT_SET}
+
+
 # Text stages whose prompt chain declares a compulsory review. The web runner must
 # collect that review before starting the next stage: step4 requires the previous
 # stage's review to be completed, not merely submitted.
@@ -402,6 +409,10 @@ class PipelineRunner:
 
         product_files = self._resolve_asset_files(snapshot.get("image_asset_ids") or [])
         matching_files = self._resolve_asset_files(inputs.get("matching_asset_ids") or [])
+        if ANCHOR_PROMPT_SET in MIXED_POOL_PROMPT_SETS:
+            # v20261208 keeps a single mixed image pool; the matching note still travels as 搭配要求.
+            product_files = [*product_files, *matching_files]
+            matching_files = []
         if not product_files:
             raise RuntimeError("No product images available for anchor mode run")
 
@@ -496,7 +507,7 @@ class PipelineRunner:
             "--case",
             str(case_path),
             "--prompt-set",
-            "anchor/lean/v20261201",
+            ANCHOR_PROMPT_SET,
         ]
         if self.settings.dsh_server_cwd_root:
             ws_container = self.settings.runs_dir / run_id / "workspace"

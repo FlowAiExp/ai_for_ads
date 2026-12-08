@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import time
@@ -19,6 +20,23 @@ from run_pipeline import (latest_text, read_json, require_previous, save_json,
                           customer_sources, customer_brief, validate_customer_provenance, ensure_locked_snapshot,
                           input_fingerprint, image_prompt_setting, adopt_text,
                           review_input, wait_review, review_enabled, prompt_dir_for, resolve_prompt_set)
+
+
+_previous_text_backend = None
+
+
+def setUpModule():
+    """These tests exercise the DSH session path; direct is the runtime default now."""
+    global _previous_text_backend
+    _previous_text_backend = os.environ.get("TEXT_BACKEND")
+    os.environ["TEXT_BACKEND"] = "dsh"
+
+
+def tearDownModule():
+    if _previous_text_backend is None:
+        os.environ.pop("TEXT_BACKEND", None)
+    else:
+        os.environ["TEXT_BACKEND"] = _previous_text_backend
 
 
 def _empty_contract(schema):
