@@ -19,13 +19,31 @@
     {
       "id": "seedance-2.0",
       "label": "Seedance 2.0（好猫 · 480p/720p）",
-      "aliases": ["seedance-2.0", "sd2.0", "极速版"],
+      "aliases": [
+        "seedance-2.0",
+        "sd2.0",
+        "极速版"
+      ],
       "status": "available",
       "default_resolution": "480p",
-      "resolutions": ["480p", "720p"],
+      "resolutions": [
+        "480p",
+        "720p"
+      ],
       "max_prompt_chars": 10000,
-      "durations": [5, 10, 15],
-      "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"],
+      "durations": [
+        5,
+        10,
+        15
+      ],
+      "ratios": [
+        "9:16",
+        "16:9",
+        "1:1",
+        "4:3",
+        "3:4",
+        "21:9"
+      ],
       "max_images": 9,
       "max_videos": 0,
       "max_audios": 3,
@@ -36,13 +54,29 @@
     {
       "id": "seedance-2.0-fast",
       "label": "Seedance 2.0 Fast（好猫 · 720p）",
-      "aliases": ["seedance-2.0-fast", "sd2.0-fast"],
+      "aliases": [
+        "seedance-2.0-fast",
+        "sd2.0-fast"
+      ],
       "status": "available",
       "default_resolution": "720p",
-      "resolutions": ["720p"],
+      "resolutions": [
+        "720p"
+      ],
       "max_prompt_chars": 10000,
-      "durations": [5, 10, 15],
-      "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"],
+      "durations": [
+        5,
+        10,
+        15
+      ],
+      "ratios": [
+        "9:16",
+        "16:9",
+        "1:1",
+        "4:3",
+        "3:4",
+        "21:9"
+      ],
       "max_images": 9,
       "max_videos": 0,
       "max_audios": 3,
@@ -53,13 +87,30 @@
     {
       "id": "seedance-2.5",
       "label": "Seedance 2.5（好猫 · 720p/1080p）",
-      "aliases": ["seedance-2.5", "sd2.5"],
+      "aliases": [
+        "seedance-2.5",
+        "sd2.5"
+      ],
       "status": "available",
       "default_resolution": "720p",
-      "resolutions": ["720p", "1080p"],
+      "resolutions": [
+        "720p",
+        "1080p"
+      ],
       "max_prompt_chars": 20000,
-      "durations": [5, 10, 15],
-      "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"],
+      "durations": [
+        5,
+        10,
+        15
+      ],
+      "ratios": [
+        "9:16",
+        "16:9",
+        "1:1",
+        "4:3",
+        "3:4",
+        "21:9"
+      ],
       "max_images": 9,
       "max_videos": 0,
       "max_audios": 3,
@@ -69,14 +120,32 @@
     },
     {
       "id": "seedance-2.5-flash",
-      "label": "Seedance 2.5 Flash（好猫 · 720p）",
-      "aliases": ["seedance-2.5-flash", "sd2.5-flash", "高质版"],
+      "label": "Seedance 2.5 Flash（好猫 · 480p/720p）",
+      "aliases": [
+        "seedance-2.5-flash",
+        "sd2.5-flash",
+        "高质版"
+      ],
       "status": "available",
       "default_resolution": "720p",
-      "resolutions": ["720p"],
+      "resolutions": [
+        "480p",
+        "720p"
+      ],
       "max_prompt_chars": 20000,
-      "durations": [5, 10, 15],
-      "ratios": ["9:16", "16:9", "1:1", "4:3", "3:4", "21:9"],
+      "durations": [
+        5,
+        10,
+        15
+      ],
+      "ratios": [
+        "9:16",
+        "16:9",
+        "1:1",
+        "4:3",
+        "3:4",
+        "21:9"
+      ],
       "max_images": 9,
       "max_videos": 0,
       "max_audios": 3,

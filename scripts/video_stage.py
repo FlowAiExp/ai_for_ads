@@ -53,6 +53,14 @@ def attempt_blocks_new_prepare(previous, redo_revision: int = 0) -> bool:
                 and previous.get("revision", 0) >= redo_revision)
 
 
+INTERNAL_NOTE_RE = re.compile(r"\s*受限：[^。]*。?")
+
+
+def strip_internal_notes(text: str) -> str:
+    """Drop writer/director notes addressed to humans, not to the video model."""
+    return INTERNAL_NOTE_RE.sub("", text)
+
+
 def _director(run_dir: Path, state: dict) -> str:
     step = state.get("steps", {}).get("step5") or {}
     if step.get("status") != "completed":
@@ -65,20 +73,20 @@ def _director(run_dir: Path, state: dict) -> str:
         text = markdown.read_text(encoding="utf-8")
         if not text.strip():
             raise DshError("Completed stage step4 has an empty director snapshot")
-        return text
+        return strip_internal_notes(text)
     if step.get("result"):
         path = run_dir / step["result"]
         try:
             result = read_json(path)
             text = result.get("详细分镜剧本") if isinstance(result, dict) else None
             if isinstance(text, str) and text.strip():
-                return text
+                return strip_internal_notes(text)
         except (OSError, ValueError):
             pass
     for name in ("adopted.txt", "raw.txt"):
         path = attempt / name
         if path.is_file() and path.read_text(encoding="utf-8").strip():
-            return path.read_text(encoding="utf-8")
+            return strip_internal_notes(path.read_text(encoding="utf-8"))
     raise DshError("Completed stage step4 has no readable director text")
 
 

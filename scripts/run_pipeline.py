@@ -605,6 +605,7 @@ def stage_input(stage, original, results, matching_refs=None, mode="anchor", rul
         if stage == "step4":
             return {"编剧稿": results["step2"],
                     "商品事实": product.get("商品", {}) if isinstance(product, dict) else {},
+                    "固定结构": product.get("固定结构", []) if isinstance(product, dict) else [],
                     "制作参数": results.get("有效制作参数", original["制作参数"]),
                     "导演 skill": original.get("导演 skill", "overseas-ecommerce-director")}
     if stage == "step0":
