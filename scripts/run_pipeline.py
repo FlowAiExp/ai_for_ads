@@ -593,6 +593,7 @@ def stage_input(stage, original, results, matching_refs=None, mode="anchor", rul
                 value["搭配要求"] = brief.get("搭配要求", [])
             if isinstance(product, dict):
                 value["商品事实"] = product.get("商品", {})
+                value["固定部件"] = product.get("固定部件", [])
                 value["图片角色"] = product.get("图片角色", {})
             selection = selection_of(original, rules)
             value.update({"主播": selection["主播"], "主播基础穿搭": selection["穿搭"],
@@ -605,7 +606,7 @@ def stage_input(stage, original, results, matching_refs=None, mode="anchor", rul
         if stage == "step4":
             return {"编剧稿": results["step2"],
                     "商品事实": product.get("商品", {}) if isinstance(product, dict) else {},
-                    "固定结构": product.get("固定结构", []) if isinstance(product, dict) else [],
+                    "固定部件": product.get("固定部件", []) if isinstance(product, dict) else [],
                     "制作参数": results.get("有效制作参数", original["制作参数"]),
                     "导演 skill": original.get("导演 skill", "overseas-ecommerce-director")}
     if stage == "step0":

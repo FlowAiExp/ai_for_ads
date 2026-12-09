@@ -250,8 +250,7 @@ def _pool_lines(pool: list, references: list, marker) -> list:
 
 
 def render_user_prompt(template: str, creative_assets: list, product_ids: list, matching_assets=(), host_kind=None,
-                       matching_details=False, profile=None, node_ids=None, require_room=True, pool=None,
-                       fixed_structures=None):
+                       matching_details=False, profile=None, node_ids=None, require_room=True, pool=None):
     """Render references in the fixed customer-facing order and wording.
 
     ``pool`` is the v2 mixed image pool: every image ships once, in pool order,
@@ -333,7 +332,7 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
             lines.append(f"- {marker(item)} ：{line}")
     if template.count("{参考素材清单}") != 1:
         raise DshError("step_final user prompt template has missing or duplicate placeholders")
-    remaining_template = re.sub(r"\{(?:参考素材清单|固定结构清单|主播参考说明|主播图片编号|线稿参考说明|搭配图边界)\}", "", template)
+    remaining_template = re.sub(r"\{(?:参考素材清单|主播参考说明|主播图片编号|线稿参考说明|搭配图边界)\}", "", template)
     if re.search(r"\{[^{}]+\}", remaining_template):
         raise DshError("step_final user prompt template has an unknown placeholder")
     optional = ("{主播参考说明}", "{主播图片编号}", "{线稿参考说明}", "{搭配图边界}")
@@ -351,18 +350,6 @@ def render_user_prompt(template: str, creative_assets: list, product_ids: list, 
         prompt = prompt.replace("{主播图片编号}", str(next(item["number"] for item in references if item["label"] == "host")))
     prompt = prompt.replace("{线稿参考说明}", host_note)
     prompt = prompt.replace("{搭配图边界}", "- 搭配图：只参考清单指定的对象和特征，不扩大售卖范围。\n" if matching_assets else "")
-    struct_lines = []
-    for row in fixed_structures or []:
-        if not isinstance(row, dict):
-            continue
-        name = str(row.get("部件") or "").strip()
-        if not name:
-            continue
-        bits = [f"{k}：{str(row.get(k) or '').strip()}" for k in ("位置", "形态", "连接", "可见性")
-                if str(row.get(k) or "").strip()]
-        struct_lines.append(f"- {name}（" + "；".join(bits) + "）")
-    if "{固定结构清单}" in prompt:
-        prompt = prompt.replace("{固定结构清单}", "\n".join(struct_lines) or "- 本次商品未提供固定结构信息")
     prompt = prompt.replace("{参考素材清单}", "\n".join(lines))
     return prompt, references
 
@@ -979,18 +966,9 @@ def prepare_video(client, root: Path, run_dir: Path, state: dict, product_indice
                  if host_asset else None)
     policy = state.get("prompt_policy") or {}
     matching_details = policy.get("matching_detail") == "full"
-    fixed_structures = []
-    try:
-        step1_dir = (state.get("steps") or {}).get("step1") or {}
-        if step1_dir.get("result"):
-            step1_value = json.loads((run_dir / step1_dir["result"]).read_text(encoding="utf-8"))
-            fixed_structures = step1_value.get("固定结构") or []
-    except (OSError, ValueError):
-        fixed_structures = []
     prompt, references = render_user_prompt(
         template, selected_assets, product_ids, matching, host_kind=host_kind,
-        matching_details=matching_details, profile=profile, require_room=not enhance, pool=pool,
-        fixed_structures=fixed_structures)
+        matching_details=matching_details, profile=profile, require_room=not enhance, pool=pool)
     director = _director(run_dir, state)
     product_versions = checked_product_files(run_dir, state, require_effective=True)
     if is_yy:
